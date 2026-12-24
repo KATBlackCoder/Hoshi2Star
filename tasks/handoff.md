@@ -1,11 +1,11 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session cloud, plan CL phase 2 : `hoshi2star-cli`, CL-4 à CL-9 faits, PR à relire).
+**Mis à jour :** 2026-12-24 — Claude (session locale, plan CL phase 2 relue et fusionnée ; prochaine étape : essai réel, CL-10).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
 **Objectif utilisateur :** plan CL, le terminal comme outil principal et l'app comme écran simple (en tête de `tasks/todo.md`).
-**Statut :** plan CL, phase 1 sur 4 fusionnée et essayée ; phase 2 faite, à relire et fusionner (section suivante). **Plan UWF terminé le 2026-11-19.** UWF-1 à UWF-6 fusionnés (PR #41) ; UWF-V validé en jeu sur les deux
+**Statut :** plan CL, phases 1 et 2 sur 4 fusionnées ; la phase 1 est essayée dans l'app, la phase 2 pas encore (section suivante). **Plan UWF terminé le 2026-11-19.** UWF-1 à UWF-6 fusionnés (PR #41) ; UWF-V validé en jeu sur les deux
 jeux, en anglais (`docs/journal/2026-11-18-uwf-v.md`) ; UWF-7 (retrait de `engines/wolf/decrypt/`, −3 586 lignes)
 fusionné (PR #43, `a8c50fb`, gate cloud 827 / 0 / 12, Vitest 210 ; `docs/journal/2026-11-18-uwf-7.md`). Branches
 supprimées.
@@ -16,10 +16,11 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Phase 2 faite, à relire (2026-12-24, Claude, session cloud) — CL-4 à CL-9, `hoshi2star-cli`
+## Phase 2 fusionnée, à essayer (2026-12-24, Claude) — CL-4 à CL-9, `hoshi2star-cli`
 
-- Branche `feat/cl-phase-2`, partie de `origin/main` @ `6a3ea94`. PR ouverte : [KATBlackCoder/Hoshi2Star#46](https://github.com/KATBlackCoder/Hoshi2Star/pull/46).
-  Journal : `docs/journal/2026-12-24-cl-phase-2.md` (commits, tests, écarts au plan, limites).
+- **PR fusionnée le 2026-12-24** (`6ce42a5`) : [KATBlackCoder/Hoshi2Star#46](https://github.com/KATBlackCoder/Hoshi2Star/pull/46). Aucune version publiée.
+- Branche `feat/cl-phase-2` (encore sur `origin`), partie de `main` @ `6a3ea94`. Journaux : `docs/journal/2026-12-24-cl-phase-2.md` (commits,
+  tests, écarts au plan, limites), `docs/journal/2026-12-24-cl-phase-2-relecture.md` (relecture, fusion, sauvegarde).
 - Livré : programme `src-tauri/src/cli/` (`--features cli`), erreur 524 (`llm/gateway.rs`), workflow manuel `cli.yml`, `docs/cli.md`,
   `docs/cli-ia.md`, ADR-011.
 - **Après relecture (2026-12-24)**, deux corrections demandées par l'utilisateur, journal `docs/journal/2026-12-24-cl-phase-2-corrections.md` :
@@ -27,8 +28,11 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   et suit `batch_size`.
 - Contrôles cloud sur `0f87a44` : `cargo test` 881 réussis / 0 échec / 12 ignorés, 947 avec `--features cli` ; Vitest 243 ; détail au journal
 - **Non vérifié :** vrai modèle, vrai jeu, pod, Windows, workflow sur GitHub, app relancée après cette phase.
-- **Prochaine action :** l'utilisateur relit et fusionne. Ensuite CL-10, essai réel en local : base sauvegardée d'abord, app et CLI
-  compilés depuis le même commit.
+- **Base sauvegardée le 2026-12-24 à 14:54**, avant l'essai : `backups/hoshi2star-avant-cl-phase3-2026-12-24-1454.db` du dossier de
+  données (1 projet MV/MZ, 127 fichiers, 22 915 segments, 1 traduit), avec `settings.json`.
+- **Prochaine action :** CL-10, essai réel en local avec l'utilisateur. Il compile lui-même le CLI puis l'app depuis le même commit
+  (jamais l'agent sur son PC), vérifie l'app, puis essaie sur une copie d'un petit jeu avec Ollama : noms, 20 lignes, jugement.
+  RunPod ensuite seulement, prix accepté d'abord.
 
 ## Phase 1 fusionnée et essayée (2026-12-24, Claude) — CL-0 à CL-3
 
