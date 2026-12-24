@@ -19,7 +19,7 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 ## Menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — plan CM, PR à relire
 
 - Demande : traduire un jeu entier depuis le menu, sans commande et sans IA. Branche `feat/cli-menu-complet`, depuis `main` @ `de6a482`,
-  PR ouverte, **non fusionnée**. Journal (contrôles, décisions, limites) : `docs/journal/2026-12-24-cli-menu-complet.md`.
+  [KATBlackCoder/Hoshi2Star#48](https://github.com/KATBlackCoder/Hoshi2Star/pull/48), **non fusionnée**. Journal (contrôles, décisions, limites) : `docs/journal/2026-12-24-cli-menu-complet.md`.
 - Fait : langues à l'ouverture, « Réglages » (serveur, modèle), « Tout faire » (`cli/guided.rs`), mode d'emploi en tête de `docs/cli.md`.
 - Contrôles cloud verts : 986 tests Rust avec `--features cli`, 895 sans, 244 Vitest.
 - **Non vérifié :** vrai modèle, vrai jeu, Windows.
