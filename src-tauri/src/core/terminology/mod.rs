@@ -25,6 +25,9 @@ pub enum TerminologyError {
     NotFound(String),
     #[error("terminology analyzer failed: {0}")]
     Analyzer(String),
+    /// Worth trying again with fewer terms.
+    #[error("the gateway cut the request after its time limit (HTTP 524)")]
+    GatewayTimeout,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }

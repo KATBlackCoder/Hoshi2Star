@@ -12,17 +12,18 @@ use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome};
 use crate::cli::progress::Meter;
 use crate::cli::{projects, server, signals, Context};
 use crate::commands::terminology::{
-    save_term_core, scan_terminology_core, translate_terminology_core, TermChange,
-    TranslateTerminologyCommandInput, TranslateTermsError,
+    save_term_core, scan_terminology_core, terminology_provider, translate_terminology_core,
+    TermChange, TranslateTerminologyCommandInput, TranslateTermsError,
 };
 use crate::core::terminology::repository::{self, MAX_PAGE_SIZE};
 use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
-use crate::core::terminology::translator::terms_per_request;
+use crate::core::terminology::translator::{terms_per_request, OnGatewayTimeout};
 use crate::core::terminology::types::{
     Enforcement, EntryStatus, TerminologyEntryView, TerminologyQuery, TranslationScope,
 };
 use crate::core::terminology::TerminologyError;
 use crate::domain::types::Project;
+use crate::llm::provider::LlmProvider;
 use crate::state::AppState;
 
 /// Time between two progress lines.
@@ -531,10 +532,8 @@ async fn translate(
     )
     .await?;
     let ids: Vec<String> = terms.into_iter().map(|term| term.id).collect();
-    let mut size = terms_per_request(config.resource_profile);
-    if model.batch_size.is_some() {
-        size = size.min(config.batch_size);
-    }
+    let size = terms_per_request(config.resource_profile).min(config.batch_size);
+    let provider = terminology_provider(&config);
     let stop = signals::listen({
         let ui = context.ui.clone();
         move || {
@@ -563,13 +562,19 @@ async fn translate(
         LINE_INTERVAL,
     );
     // One request at a time: the engine saves at the end of what it is given,
-    // and refuses the whole of it for one unusable answer. It is then cut in
-    // two, down to the terms the model cannot translate.
+    // and refuses the whole of it for one unusable answer or a gateway timeout.
+    // It is then cut in two, down to the terms the model cannot translate.
     let mut requests: VecDeque<&[String]> = ids.chunks(size.max(1)).collect();
     while let Some(request) = requests.pop_front() {
         if stop.stop_requested() {
             interrupted = true;
             break;
+        }
+        // Read before each request: a gateway timeout lowers it.
+        let limit = provider.max_batch_hint().clamp(1, request.len());
+        let (request, rest) = request.split_at(limit);
+        if !rest.is_empty() {
+            requests.push_front(rest);
         }
         let input = TranslateTerminologyCommandInput {
             entry_ids: request.to_vec(),
@@ -581,17 +586,19 @@ async fn translate(
         let result = translate_terminology_core(
             &state.db,
             &state.terminology,
+            &provider,
             &state.data_dir,
             &input,
+            OnGatewayTimeout::Return,
             Arc::new(|_| {}),
             |_| {},
         )
         .await;
         match result {
             Ok(summary) => translated += summary.translated,
-            Err(TranslateTermsError::Terminology(TerminologyError::InvalidInput(_)))
-                if request.len() > 1 =>
-            {
+            Err(TranslateTermsError::Terminology(
+                TerminologyError::InvalidInput(_) | TerminologyError::GatewayTimeout,
+            )) if request.len() > 1 => {
                 let (first, second) = request.split_at(request.len() / 2);
                 requests.push_front(second);
                 requests.push_front(first);
@@ -599,6 +606,10 @@ async fn translate(
             Err(TranslateTermsError::Terminology(TerminologyError::InvalidInput(message))) => {
                 failed += request.len();
                 refusal = Some(message);
+            }
+            Err(TranslateTermsError::Terminology(error @ TerminologyError::GatewayTimeout)) => {
+                failed += request.len();
+                refusal = Some(error.to_string());
             }
             Err(
                 error @ (TranslateTermsError::Provider(_)

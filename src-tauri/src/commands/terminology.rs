@@ -15,7 +15,7 @@ use crate::core::terminology::resolver::{self, QaTerminologyRule};
 use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
 use crate::core::terminology::service::TerminologyService;
 use crate::core::terminology::translator::{
-    self, TranslateTerminologySummary, TranslationProgressSink,
+    self, OnGatewayTimeout, TranslateTerminologySummary, TranslationProgressSink,
 };
 use crate::core::terminology::types::{
     CreateTermInput, Enforcement, EntryStatus, GlobalizeTranslationsInput,
@@ -514,13 +514,28 @@ pub enum TranslateTermsError {
     Provider(#[from] LlmError),
 }
 
+/// The model server that translates terms. It remembers the gateway timeouts:
+/// keep the same one for requests that follow each other.
+pub fn terminology_provider(config: &ProviderConfig) -> OpenAiCompatibleProvider {
+    OpenAiCompatibleProvider::new_for_preset(
+        &config.provider_id,
+        &config.url,
+        &config.model,
+        config.api_key.as_deref(),
+        std::time::Duration::from_secs(180),
+    )
+}
+
 /// Translate the chosen terms, holding their project. The metrics of the calls
 /// are handed over once the project is released, whatever the result.
+#[allow(clippy::too_many_arguments)]
 pub async fn translate_terminology_core(
     db: &SqlitePool,
     service: &TerminologyService,
+    provider: &OpenAiCompatibleProvider,
     data_dir: &Path,
     input: &TranslateTerminologyCommandInput,
+    on_timeout: OnGatewayTimeout,
     on_progress: TranslationProgressSink,
     on_metrics: impl FnOnce(Vec<ProviderCallMetrics>),
 ) -> Result<TranslateTerminologySummary, TranslateTermsError> {
@@ -531,22 +546,15 @@ pub async fn translate_terminology_core(
         Some(project_id) => Some(ProjectLock::acquire(data_dir, project_id).await?),
         None => None,
     };
-    let provider = OpenAiCompatibleProvider::new_for_preset(
-        &input.provider_config.provider_id,
-        &input.provider_config.url,
-        &input.provider_config.model,
-        input.provider_config.api_key.as_deref(),
-        std::time::Duration::from_secs(180),
-    );
     provider.health_check().await?;
     let (translation_project_id, also_global) = match input.scope {
         TranslationScope::Project => (input.project_id.as_deref(), false),
         TranslationScope::Global => (None, false),
         TranslationScope::Both => (input.project_id.as_deref(), true),
     };
-    let result = translator::translate_selected(
+    let result = translator::translate_selected_with(
         db,
-        &provider,
+        provider,
         &input.entry_ids,
         &input.target_language,
         translation_project_id,
@@ -555,6 +563,7 @@ pub async fn translate_terminology_core(
         &input.provider_config.provider_id,
         &input.provider_config.model,
         Some(on_progress),
+        on_timeout,
     )
     .await;
     drop(lock);
@@ -605,13 +614,22 @@ pub async fn translate_terminology_entries(
                 }),
             );
         });
-        let result =
-            translate_terminology_core(&pool, &service, &data_dir, &input, progress, |metrics| {
+        let provider = terminology_provider(&input.provider_config);
+        let result = translate_terminology_core(
+            &pool,
+            &service,
+            &provider,
+            &data_dir,
+            &input,
+            OnGatewayTimeout::Split,
+            progress,
+            |metrics| {
                 if !metrics.is_empty() {
                     let _ = app.emit("h2s://llm/metrics", metrics);
                 }
-            })
-            .await;
+            },
+        )
+        .await;
         let (summary, error) = match result {
             Ok(summary) => (Some(summary), None),
             Err(error) => (None, Some(error.to_string())),

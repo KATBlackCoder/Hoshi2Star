@@ -224,3 +224,75 @@ fn translate_warns_when_the_glossary_was_never_scanned() {
     world.data(&["glossary", "scan", &id]);
     assert!(!warned(world.run_json(&["translate", &id, "--limit", "1"])));
 }
+
+// ── HTTP 524: a gateway cuts the requests that take too long ─────────────────
+
+/// Number of terms of each request to the model.
+fn request_sizes(server: &MockServer) -> Vec<usize> {
+    server.calls().iter().map(|call| call.texts.len()).collect()
+}
+
+#[test]
+fn glossary_translate_splits_the_requests_cut_by_a_gateway() {
+    let world = World::new();
+    let (server, id) = scanned(&world, "mz");
+    let names = terms(&world, &id, &[]).len();
+    assert!(names > 20, "{names}");
+    server.fail_when(|call| (call.texts.len() > 5).then_some(524));
+
+    let run = world.run_json(&["glossary", "translate", &id]);
+
+    assert_eq!(run.code, 0, "{run:#?}");
+    assert_eq!(run.json()["data"]["translated"], names);
+    let sizes = request_sizes(&server);
+    // Never the same request twice, and the size that works is kept.
+    assert_eq!(sizes[..3], [20, 10, 5], "{sizes:?}");
+    assert!(sizes[3..].iter().all(|size| *size <= 5), "{sizes:?}");
+}
+
+#[test]
+fn a_term_that_times_out_does_not_stop_the_others() {
+    let world = World::new();
+    let (server, id) = scanned(&world, "mz");
+    let names = terms(&world, &id, &[]).len();
+    server.fail_when(|call| {
+        let slow = call.texts.iter().any(|text| text == "案内人");
+        slow.then_some(524)
+    });
+
+    let run = world.run_json(&["glossary", "translate", &id]);
+
+    assert_eq!(run.code, 3, "{run:#?}");
+    let data = run.json()["data"].clone();
+    assert_eq!(data["failed"], 1, "{data}");
+    assert_eq!(data["translated"], names - 1);
+    assert_eq!(terms(&world, &id, &["--untranslated"]).len(), 1);
+}
+
+#[test]
+fn repeated_timeouts_of_single_terms_stop_and_keep_what_is_saved() {
+    let world = World::new();
+    let (server, id) = scanned(&world, "mz");
+    let first_done = std::sync::atomic::AtomicBool::new(false);
+    server.fail_when(move |_| {
+        let down = first_done.swap(true, std::sync::atomic::Ordering::SeqCst);
+        down.then_some(524)
+    });
+
+    let run = world.run_json(&["glossary", "translate", &id, "--batch-size", "1"]);
+
+    assert_eq!(run.code, 5, "{run:#?}");
+    assert_eq!(request_sizes(&server), [1, 1, 1, 1]);
+    let left = terms(&world, &id, &["--untranslated"]).len();
+    assert_eq!(left, terms(&world, &id, &[]).len() - 1);
+}
+
+#[test]
+fn the_batch_size_of_the_settings_bounds_the_terms_of_a_request() {
+    let world = World::new();
+    let (server, id) = scanned(&world, "mz");
+    world.data(&["config", "set", "batch_size", "4"]);
+    world.data(&["glossary", "translate", &id]);
+    let sizes = request_sizes(&server);
+    assert!(sizes.iter().all(|size| *size <= 4), "{sizes:?}");
+}
