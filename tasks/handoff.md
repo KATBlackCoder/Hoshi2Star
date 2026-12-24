@@ -33,6 +33,14 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - **CLI et app compilés par l'utilisateur le 2026-12-24** depuis `478df6d`. CLI : `list`, `config`, `status` et `models` répondent (Ollama,
   3 modèles). App : démarre et ouvre un jeu.
 - **Rechargement de l'app en développement corrigé** (`vite.config.ts`, dossiers de jeux ignorés) : `docs/journal/2026-12-24-vite-dossiers-jeux.md`.
+- **CL-10 commencé le 2026-12-24 (Claude, session locale) :** 5 lignes ja → en du jeu de test `mv_mz/mz` traduites par le CLI avec Ollama
+  (`gemma4:e4b`), 12,7 s chargement compris, 0 échec, traductions correctes à la relecture. Copie du jeu et base séparées, temporaires.
+- **CL-10, suite :** 20 lignes de plus (25 / 34), 25 s, 0 échec signalé, mais 2 lignes de dialogue fausses :
+  - `ようこそ、旅人よ！` a reçu en plus la phrase voisine, avec son `\V[1]` : `qa` la signale (`context_leak`, critique), export refusé.
+  - `セーブしますか？` donne `Save? ⟦ph_N⟧` : le modèle a recopié la marque d'exemple de `prompts/translate/default.toml` (lignes 12-13).
+    **`qa` ne la voit pas (score 100)** : aucun contrôle ne cherche une marque `⟦…⟧` restée dans la traduction ; elle partirait dans le jeu.
+    À corriger (pas commencé, accord de l'utilisateur à demander) : refuser une telle réponse, et la signaler en erreur critique dans `qa`.
+  - Pas encore essayés avec un vrai modèle : `glossary translate`, `export`.
 - **Prochaine action :** CL-10, essai réel en local avec l'utilisateur, sur une copie et une base séparée, avec Ollama : noms, 20 lignes,
   jugement. Jeu à choisir ; proposé en attendant : `src-tauri/tests/fixtures/mv_mz/mz`. L'agent ne compile jamais sur ce PC.
   RunPod ensuite seulement, prix accepté d'abord.
