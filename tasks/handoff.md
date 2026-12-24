@@ -18,7 +18,7 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 
 ## Phase 2 faite, à relire (2026-12-24, Claude, session cloud) — CL-4 à CL-9, `hoshi2star-cli`
 
-- Branche `feat/cl-phase-2`, partie de `origin/main` @ `6a3ea94`. PR vers `main` ouverte.
+- Branche `feat/cl-phase-2`, partie de `origin/main` @ `6a3ea94`. PR ouverte : [KATBlackCoder/Hoshi2Star#46](https://github.com/KATBlackCoder/Hoshi2Star/pull/46).
   Journal : `docs/journal/2026-12-24-cl-phase-2.md` (commits, tests, écarts au plan, limites).
 - Livré : programme `src-tauri/src/cli/` (`--features cli`), erreur 524 (`llm/gateway.rs`), workflow manuel `cli.yml`, `docs/cli.md`,
   `docs/cli-ia.md`, ADR-011.
