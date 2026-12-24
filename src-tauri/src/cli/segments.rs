@@ -15,7 +15,7 @@ use crate::core::qa::QaError;
 use crate::core::report::preview_project;
 
 /// One line of the terminal, whatever the text holds.
-fn one_line(text: &str) -> String {
+pub fn one_line(text: &str) -> String {
     text.replace("\r\n", "⏎").replace(['\n', '\r'], "⏎")
 }
 

@@ -11,6 +11,7 @@ use crate::core::settings::{
     check_batch_size, is_plain_server_url, provider_preset, Settings, SettingsError, SETTING_KEYS,
 };
 use crate::domain::types::{ProviderConfig, ResourceProfile};
+use crate::llm::provider::model_matches;
 
 pub fn config(context: &Context, action: Option<ConfigAction>) -> CommandResult {
     let lang = context.lang();
@@ -224,6 +225,87 @@ pub fn provider_error(context: &Context, message: &str) -> CliError {
     .hint(hint)
 }
 
+/// The error of `models` in plain words, for the menu.
+pub fn in_plain_words(lang: Lang, provider: &str, url: &str, error: CliError) -> CliError {
+    if matches!(error.code, "missing_url" | "invalid_url") {
+        return error.hint(lang.tr(
+            "Choisis le serveur dans « Réglages ».",
+            "Choose the server in \"Settings\".",
+        ));
+    }
+    if error.code != "provider_unavailable" {
+        return error;
+    }
+    // After the address, which may hold any number.
+    let detail = error
+        .message
+        .split_once(&format!("{url} : "))
+        .map_or(error.message.as_str(), |(_, detail)| detail);
+    let local = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .is_some_and(|host| ["localhost", "127.0.0.1", "[::1]"].contains(&host.as_str()));
+    let (message, action) = if ["401", "403"].iter().any(|code| detail.contains(code)) {
+        (
+            lang.tr(
+                format!("Le serveur refuse l'accès : {url}"),
+                format!("The server denies access: {url}"),
+            ),
+            lang.tr(
+                format!(
+                    "Il demande une clé API valable. Quitte le menu, mets la clé dans la variable \
+                     {API_KEY_VARIABLE}, puis relance. Elle n'est jamais enregistrée."
+                ),
+                format!(
+                    "It asks for a valid API key. Quit the menu, put the key in the variable \
+                     {API_KEY_VARIABLE}, then start again. It is never stored."
+                ),
+            ),
+        )
+    } else {
+        let action = match provider {
+            "ollama" if local => lang.tr(
+                "Démarre Ollama (ouvre l'application, ou lance « ollama serve » dans un autre \
+                 terminal), puis recommence.",
+                "Start Ollama (open the application, or run \"ollama serve\" in another \
+                 terminal), then try again.",
+            ),
+            "lmstudio" if local => lang.tr(
+                "Ouvre LM Studio, démarre son serveur local, puis recommence.",
+                "Open LM Studio, start its local server, then try again.",
+            ),
+            _ => lang.tr(
+                "Vérifie que le serveur est démarré, son adresse dans « Réglages » et ta connexion.",
+                "Check that the server is started, its address in \"Settings\" and your connection.",
+            ),
+        };
+        let message = if detail.contains("HTTP ") {
+            lang.tr(
+                format!("Le serveur répond par une erreur : {url}"),
+                format!("The server answers with an error: {url}"),
+            )
+        } else {
+            lang.tr(
+                format!("Le serveur ne répond pas : {url}"),
+                format!("The server does not answer: {url}"),
+            )
+        };
+        (message, action)
+    };
+    let detail = lang.tr(format!("Détail : {detail}"), format!("Detail: {detail}"));
+    CliError::new(error.exit, error.code, message).hint(format!("{action}\n{detail}"))
+}
+
+/// Whether `model` is one of those the server lists.
+pub fn offers(models: &[String], provider: &str, model: &str) -> bool {
+    // Hugging Face lists a model without the host chosen after it (`model:host`).
+    let listed_as = match model.split_once(':') {
+        Some((name, _)) if provider == "huggingface" => name,
+        _ => model,
+    };
+    models.iter().any(|listed| model_matches(listed, listed_as))
+}
+
 /// The server, model and batch to use, with what must be said about them.
 pub fn resolve(
     context: &Context,
@@ -337,4 +419,38 @@ pub fn resolve(
     }
     config.batch_size = effective;
     Ok((config, warnings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_is_found_as_the_servers_list_it() {
+        let models = ["gemma4:latest".to_string(), "Qwen/Qwen3-8B".to_string()];
+        assert!(offers(&models, "ollama", "gemma4"));
+        assert!(offers(&models, "ollama", "gemma4:latest"));
+        assert!(!offers(&models, "ollama", "gemma4:e4b"));
+        assert!(offers(&models, "huggingface", "Qwen/Qwen3-8B:nscale"));
+        assert!(!offers(&models, "ollama", ""));
+    }
+
+    #[test]
+    fn a_refused_key_is_not_a_silent_server() {
+        let url = "http://localhost:4010/v1";
+        let plain = |detail: &str| {
+            let error = CliError::new(
+                exit::PROVIDER_UNAVAILABLE,
+                "provider_unavailable",
+                format!("Le serveur du modèle ne répond pas : {url} : {detail}"),
+            );
+            in_plain_words(Lang::Fr, "ollama", url, error)
+        };
+        let refused = plain("HTTP 401 Unauthorized");
+        assert!(refused.message.contains("refuse l'accès"), "{refused:?}");
+        assert!(refused.hint.unwrap().contains(API_KEY_VARIABLE));
+        let silent = plain("connection refused");
+        assert!(silent.message.contains("ne répond pas"), "{silent:?}");
+        assert!(silent.hint.unwrap().contains("Démarre Ollama"));
+    }
 }

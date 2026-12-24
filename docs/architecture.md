@@ -69,7 +69,8 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `output.rs`, `progress.rs` | `Outcome` et `CliError`, affichés en texte ou en JSON ; couleurs, tableaux, clé masquée ; barre d'un run. |
 | `projects.rs`, `segments.rs`, `options.rs`, `glossary.rs`, `server.rs`, `quality.rs` | Une famille de commandes chacun. |
 | `run.rs` | `translate` : reçoit les `RunEvents`, tient l'état du run et l'affichage. |
-| `menu.rs` | Menu sans argument, dans un terminal : il ne fait que construire des lignes de commande. |
+| `menu.rs` | Menu sans argument, dans un terminal : questions (dossier, langues, serveur, modèle) ; il ne fait que construire des lignes de commande. |
+| `guided.rs` | « Tout faire » du menu : ordre des commandes d'un jeu entier, décidé sur les données qu'elles rendent. Sans question ni terminal (trait `Steps`). |
 | `signals.rs` | Ctrl+C, SIGTERM, terminal fermé : arrêt propre pour la commande qui écoute, arrêt immédiat pour les autres. |
 
 ### `commands/` — couche IPC

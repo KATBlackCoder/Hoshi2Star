@@ -3,19 +3,14 @@
 //!
 //! A held database keeps `open` waiting (up to 60 s) without a slow game.
 
-use std::io::{Read, Write};
-use std::process::{Child, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::process::Stdio;
+use std::time::Duration;
 
 use sqlx::Connection;
 
+use crate::terminal::{ended, wait_until, Terminal, PATIENCE};
 use crate::wolf::packed_game;
 use crate::world::World;
-
-const PATIENCE: Duration = Duration::from_secs(20);
-/// Far below the time the database is waited for.
-const PROMPT: Duration = Duration::from_secs(5);
 
 /// The database, held for writing until dropped.
 struct HeldDatabase {
@@ -44,28 +39,6 @@ fn hold_database(world: &World) -> HeldDatabase {
     }
 }
 
-fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
-    let started = Instant::now();
-    while !done() {
-        assert!(started.elapsed() < PATIENCE, "never happened: {what}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-/// The exit code, unless the program is still there after `PROMPT`.
-fn ended(child: &mut Child) -> Option<i32> {
-    let started = Instant::now();
-    while started.elapsed() < PROMPT {
-        if let Some(status) = child.try_wait().unwrap() {
-            return Some(status.code().unwrap_or(-1));
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    child.kill().unwrap();
-    child.wait().unwrap();
-    None
-}
-
 #[test]
 fn ctrl_c_stops_an_opening_after_its_decryption() {
     let world = World::new();
@@ -90,69 +63,26 @@ fn ctrl_c_stops_an_opening_after_its_decryption() {
     assert_eq!(ended(&mut child), Some(130));
 }
 
-/// `script` (util-linux) gives the program a real terminal.
 #[test]
 fn ctrl_c_in_the_menu_stops_the_command_after_a_scan() {
     let world = World::new();
     world.open(&world.game("mz"));
     let other = world.game_named("mv", "other");
-    let program = format!(
-        "{} --data-dir {}",
-        env!("CARGO_BIN_EXE_hoshi2star-cli"),
-        world.data_dir().display()
-    );
-    let mut child = std::process::Command::new("script")
-        .args(["-q", "-e", "-c", &program, "/dev/null"])
-        .env("TERM", "xterm")
-        .env("SHELL", "/bin/sh")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("`script` is needed (package util-linux or bsdutils)");
-    let mut keys = child.stdin.take().unwrap();
-    let mut stdout = child.stdout.take().unwrap();
-    let screen = Arc::new(Mutex::new(String::new()));
-    let seen = Arc::clone(&screen);
-    std::thread::spawn(move || {
-        let mut buffer = [0; 4096];
-        while let Ok(size @ 1..) = stdout.read(&mut buffer) {
-            seen.lock()
-                .unwrap()
-                .push_str(&String::from_utf8_lossy(&buffer[..size]));
-        }
-    });
-    // Wait for texts, in this order, then answer.
-    let mut press = |texts: &[&str], answer: &str| {
-        wait_until(texts[0], || {
-            let screen = screen.lock().unwrap();
-            let mut rest = screen.as_str();
-            texts.iter().all(|text| match rest.split_once(text) {
-                Some((_, after)) => {
-                    rest = after;
-                    true
-                }
-                None => false,
-            })
-        });
-        std::thread::sleep(Duration::from_millis(200));
-        screen.lock().unwrap().clear();
-        keys.write_all(answer.as_bytes()).unwrap();
-        keys.flush().unwrap();
-    };
-    const DOWN: &str = "\u{1b}[B";
-    press(&["Quitter"], "\r");
+    let mut menu = Terminal::menu(&world);
+    menu.choose(&["Quitter"], 0);
     // Look for the names.
-    press(&["Changer de projet"], &format!("{DOWN}{DOWN}\r"));
-    press(&["glossary translate", "Changer de projet"], "q");
+    menu.choose(&["Changer de projet"], 3);
+    menu.read(&["glossary translate", "Changer de projet"]);
+    menu.press("q");
     // Open a game…
-    press(&["Quitter"], &format!("{DOWN}\r"));
+    menu.choose(&["Quitter"], 1);
+    menu.answer(&["Dossier du jeu"], other.to_str().unwrap());
+    menu.choose(&["Langue du jeu", "zh"], 0);
     let held = hold_database(&world);
-    press(&["Dossier du jeu"], &format!("{}\r", other.display()));
+    menu.choose(&["Traduire en", "zh"], 0);
     std::thread::sleep(Duration::from_secs(1));
-    keys.write_all(b"\x03").unwrap();
-    keys.flush().unwrap();
+    menu.press("\u{3}");
 
-    assert_eq!(ended(&mut child), Some(130));
+    assert_eq!(menu.ended(), Some(130));
     drop(held);
 }

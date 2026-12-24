@@ -60,6 +60,20 @@ pub fn provider_preset(id: &str) -> Option<ProviderPreset> {
     PROVIDER_PRESETS.into_iter().find(|preset| preset.id == id)
 }
 
+/// Languages offered by name, code then own name (`GAME_LANGUAGES`,
+/// `src/lib/constants.ts`). Any other valid code is accepted too.
+pub const GAME_LANGUAGES: [(&str, &str); 9] = [
+    ("ja", "日本語"),
+    ("en", "English"),
+    ("fr", "Français"),
+    ("es", "Español"),
+    ("de", "Deutsch"),
+    ("it", "Italiano"),
+    ("pt", "Português"),
+    ("ko", "한국어"),
+    ("zh", "中文"),
+];
+
 impl ResourceProfile {
     /// Every profile, with its name in the file.
     pub const NAMES: [(&'static str, Self); 3] = [
@@ -453,6 +467,18 @@ mod tests {
                 APP_CONSTANTS.contains(&format!("{{ id: \"{name}\", batchSize: {size} }}")),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn languages_match_the_app() {
+        let start = APP_CONSTANTS.find("GAME_LANGUAGES").unwrap();
+        let end = start + APP_CONSTANTS[start..].find("] as const").unwrap();
+        let block = &APP_CONSTANTS[start..end];
+        assert_eq!(block.matches("code: \"").count(), GAME_LANGUAGES.len());
+        for (code, label) in GAME_LANGUAGES {
+            let entry = format!("{{ code: \"{code}\", label: \"{label}\" }}");
+            assert!(block.contains(&entry), "{code}");
         }
     }
 

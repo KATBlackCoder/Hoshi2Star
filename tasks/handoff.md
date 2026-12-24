@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session locale, CL-10 : parcours complet réussi sur le petit jeu avec Ollama ; phrase voisine recopiée à corriger).
+**Mis à jour :** 2026-12-24 — Claude (session cloud, plan CM : menu complet de `hoshi2star-cli`, PR à relire).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -15,6 +15,16 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 **Restes notés :** accents français en jeu, au `BACKLOG.md` (priorité basse, décision utilisateur 2026-11-19) ; DD V2 à V6 jamais exécutés ; projets d'essai morts retirés de la
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
+
+## Menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — plan CM, PR à relire
+
+- Demande : traduire un jeu entier depuis le menu, sans commande et sans IA. Branche `feat/cli-menu-complet`, depuis `main` @ `de6a482`,
+  PR ouverte, **non fusionnée**. Journal (contrôles, décisions, limites) : `docs/journal/2026-12-24-cli-menu-complet.md`.
+- Fait : langues à l'ouverture, « Réglages » (serveur, modèle), « Tout faire » (`cli/guided.rs`), mode d'emploi en tête de `docs/cli.md`.
+- Contrôles cloud verts : 986 tests Rust avec `--features cli`, 895 sans, 244 Vitest.
+- **Non vérifié :** vrai modèle, vrai jeu, Windows.
+- **Prochaine action :** relire la PR ; après fusion, l'utilisateur compile et essaie « Tout faire » avec Ollama sur une copie d'un vrai jeu
+  (CL-10). `context_leak` pendant la traduction reste à décider avec lui (section suivante).
 
 ## Marques inventées par le modèle (2026-12-24, Claude, session cloud) — plan MI, fusionné
 

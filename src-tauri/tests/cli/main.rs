@@ -7,8 +7,12 @@ mod display;
 mod edit;
 mod glossary;
 mod marks;
+#[cfg(target_os = "linux")]
+mod menu;
 mod server;
 #[cfg(target_os = "linux")]
 mod stop;
+#[cfg(target_os = "linux")]
+mod terminal;
 mod wolf;
 mod world;

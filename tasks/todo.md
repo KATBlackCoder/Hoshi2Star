@@ -1,5 +1,23 @@
 # Tasks — Hoshi2Star
 
+## Plan — CM : menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — périmètre approuvé par l'utilisateur (« Lance l'amélioration ») ; fait, PR à relire
+
+**But (utilisateur).** « il faut que je puisse le faire aussi sans toi » : traduire un jeu entier depuis le menu, sans taper de
+commande et sans IA. Le menu ne corrige pas les traductions : l'app le fait.
+
+**Règle.** Le menu construit des lignes de commande ; toute action est une commande existante. L'enchaînement « Tout faire » lit les
+données que ces commandes rendent déjà (celles de `--json`) et vit dans `cli/guided.rs`, sans terminal, donc testable seul.
+
+- [x] **CM-1** Ouvrir un jeu : dossier (guillemets, `~`), langues du jeu et de la traduction, puis `open --from --to`. Jeu Wolf
+  empaqueté : explication, confirmation (non par défaut), `--unpack`.
+- [x] **CM-2** « Réglages » : voir, serveur, adresse si besoin, modèle choisi dans la liste du serveur. Sans réponse : rien n'est changé.
+- [x] **CM-3** « Tout faire » : serveur et modèle vérifiés, noms, essai de 20 lignes, accord, reste, contrôle, export. Reprise après arrêt ;
+  arrêt avant l'export s'il reste des échecs ou des erreurs critiques.
+- [x] **CM-4** Tests : enchaînement sans terminal, puis vrai menu dans un pseudo-terminal avec le faux serveur (dont Ctrl+C puis reprise).
+- [x] **CM-5** Contrôles complets, `docs/cli.md`, architecture, journal, PR (non fusionnée).
+
+Hors périmètre : correction depuis le menu, `context_leak` pendant la traduction, `--json`, codes de sortie, app, base.
+
 ## Plan — MI : marques inventées par le modèle (2026-12-24, Claude, session cloud) — approuvé par l'utilisateur (« Lance la correction »)
 
 **Défaut (CL-10).** `セーブしますか？` → `Save? ⟦ph_N⟧` : enregistré traduit, score 100. Rien n'arrête la marque avant le jeu.
