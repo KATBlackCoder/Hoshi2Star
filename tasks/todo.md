@@ -150,7 +150,7 @@ Légende : [F] vérifié dans le code ou la documentation, [H] hypothèse, [?] i
 4. `config set` : serveur, modèle, lot et pauses. L'app lit le même fichier et montre donc les mêmes réglages.
 5. `glossary scan`, puis `glossary translate`, puis relecture des noms.
 6. `translate --limit 20` : l'IA montre l'échantillon, la durée et, sur un pod, le coût estimé. L'utilisateur donne son accord.
-7. `translate`, puis `qa`, corrections avec `set`, `export`. L'IA rend le chemin du zip et ce qui reste à revoir.
+7. `translate`, puis `qa`, `export`. L'IA ne corrige pas les lignes (utilisateur, 2026-12-24 : trop de tokens) ; il le fait dans l'app. L'IA rend le chemin du zip et ce qui reste à revoir.
 8. Pod : arrêt ou suppression au choix de l'utilisateur, puis liste de ce qui reste facturé.
 
 - Clé d'un pod ou d'une API : l'utilisateur la met lui-même dans `HOSHI2STAR_API_KEY`, jamais dans la conversation. Avec

@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session locale, PR #47 « marques inventées » relue et fusionnée ; ensuite, recompiler le CLI et reprendre CL-10).
+**Mis à jour :** 2026-12-24 — Claude (session locale, CL-10 : parcours complet réussi sur le petit jeu avec Ollama ; phrase voisine recopiée à corriger).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -25,8 +25,11 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   erreur QA critique `unknown_placeholder`, qui bloque l'export ; TM protégée ; règle des marques envoyée seulement si le lot en a.
 - Contrôles cloud : voir le journal. **Non vérifié :** vrai modèle, app lancée, Windows.
 - Projet d'essai CL-10 : la ligne déjà enregistrée avec `⟦ph_N⟧` sera signalée par `qa`, mais pas retraduite seule (`set`).
-- **Prochaine action :** l'utilisateur recompile le CLI (celui du PC date d'avant la correction), puis CL-10 repris depuis le début
-  sur une copie neuve du jeu de test : noms, 34 lignes, `qa`, `export`.
+- **Essai avec `gemma4:e4b` (2026-12-24)**, CLI recompilé : noms, 34 lignes, `qa`, `set`, `export` réussis, aucune marque inventée. Journal :
+  `docs/journal/2026-12-24-cl-10-essai-ollama.md`.
+- **Défaut restant :** une phrase voisine recopiée (`context_leak`) est acceptée par `translate` (score 100) ; seul `qa` la voit et bloque l'export.
+- **Règle utilisateur (2026-12-24) :** l'IA règle, lance et rend des totaux ; elle ne corrige pas les traductions (`docs/cli-ia.md`).
+- **Prochaine action :** accord de l'utilisateur pour refuser et redemander ces réponses pendant la traduction ; puis CL-10 sur un vrai jeu.
 
 ## Phase 2 fusionnée, à essayer (2026-12-24, Claude) — CL-4 à CL-9, `hoshi2star-cli`
 
@@ -52,9 +55,8 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   - `セーブしますか？` donne `Save? ⟦ph_N⟧` : le modèle a recopié la marque d'exemple de `prompts/translate/default.toml` (lignes 12-13).
     **`qa` ne la voit pas (score 100)** : aucun contrôle ne cherche une marque `⟦…⟧` restée dans la traduction ; elle partirait dans le jeu.
     **Corrigé** et fusionné (PR #47, section « Marques inventées »).
-  - Pas encore essayés avec un vrai modèle : `glossary translate`, `export`.
-- **Prochaine action :** CL-10, essai réel en local avec l'utilisateur, sur une copie et une base séparée, avec Ollama : noms, 20 lignes,
-  jugement. Jeu à choisir ; proposé en attendant : `src-tauri/tests/fixtures/mv_mz/mz`. L'agent ne compile jamais sur ce PC.
+  - `glossary translate` et `export` essayés ensuite avec un vrai modèle (section « Marques inventées »).
+- **Prochaine action :** CL-10 sur un vrai jeu, à choisir, sur une copie et une base séparée. L'agent ne compile jamais sur ce PC.
   RunPod ensuite seulement, prix accepté d'abord.
 
 ## Phase 1 fusionnée et essayée (2026-12-24, Claude) — CL-0 à CL-3
