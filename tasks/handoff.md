@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session cloud, marques inventées corrigées, PR à relire ; ensuite, reprise de l'essai réel CL-10).
+**Mis à jour :** 2026-12-24 — Claude (session locale, PR #47 « marques inventées » relue et fusionnée ; ensuite, recompiler le CLI et reprendre CL-10).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -16,14 +16,17 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Marques inventées par le modèle (2026-12-24, Claude, session cloud) — plan MI, PR à relire
+## Marques inventées par le modèle (2026-12-24, Claude, session cloud) — plan MI, fusionné
 
+- **PR relue et fusionnée le 2026-12-24** (`6f4ca14`) : [KATBlackCoder/Hoshi2Star#47](https://github.com/KATBlackCoder/Hoshi2Star/pull/47). Relecture locale du code sans
+  point bloquant ; tests du cloud non relancés en local. Contenu fusionné identique au commit relu (`f6db09b`).
 - Branche `fix/marques-inventees`, depuis `main` @ `1153ecd`. Journal : `docs/journal/2026-12-24-marques-inventees.md`.
 - Fait : `llm/tokenizer.rs::unknown_marks`, règle unique. Réponse refusée puis redemandée, ligne non traduite si tous les essais échouent ;
   erreur QA critique `unknown_placeholder`, qui bloque l'export ; TM protégée ; règle des marques envoyée seulement si le lot en a.
 - Contrôles cloud : voir le journal. **Non vérifié :** vrai modèle, app lancée, Windows.
 - Projet d'essai CL-10 : la ligne déjà enregistrée avec `⟦ph_N⟧` sera signalée par `qa`, mais pas retraduite seule (`set`).
-- **Prochaine action :** relire et fusionner la PR en local, recompiler (l'utilisateur), puis reprendre CL-10.
+- **Prochaine action :** l'utilisateur recompile le CLI (celui du PC date d'avant la correction), puis CL-10 repris depuis le début
+  sur une copie neuve du jeu de test : noms, 34 lignes, `qa`, `export`.
 
 ## Phase 2 fusionnée, à essayer (2026-12-24, Claude) — CL-4 à CL-9, `hoshi2star-cli`
 
@@ -48,7 +51,7 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   - `ようこそ、旅人よ！` a reçu en plus la phrase voisine, avec son `\V[1]` : `qa` la signale (`context_leak`, critique), export refusé.
   - `セーブしますか？` donne `Save? ⟦ph_N⟧` : le modèle a recopié la marque d'exemple de `prompts/translate/default.toml` (lignes 12-13).
     **`qa` ne la voit pas (score 100)** : aucun contrôle ne cherche une marque `⟦…⟧` restée dans la traduction ; elle partirait dans le jeu.
-    **Corrigé** sur `fix/marques-inventees` (section suivante), PR à relire.
+    **Corrigé** et fusionné (PR #47, section « Marques inventées »).
   - Pas encore essayés avec un vrai modèle : `glossary translate`, `export`.
 - **Prochaine action :** CL-10, essai réel en local avec l'utilisateur, sur une copie et une base séparée, avec Ollama : noms, 20 lignes,
   jugement. Jeu à choisir ; proposé en attendant : `src-tauri/tests/fixtures/mv_mz/mz`. L'agent ne compile jamais sur ce PC.
