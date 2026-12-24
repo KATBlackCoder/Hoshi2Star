@@ -539,7 +539,7 @@ where
             .fetch_optional(db)
             .await
             .map_err(|error| PipelineError::Database(error.to_string()))?;
-            if let Some(target) = reused {
+            if let Some(target) = reused.filter(|target| tm::is_reusable(&seg.text, target)) {
                 for &orig_idx in idx_map.get(&seg.dedup_key).into_iter().flatten() {
                     translations[orig_idx] = Some((Some(target.clone()), true));
                 }
@@ -559,7 +559,10 @@ where
                 })
                 .unwrap_or(true);
         if allows_unscoped_tm {
-            if let Some(entry) = tm_hits.get(&seg.hash) {
+            if let Some(entry) = tm_hits
+                .get(&seg.hash)
+                .filter(|entry| tm::is_reusable(&seg.text, &entry.target_text))
+            {
                 for &orig_idx in idx_map.get(&seg.dedup_key).into_iter().flatten() {
                     translations[orig_idx] = Some((Some(entry.target_text.clone()), true));
                 }
@@ -1848,6 +1851,170 @@ mod tests {
 
         assert_eq!(provider.calls(), 2, "should retry once");
         assert_eq!(results[0].translated_text, r"\V[12] coins");
+    }
+
+    #[tokio::test]
+    async fn an_invented_mark_triggers_a_retry() {
+        let (db, _f) = test_db().await;
+        let source = "@1\nセーブしますか？";
+        insert_wolf_message(&db, source).await;
+        let provider = MockProvider::new(vec![
+            Ok(vec!["Save? ⟦ph_N⟧".to_string()]),
+            Ok(vec!["Save?".to_string()]),
+        ]);
+        let mut wolf_ctx = ctx();
+        wolf_ctx.engine = "wolf".to_string();
+
+        let results = run_inner(
+            vec![("fp-msg".to_string(), source.to_string())],
+            &provider,
+            wolf_ctx,
+            &db,
+            None,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(provider.calls(), 2, "refused once, then accepted");
+        assert!(!results[0].failed && !results[0].needs_review);
+        assert_eq!(
+            persisted_target(&db).await,
+            ("@1\nSave?".to_string(), "translated".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_mark_invented_in_every_answer_writes_nothing() {
+        let (db, _f) = test_db().await;
+        let source = "セーブしますか？";
+        insert_wolf_message(&db, source).await;
+        let provider = MockProvider::new((0..3).map(|_| Ok(vec!["Save? ⟦ph_7⟧".into()])).collect());
+        let mut wolf_ctx = ctx();
+        wolf_ctx.engine = "wolf".to_string();
+
+        let results = run_inner(
+            vec![("fp-msg".to_string(), source.to_string())],
+            &provider,
+            wolf_ctx,
+            &db,
+            None,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(provider.calls(), 3);
+        assert!(results[0].failed);
+        let (target, status): (Option<String>, String) =
+            sqlx::query_as("SELECT target_text, status FROM segments WHERE id = 'fp-msg'")
+                .fetch_one(&db)
+                .await
+                .unwrap();
+        assert_eq!(target.unwrap_or_default(), "");
+        assert_eq!(status, "untranslated");
+    }
+
+    #[tokio::test]
+    async fn a_mark_in_one_line_does_not_lose_the_rest_of_the_batch() {
+        let (db, _f) = test_db().await;
+        let mut answers: Vec<_> = (0..3)
+            .map(|_| Ok(vec!["Yes ⟦ph_N⟧".to_string(), "No".to_string()]))
+            .collect();
+        // Split: the first line fails alone, the second passes.
+        answers.extend((0..3).map(|_| Ok(vec!["Yes ⟦ph_N⟧".to_string()])));
+        answers.push(Ok(vec!["No".to_string()]));
+        let provider = MockProvider::new(answers);
+
+        let results = run_inner(
+            vec![
+                ("s1".to_string(), "はい".to_string()),
+                ("s2".to_string(), "いいえ".to_string()),
+            ],
+            &provider,
+            ctx(),
+            &db,
+            None,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert!(results[0].failed);
+        assert_eq!(results[1].translated_text, "No");
+        assert_eq!(provider.calls(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_tm_entry_with_a_mark_is_not_reused() {
+        let (db, _f) = test_db().await;
+        // Saved by a version before plan MI.
+        sqlx::query(
+            "INSERT INTO tm_entries \
+             (id, source_hash, source_text, target_text, engine, lang_pair, confidence) \
+             VALUES ('t1', ?, 'はい', 'Yes ⟦ph_N⟧', 'mv_mz', 'ja-en', 1.0)",
+        )
+        .bind(tm::hash_source("はい"))
+        .execute(&db)
+        .await
+        .unwrap();
+        let provider = MockProvider::new(vec![Ok(vec!["Yes".to_string()])]);
+
+        let results = run_inner(
+            vec![("s1".to_string(), "はい".to_string())],
+            &provider,
+            ctx(),
+            &db,
+            None,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(results[0].translated_text, "Yes");
+        assert!(!results[0].from_tm);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_name_with_a_mark_is_not_reused() {
+        let (db, _f) = test_db().await;
+        for statement in [
+            "INSERT INTO projects (id, name, engine, game_path) VALUES ('p1', 'T', 'mv_mz', '/tmp')",
+            "INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
+             VALUES ('f1', 'p1', 'Map001.json', '/tmp/Map001.json', 'map')",
+            "INSERT INTO segments (id, source_file_id, json_key, source_text, segment_kind, \
+             target_text, status, qa_score) \
+             VALUES ('old', 'f1', '/old', '案内人', 'speaker', 'Guide ⟦ph_N⟧', 'translated', 100)",
+            "INSERT INTO segments (id, source_file_id, json_key, source_text, segment_kind) \
+             VALUES ('new', 'f1', '/new', '案内人', 'speaker')",
+        ] {
+            sqlx::query(statement).execute(&db).await.unwrap();
+        }
+        let provider = MockProvider::new(vec![Ok(vec!["Guide".to_string()])]);
+
+        let results = run_inner(
+            vec![("new".to_string(), "案内人".to_string())],
+            &provider,
+            ctx(),
+            &db,
+            None,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(results[0].translated_text, "Guide");
+        assert!(!results[0].from_tm);
     }
 
     #[tokio::test]

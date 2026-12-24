@@ -3,6 +3,7 @@
 //! ## Checks (in priority order)
 //! 1. **Placeholders** — every escape code present in the source (`\V[n]`, `\C[n]`, …)
 //!    must also appear in the target.  Uses the tokenizer to enumerate them.
+//!    A technical mark `⟦ph_…⟧` the source does not have must not be there.
 //! 2. **Line width** — MV/MZ message boxes have ~720 px of usable width.
 //!    Full-width characters (CJK, hiragana, katakana) count as 2 half-width units;
 //!    ASCII and other half-width characters count as 1 unit.
@@ -15,6 +16,7 @@
 //! ## Score
 //! 100 if 0 errors.  Per error:
 //! - `MissingPlaceholder`  → −25
+//! - `UnknownPlaceholder`  → −25 (a mark `⟦ph_…⟧` left in the target)
 //! - `MisplacedFacePrefix` → −25 (Wolf `@N\n` not leading the message)
 //! - `LineTooLong`         → −10
 //! - `BomDetected`         → −15
@@ -28,7 +30,7 @@ use crate::core::terminology::{
 };
 use crate::engines::detector::Engine;
 use crate::engines::wolf::layout::text::split_face_prefix;
-use crate::llm::tokenizer::{Engine as TokEngine, Tokenizer};
+use crate::llm::tokenizer::{unknown_marks, Engine as TokEngine, Tokenizer};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -113,6 +115,11 @@ pub enum QaError {
         variants: usize,
     },
     MissingPlaceholder {
+        placeholder: String,
+    },
+    /// A technical mark (`⟦ph_0⟧`, or the `⟦ph_N⟧` of the prompt) invented by
+    /// the model: the source does not have it, and the game would show it.
+    UnknownPlaceholder {
         placeholder: String,
     },
     /// The Wolf face prefix `@N\n` does not lead the target as it leads the
@@ -474,6 +481,14 @@ fn check_with_rules(
         }
     }
 
+    // 2a. Technical marks: refused when an answer arrives, but the target may
+    //     also be older, typed, imported or come from the TM.
+    errors.extend(unknown_marks(source, target).into_iter().map(|mark| {
+        QaError::UnknownPlaceholder {
+            placeholder: mark.to_string(),
+        }
+    }));
+
     // 2b. Wolf face prefix: detached from the LLM text (plan FP), so a target
     //     written elsewhere (manual edit, older translation) is checked here.
     if matches!(tok_engine, TokEngine::Wolf | TokEngine::WolfMessage) {
@@ -726,6 +741,7 @@ impl QaError {
             QaError::ContextLeak { .. } => 60,
             QaError::InconsistentRepeatedSource { .. } => 50,
             QaError::MissingPlaceholder { .. } => 25,
+            QaError::UnknownPlaceholder { .. } => 25,
             QaError::MisplacedFacePrefix { .. } => 25,
             QaError::MissingFormatSpecifier { .. } => 15,
             QaError::LineTooLong { .. } => 10,
@@ -755,6 +771,7 @@ impl QaError {
             QaError::ContextLeak { .. } => "context_leak",
             QaError::InconsistentRepeatedSource { .. } => "inconsistent_repeated_source",
             QaError::MissingPlaceholder { .. } => "missing_placeholder",
+            QaError::UnknownPlaceholder { .. } => "unknown_placeholder",
             QaError::MisplacedFacePrefix { .. } => "misplaced_face_prefix",
             QaError::MissingFormatSpecifier { .. } => "missing_format_specifier",
             QaError::LineTooLong { .. } => "line_too_long",
@@ -778,6 +795,7 @@ impl QaError {
                 | QaError::ContextLeak { .. }
                 | QaError::InconsistentRepeatedSource { .. }
                 | QaError::MissingPlaceholder { .. }
+                | QaError::UnknownPlaceholder { .. }
                 | QaError::MisplacedFacePrefix { .. }
                 | QaError::BomDetected
                 | QaError::TerminologyMismatch {
@@ -821,6 +839,9 @@ impl QaError {
             }
             QaError::MissingPlaceholder { placeholder } => {
                 format!("Missing placeholder: {placeholder}")
+            }
+            QaError::UnknownPlaceholder { placeholder } => {
+                format!("Technical mark left in the translation: {placeholder}")
             }
             QaError::MisplacedFacePrefix { expected, found } => {
                 if found.is_empty() {
@@ -906,6 +927,9 @@ impl QaError {
             }
             QaError::MissingPlaceholder { placeholder } => {
                 format!("Placeholder manquant : {placeholder}")
+            }
+            QaError::UnknownPlaceholder { placeholder } => {
+                format!("Marque technique restée dans la traduction : {placeholder}")
             }
             QaError::MisplacedFacePrefix { expected, found } => {
                 if found.is_empty() {
@@ -1534,6 +1558,43 @@ mod tests {
             .unwrap()
             .label("fr")
             .contains("@2 au lieu de @1"));
+    }
+
+    /// Marks reported by the QA of a dialogue line (plan MI).
+    fn marks(source: &str, target: &str, engine: &str) -> usize {
+        let result = check(source, target, &[], engine);
+        let found = result
+            .errors
+            .iter()
+            .filter(|error| error.type_key() == "unknown_placeholder")
+            .count();
+        if found > 0 {
+            assert!(result.has_critical_errors());
+            assert!(result.score <= 75, "{result:?}");
+        }
+        found
+    }
+
+    #[test]
+    fn a_mark_left_in_the_target_is_critical() {
+        // Real case of 2026-12-24: score 100 before plan MI.
+        assert_eq!(marks("セーブしますか？", "Save? ⟦ph_N⟧", "mv_mz"), 1);
+        assert_eq!(marks("セーブしますか？", "Save? ⟦ph_7⟧", "wolf"), 1);
+        assert_eq!(marks(r"\V[1]枚", r"\V[1] coins ⟦ph_0⟧ ⟦ph_1⟧", "mv_mz"), 2);
+        // The same mark twice is one error.
+        assert_eq!(marks("はい", "⟦ph_0⟧Yes⟦ph_0⟧", "mv_mz"), 1);
+
+        let result = check("はい", "Yes ⟦ph_N⟧", &[], "mv_mz");
+        assert!(result.errors[0].label("fr").contains("⟦ph_N⟧"));
+        assert!(result.errors[0].label("en").contains("⟦ph_N⟧"));
+    }
+
+    #[test]
+    fn text_of_the_game_is_not_a_leftover_mark() {
+        assert_eq!(marks("⟦謎⟧の扉", "Door of ⟦Mystery⟧", "mv_mz"), 0);
+        assert_eq!(marks("コード⟦ph_7⟧", "Code ⟦ph_7⟧", "mv_mz"), 0);
+        assert_eq!(marks(r"\PIC[ph_01]絵", r"\PIC[ph_01]Art", "mv_mz"), 0);
+        assert_eq!(marks("@1\n「\\cself[8]」", "@1\n\\cself[8]", "wolf"), 0);
     }
 
     #[test]
