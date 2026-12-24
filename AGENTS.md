@@ -13,6 +13,10 @@ respecter le périmètre demandé et distinguer faits vérifiés, hypothèses et
    `git log -1 --oneline`, `git status --short` et les diffs utiles. La branche et
    le commit consignés sont un instantané, pas une instruction de changer de branche.
    Préserver les modifications locales préexistantes, y compris non suivies.
+   Exécuter aussi `git fetch` puis `git status -sb` : `git status --short` n'affiche pas
+   le retard. Si la copie locale est en retard sur `origin/main`, le dire à l'utilisateur
+   et lire le `tasks/handoff.md` distant (`git show origin/main:tasks/handoff.md`) avant
+   de planifier.
 3. Lire `tasks/lessons.md` et `CONTEXT.md`. Pour une tâche produit, lire les parties
    pertinentes de `tasks/todo.md`, `ROADMAP.md` et du plan ou de la story concernée.
 4. Avant d'agir, annoncer brièvement : ce qui est acquis, ce qui reste incertain
