@@ -15,6 +15,7 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 use crate::commands::project::insert_source_file;
+use crate::core::project_lock::ProjectLock;
 use crate::core::{manifest, originals};
 use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
@@ -157,12 +158,15 @@ pub async fn set_text_categories(
     set_text_categories_core(&state, project_id, changes).await
 }
 
-/// [`set_text_categories`] without Tauri.
+/// [`set_text_categories`] without Tauri. Takes the project lock.
 pub(crate) async fn set_text_categories_core(
     state: &AppState,
     project_id: String,
     changes: Vec<CategoryChange>,
 ) -> Result<CoverageView, String> {
+    let _lock = ProjectLock::acquire(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let Some((report, store)) = scan_project(
         &state.db,
         &state.data_dir,

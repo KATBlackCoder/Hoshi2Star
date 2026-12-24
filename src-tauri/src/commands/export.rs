@@ -12,6 +12,7 @@ use serde::Serialize;
 
 use std::io::Write as _;
 
+use crate::core::project_lock::ProjectLock;
 use crate::db::project_context::ProjectContext;
 use crate::{
     commands::{
@@ -255,6 +256,9 @@ pub async fn strip_font_prefixes(
     project_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
+    let _lock = ProjectLock::acquire(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT s.id, s.target_text FROM segments s \
          JOIN source_files sf ON s.source_file_id = sf.id \
@@ -303,7 +307,8 @@ pub async fn export_project(
 
 /// [`export_project`] without Tauri. It only refuses critical QA errors: like
 /// the interface, a caller must itself refuse a project with untranslated
-/// segments (plan CL, CL-D4).
+/// segments (plan CL, CL-D4). It does not take the project lock either: the
+/// app exports freely, the command-line tool takes the lock itself (CL-D8).
 pub(crate) async fn export_project_core(
     state: &AppState,
     project_id: String,

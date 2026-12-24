@@ -7,7 +7,7 @@ use tauri::Manager;
 
 use crate::{
     commands::run_events::AppRunEvents,
-    core::manifest,
+    core::{manifest, project_lock::ProjectLock},
     domain::types::{ProviderConfig, SourceFile},
     llm::{
         pipeline::{self, PipelineError},
@@ -47,6 +47,32 @@ async fn check_provider(
         })
 }
 
+/// Projects of the segments a run is asked for: those of `ids`, else that of
+/// `file_id`. One in practice.
+async fn projects_of(
+    db: &sqlx::SqlitePool,
+    ids: &[String],
+    file_id: Option<&str>,
+) -> Result<Vec<String>, sqlx::Error> {
+    if ids.is_empty() {
+        return sqlx::query_scalar("SELECT project_id FROM source_files WHERE id = ?")
+            .bind(file_id)
+            .fetch_all(db)
+            .await;
+    }
+    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
+    let query = format!(
+        "SELECT DISTINCT sf.project_id FROM segments s \
+         JOIN source_files sf ON sf.id = s.source_file_id \
+         WHERE s.id IN ({placeholders}) ORDER BY sf.project_id"
+    );
+    let mut query = sqlx::query_scalar(&query);
+    for id in ids {
+        query = query.bind(id);
+    }
+    query.fetch_all(db).await
+}
+
 /// Launch a batch LLM translation in a background task (non-blocking).
 ///
 /// If `ids` is non-empty, translates exactly those segments.
@@ -63,6 +89,19 @@ pub async fn translate_segments(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
+    // Before the lines are listed: another run could be translating them.
+    let mut locks = Vec::new();
+    for project_id in projects_of(&state.db, &ids, file_id.as_deref())
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        locks.push(
+            ProjectLock::acquire(&state.data_dir, &project_id)
+                .await
+                .map_err(|error| error.to_string())?,
+        );
+    }
+
     // Fetch (id, source_text) pairs — either from explicit ids or from file
     let pairs: Vec<(String, String)> = if !ids.is_empty() {
         let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
@@ -86,6 +125,7 @@ pub async fn translate_segments(
     };
 
     if pairs.is_empty() {
+        drop(locks);
         AppRunEvents(app).emit(RunEvent::Completed(RunSummary::default()));
         return Ok(());
     }
@@ -109,6 +149,7 @@ pub async fn translate_segments(
         );
 
         if let Err(error) = check_provider(&provider, &provider_config.url).await {
+            drop(locks);
             events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
                 &error, count,
             )));
@@ -175,11 +216,15 @@ pub async fn translate_segments(
                 summary.add(&outcome.results);
                 summary.repaired = outcome.repaired;
                 summary.cancelled = outcome.cancelled;
+                drop(locks);
                 events.emit(RunEvent::Completed(summary));
             }
-            Err(error) => events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
-                &error, count,
-            ))),
+            Err(error) => {
+                drop(locks);
+                events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
+                    &error, count,
+                )));
+            }
         }
     });
 
@@ -203,12 +248,15 @@ struct ProjectRun {
     total: usize,
     /// Set when the caller asked for fewer segments than the project has left.
     limit: Option<usize>,
+    /// Held until the run ends, just before its end is reported.
+    lock: ProjectLock,
 }
 
-/// List the work and announce it. `None`: nothing is left to translate, and
+/// List the work of the project held by `lock` and announce it. `None`: nothing is left to translate, and
 /// the empty summary was already emitted.
 async fn start_project_run(
     state: &AppState,
+    lock: ProjectLock,
     project_id: &str,
     limit: Option<usize>,
     events: &dyn RunEvents,
@@ -233,6 +281,7 @@ async fn start_project_run(
     let total = limit.map_or(pending, |limit| limit.min(pending));
 
     if total == 0 {
+        drop(lock);
         events.emit(RunEvent::Completed(RunSummary::default()));
         return Ok(None);
     }
@@ -243,6 +292,7 @@ async fn start_project_run(
         files,
         total,
         limit,
+        lock,
     }))
 }
 
@@ -256,10 +306,12 @@ async fn finish_project_run(
     events: &dyn RunEvents,
 ) -> Result<RunSummary, PipelineError> {
     let outcome = translate_project_files(state, &run, config, cooldown, events).await;
+    let ProjectRun { total, lock, .. } = run;
+    drop(lock);
     match &outcome {
         Ok(summary) => events.emit(RunEvent::Completed(summary.clone())),
         Err(error) => events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
-            error, run.total,
+            error, total,
         ))),
     }
     outcome
@@ -387,6 +439,9 @@ async fn translate_project_files(
 /// Translate everything left in a project, or only `limit` segments, and
 /// wait for the end. Works without Tauri.
 ///
+/// Takes the project lock, before the cancel request of an earlier run is
+/// cleared: a refused run must not revive the one it met.
+///
 /// The run is reported to `events` as it goes. An error before `Started` (the
 /// project could not be read) is only returned; later ones are also emitted.
 /// `translation_cancel` stops it before the next batch: that is a normal end,
@@ -399,7 +454,8 @@ pub async fn translate_all_core(
     limit: Option<usize>,
     events: &dyn RunEvents,
 ) -> Result<RunSummary, PipelineError> {
-    match start_project_run(state, project_id, limit, events)
+    let lock = ProjectLock::acquire(&state.data_dir, project_id).await?;
+    match start_project_run(state, lock, project_id, limit, events)
         .await
         .map_err(|error| PipelineError::Database(error.to_string()))?
     {
@@ -426,7 +482,10 @@ pub async fn translate_all_segments(
     app: tauri::AppHandle,
 ) -> Result<(), String> {
     let events = AppRunEvents(app.clone());
-    let Some(run) = start_project_run(&state, &project_id, None, &events)
+    let lock = ProjectLock::acquire(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    let Some(run) = start_project_run(&state, lock, &project_id, None, &events)
         .await
         .map_err(|error| error.to_string())?
     else {
@@ -471,6 +530,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::core::project_lock::ProjectLock;
     use crate::domain::types::ResourceProfile;
 
     /// Echoes a translation per source line and counts the requests.
@@ -698,6 +758,56 @@ mod tests {
         assert_eq!(second.count, 4);
         assert_eq!(translated(&state).await, 5);
         chat.assert_hits(5);
+    }
+
+    #[tokio::test]
+    async fn a_run_is_refused_while_another_one_holds_the_project() {
+        let server = MockServer::start();
+        let (state, dir) = state_with_five_segments().await;
+        let _other = ProjectLock::acquire(dir.path(), PROJECT).await.unwrap();
+        state.translation_cancel.store(true, Ordering::SeqCst);
+        let events = Recorder::default();
+
+        let error = translate_all_core(&state, PROJECT, &config(&server), NO_REST, None, &events)
+            .await
+            .unwrap_err();
+
+        assert!(error.to_string().starts_with("project_busy"), "{error}");
+        assert!(events.events.lock().unwrap().is_empty());
+        // The cancel request of the run in progress is not cleared.
+        assert!(state.translation_cancel.load(Ordering::SeqCst));
+    }
+
+    /// Probes the project at each event of a run.
+    struct LockProbe {
+        data_dir: std::path::PathBuf,
+        free: Mutex<Vec<(&'static str, bool)>>,
+    }
+
+    impl RunEvents for LockProbe {
+        fn emit(&self, event: RunEvent) {
+            let free = ProjectLock::for_edit(&self.data_dir, PROJECT).is_ok();
+            self.free.lock().unwrap().push((event.name(), free));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_holds_the_project_until_it_reports_its_end() {
+        let server = MockServer::start();
+        fake_provider(&server);
+        let (state, dir) = state_with_five_segments().await;
+        let probe = LockProbe {
+            data_dir: dir.path().to_path_buf(),
+            free: Mutex::default(),
+        };
+
+        translate_all_core(&state, PROJECT, &config(&server), NO_REST, None, &probe)
+            .await
+            .unwrap();
+
+        for (name, free) in probe.free.lock().unwrap().iter() {
+            assert_eq!(*free, *name == "h2s://llm/completed", "{name}");
+        }
     }
 
     #[tokio::test]

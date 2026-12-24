@@ -11,6 +11,7 @@
 //! extraction as `open_project` and the same candidates as enabling an
 //! optional category. Pairing rules: [`resync::align`].
 
+use crate::core::project_lock::ProjectLock;
 use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
 use crate::engines::detector::Engine;
@@ -92,7 +93,18 @@ pub async fn resync_project<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ResyncSummary, String> {
+    // A preview writes nothing: only applying needs the project alone.
+    let lock = if apply {
+        Some(
+            ProjectLock::acquire(&state.data_dir, &project_id)
+                .await
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
     let summary = resync(&state, &project_id, apply).await?;
+    drop(lock);
     if summary.applied {
         let _ = app.emit("h2s://project/resynced", summary.clone());
     }

@@ -26,7 +26,7 @@
 //! Recursive batch-split logic lives in `split.rs`.
 //! Event payload types live in `progress.rs`.
 
-use crate::core::{qa, terminology::resolver, tm};
+use crate::core::{project_lock::LockError, qa, terminology::resolver, tm};
 use crate::engines::detector::Engine as GameEngine;
 use crate::llm::batch;
 use crate::llm::context::{self, PromptContextClass};
@@ -86,6 +86,9 @@ pub enum PipelineError {
     ProviderUnavailable { message: String, processed: usize },
     #[error("Database error: {0}")]
     Database(String),
+    /// The project could not be held: nothing was started.
+    #[error(transparent)]
+    Lock(#[from] LockError),
 }
 
 impl From<LlmError> for PipelineError {
