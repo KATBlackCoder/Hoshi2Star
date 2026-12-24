@@ -4,7 +4,7 @@
 //! Uses `sqlx::migrate!("./migrations")` to embed and run migrations at startup.
 
 use sqlx::migrate::Migrator;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use std::str::FromStr;
 
@@ -72,7 +72,11 @@ async fn repair_translation_secs(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 pub async fn init(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
     let opts = SqliteConnectOptions::from_str(&format!("sqlite://{db_path}"))?
         .create_if_missing(true)
-        .foreign_keys(true);
+        .foreign_keys(true)
+        // The app keeps reading while another process (the command-line tool)
+        // writes, and the reverse (plan CL, CL-D10). Writes still go one at a
+        // time.
+        .journal_mode(SqliteJournalMode::Wal);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
@@ -91,7 +95,9 @@ pub async fn init(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
         .zip(latest_embedded)
         .is_some_and(|(applied, embedded)| applied > embedded)
     {
-        validate_patch_schema(&pool).await?;
+        validate_patch_schema(&pool)
+            .await
+            .map_err(newer_database_error)?;
         log::warn!(
             "database migration version {} is newer than embedded version {}; \
              preserving migration history and using the compatible Patch schema",
@@ -112,6 +118,18 @@ pub async fn init(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
     Ok(pool)
 }
 
+/// Begin a transaction that reads before it writes.
+///
+/// A plain `begin()` only takes the write lock at its first write. In WAL mode
+/// that write fails at once (`SQLITE_BUSY_SNAPSHOT`, no waiting) when another
+/// connection committed since the first read. Taking the lock from the start
+/// makes it wait its turn instead.
+pub async fn begin_write(
+    pool: &SqlitePool,
+) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
+    pool.begin_with("BEGIN IMMEDIATE").await
+}
+
 async fn latest_applied_migration(pool: &SqlitePool) -> Result<Option<i64>, sqlx::Error> {
     let has_migration_table: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master \
@@ -127,6 +145,17 @@ async fn latest_applied_migration(pool: &SqlitePool) -> Result<Option<i64>, sqlx
     sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = TRUE")
         .fetch_one(pool)
         .await
+}
+
+/// This build cannot use the database of a newer version. Raised before the
+/// interface and its language exist, hence both languages.
+fn newer_database_error(source: sqlx::Error) -> sqlx::Error {
+    sqlx::Error::Protocol(format!(
+        "This database was written by a newer version of Hoshi2Star. Update the app and the \
+         command-line tool together. The database was not changed. / Cette base vient d'une \
+         version plus récente de Hoshi2Star. Mettez à jour l'app et le CLI ensemble. La base n'a \
+         pas été modifiée. Cause: {source}"
+    ))
 }
 
 async fn validate_patch_schema(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -751,6 +780,116 @@ mod tests {
 
         assert_eq!(project_count, 1);
         assert_eq!(future_checksum, vec![1, 2, 3]);
+    }
+
+    /// A database written by a newer version whose schema this build cannot
+    /// use: the message says what to do, in both languages of the app.
+    #[tokio::test]
+    async fn newer_database_gives_a_clear_error() {
+        let tmp = NamedTempFile::new().unwrap();
+        let path = tmp.path().to_str().unwrap().to_string();
+        let pool = init(&path).await.unwrap();
+        sqlx::query("ALTER TABLE segments RENAME COLUMN text_category TO category")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations \
+             (version, description, success, checksum, execution_time) \
+             VALUES (99, 'future test migration', TRUE, X'010203', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let message = init(&path).await.unwrap_err().to_string();
+
+        assert!(
+            message.contains("Update the app and the command-line tool together"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Mettez à jour l'app et le CLI ensemble"),
+            "{message}"
+        );
+        assert!(message.contains("`text_category`"), "{message}");
+    }
+
+    async fn insert_project(pool: &SqlitePool, id: &str) {
+        sqlx::query(
+            "INSERT INTO projects (id, name, engine, game_path) VALUES (?, ?, 'mv_mz', '/')",
+        )
+        .bind(id)
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    /// Two pools stand for the app and the command-line tool.
+    #[tokio::test]
+    async fn reader_is_not_blocked_by_a_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h2s.db").to_str().unwrap().to_string();
+        let writer = init(&path).await.unwrap();
+        let reader = init(&path).await.unwrap();
+        let count = "SELECT COUNT(*) FROM projects";
+
+        let mut write = writer.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO projects (id, name, engine, game_path) VALUES ('p', 'P', 'mv_mz', '/')",
+        )
+        .execute(&mut *write)
+        .await
+        .unwrap();
+        let mut read = reader.begin().await.unwrap();
+        let before: i64 = sqlx::query_scalar(count)
+            .fetch_one(&mut *read)
+            .await
+            .unwrap();
+        assert_eq!(before, 0);
+
+        // The open read does not hold the commit back either.
+        tokio::time::timeout(std::time::Duration::from_secs(2), write.commit())
+            .await
+            .expect("the commit waited for the reader")
+            .unwrap();
+        read.commit().await.unwrap();
+        let after: i64 = sqlx::query_scalar(count).fetch_one(&reader).await.unwrap();
+        assert_eq!(after, 1);
+    }
+
+    /// In WAL mode, a transaction that reads and then writes fails at once if
+    /// another one committed in between, whatever the busy timeout.
+    #[tokio::test]
+    async fn read_then_write_survives_a_concurrent_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h2s.db").to_str().unwrap().to_string();
+        let ours = init(&path).await.unwrap();
+        let theirs = init(&path).await.unwrap();
+
+        let mut tx = begin_write(&ours).await.unwrap();
+        let _: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        let concurrent = tokio::spawn(async move { insert_project(&theirs, "theirs").await });
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        sqlx::query(
+            "INSERT INTO projects (id, name, engine, game_path) VALUES ('ours', 'O', 'mv_mz', '/')",
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        concurrent.await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM projects")
+            .fetch_one(&ours)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
     }
 
     /// Verify the status CHECK constraint rejects invalid values.

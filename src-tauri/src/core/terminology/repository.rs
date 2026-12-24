@@ -3,6 +3,8 @@ use std::str::FromStr;
 
 use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 
+use crate::db::pool::begin_write;
+
 use super::language::is_reusable_lexical_unit;
 use super::normalize::{clean_optional_text, normalize_language, normalize_term};
 use super::types::{
@@ -791,7 +793,7 @@ async fn globalize_translation_ids(
         conflicts: 0,
         skipped: ids.len().saturating_sub(sources.len()) as u64,
     };
-    let mut transaction = pool.begin().await?;
+    let mut transaction = begin_write(pool).await?;
     for source in sources {
         if source.project_id.is_none() {
             summary.skipped += 1;

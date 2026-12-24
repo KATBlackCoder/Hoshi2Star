@@ -12,6 +12,7 @@
 //! sides ordered by extraction order) — never by segment UUIDs, which are
 //! local to each database.
 
+use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -530,7 +531,7 @@ pub async fn apply_h2s_import(
         ..Default::default()
     };
 
-    let mut tx = state.db.begin().await.map_err(|e| e.to_string())?;
+    let mut tx = begin_write(&state.db).await.map_err(|e| e.to_string())?;
 
     apply_segments(
         &mut tx,

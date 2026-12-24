@@ -11,6 +11,7 @@
 //! extraction as `open_project` and the same candidates as enabling an
 //! optional category. Pairing rules: [`resync::align`].
 
+use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
 use crate::engines::detector::Engine;
 use std::collections::{HashMap, HashSet};
@@ -522,7 +523,7 @@ async fn write(
     new_files: &[NewFile],
 ) -> Result<(), String> {
     let error = |error: sqlx::Error| error.to_string();
-    let mut tx = db.begin().await.map_err(error)?;
+    let mut tx = begin_write(db).await.map_err(error)?;
     let mut next_rowid: i64 =
         sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) + 1 FROM segments")
             .fetch_one(&mut *tx)

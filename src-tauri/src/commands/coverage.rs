@@ -16,6 +16,7 @@ use sqlx::SqlitePool;
 
 use crate::commands::project::insert_source_file;
 use crate::core::{manifest, originals};
+use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
 use crate::engines::detector::Engine;
 use crate::engines::filter::{classify_file_type, FileClass};
@@ -456,7 +457,7 @@ async fn apply_changes(
     .collect();
     let game_path = ProjectContext::load(db, project_id).await?.game_path;
 
-    let mut tx = db.begin().await.map_err(|error| error.to_string())?;
+    let mut tx = begin_write(db).await.map_err(|error| error.to_string())?;
     // js/plugins.js is not part of core extraction: register it on first use.
     let needs_plugins_row = changes
         .iter()

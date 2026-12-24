@@ -16,6 +16,7 @@ use crate::core::terminology::types::{
     PaginatedTerminology, TerminologyEntryView, TerminologyQuery, TerminologyStats,
     TerminologyTranslationView, TranslationScope, UpdateTermInput, UpsertTranslationInput,
 };
+use crate::db::pool::begin_write;
 use crate::domain::types::ProviderConfig;
 use crate::engines::wolf::extractor::extract_wolf_speaker_names;
 use crate::llm::provider::{LlmProvider, OpenAiCompatibleProvider};
@@ -159,7 +160,7 @@ async fn extract_wolf_speakers_into_terminology(
                 .map(|speaker| (segment_id, speaker.canonical))
         })
         .collect::<Vec<_>>();
-    let mut transaction = pool.begin().await?;
+    let mut transaction = begin_write(pool).await?;
     let mut result = Vec::with_capacity(speakers.len());
     for speaker in speakers {
         let normalized = normalize_term(&speaker.canonical, source_language)?;
