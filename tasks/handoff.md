@@ -1,14 +1,14 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session cloud, plan CL phase 1 écrite, PR à fusionner).
+**Mis à jour :** 2026-12-24 — Claude (session locale, plan CL phase 1 relue et fusionnée, PR #45 ; essai dans l'app à faire).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
-**Objectif utilisateur :** objectif 2, déchiffrer un jeu Wolf dans l'app avec unwolf (plan UWF, en tête de `tasks/todo.md`).
-**Statut :** **plan UWF terminé le 2026-11-19.** UWF-1 à UWF-6 fusionnés (PR #41) ; UWF-V validé en jeu sur les deux
+**Objectif utilisateur :** plan CL, le terminal comme outil principal et l'app comme écran simple (en tête de `tasks/todo.md`).
+**Statut :** plan CL, phase 1 sur 4 fusionnée le 2026-12-24 (section suivante). **Plan UWF terminé le 2026-11-19.** UWF-1 à UWF-6 fusionnés (PR #41) ; UWF-V validé en jeu sur les deux
 jeux, en anglais (`docs/journal/2026-11-18-uwf-v.md`) ; UWF-7 (retrait de `engines/wolf/decrypt/`, −3 586 lignes)
 fusionné (PR #43, `a8c50fb`, gate cloud 827 / 0 / 12, Vitest 210 ; `docs/journal/2026-11-18-uwf-7.md`). Branches
-supprimées ; `origin` n'a que `main`.
+supprimées.
 **Fait (2026-11-19) :** plan UWD, dialogue de déchiffrement (écran « arrêté » avec « Reprendre », X caché
 pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-dialog-stop`, journal
 `docs/journal/2026-11-19-uwd-dialogue.md` ; code, tests et essai dans l'app faits ; **PR #44 fusionnée le 2026-11-19** (`8135ac9`), branche supprimée.
@@ -16,17 +16,21 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Phase 1 écrite, à fusionner (2026-12-24, Claude, session cloud) — CL-0 à CL-3
+## Phase 1 fusionnée, essai réel à faire (2026-12-24, Claude) — CL-0 à CL-3
 
-- PR ouverte : [KATBlackCoder/Hoshi2Star#45](https://github.com/KATBlackCoder/Hoshi2Star/pull/45).
-- Branche `feat/cl-phase-1`, partie de `main` @ `05873fd`. Journal : `docs/journal/2026-12-24-cl-phase-1.md`.
+- **PR fusionnée le 2026-12-24** (`cb8759f`) : [KATBlackCoder/Hoshi2Star#45](https://github.com/KATBlackCoder/Hoshi2Star/pull/45). Aucune version publiée.
+- Branche `feat/cl-phase-1` (encore sur `origin`), partie de `main` @ `05873fd`. Journaux : `docs/journal/2026-12-24-cl-phase-1.md` (écriture),
+  `docs/journal/2026-12-24-cl-phase-1-relecture.md` (relecture et fusion).
 - Commits : `9be8788` CL-0, `38c265d` CL-1, `78df02c` CL-2, `b0f2a2c`, `6027abd` et `3f1c059` CL-3 ; après relecture, `de4c16f`
   (attente de 60 s si la base est occupée) et `71d91b1` (réglages relus à leur ouverture et avant chaque traduction).
 - Gate cloud : `cargo fmt --check` OK, `clippy --all-targets -D warnings` OK, `cargo test` 856 réussis, 0 échec, 12 ignorés, typecheck OK, lint 0 erreur (10 avertissements), Vitest 243 réussis. Aucun test existant de `src-tauri/tests/` modifié.
 - **Non vérifié :** l'app réelle (aucun lancement), Windows, et le verrou des quatre commandes liées à la fenêtre
   (`translate_segments`, `translate_all_segments`, `translate_terminology_entries`, `apply_h2s_import`).
-- **Prochaine action :** l'utilisateur relit et fusionne, puis compile quand il le décide et essaie : modifier une ligne
-  pendant une traduction, fermer et rouvrir. Ensuite seulement, CL-4 (CLI), en session cloud, à sa demande.
+- **Limite connue :** ouvrir un jeu garde la base bloquée pendant toute l'extraction ; au-delà de 60 s, une traduction en cours
+  peut encore s'arrêter. Vraie solution, pas planifiée : extraire avant d'ouvrir la transaction (`open_project_core`).
+- **Prochaine action :** l'utilisateur compile quand il le décide, app fermée et `hoshi2star.db` copiée avant (passage en WAL),
+  puis essaie : pendant « Traduire tout », modifier une ligne traduite (accepté), une ligne en attente (refusé avec message),
+  supprimer le projet (refusé) ; fermer et rouvrir. Ensuite seulement, CL-4 (CLI), en session cloud, à sa demande.
 
 ## Plan validé (2026-12-24, Claude, session locale) — CL : terminal principal, app simple et facultative
 
