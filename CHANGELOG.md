@@ -18,7 +18,7 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 - Change the database to WAL mode, so that another program can read it while a translation writes to it. A manual copy of `hoshi2star.db` must now include the `-wal` and `-shm` files next to it, or be made with the app closed.
 - Change the settings to be read from disk again when they open, before each save and before each translation or A/B comparison. What another program changed in the meantime is shown, used and kept; the API key stays in memory for the same server only.
 - Change database writes to wait up to 60 seconds, instead of 5, for the one in progress, so that opening a large game no longer stops a translation of another project.
-- Change what happens when a gateway cuts a long request (HTTP 524, after 100 seconds on a RunPod proxy): the batch is split in two and the next ones keep a size that works, instead of the same batch being sent again until the translation stops. Three single lines cut in a row still stop it.
+- Change what happens when a gateway cuts a long request (HTTP 524, after 100 seconds on a RunPod proxy): the batch is split in two and the next ones keep a size that works, instead of the same batch being sent again until the translation stops. Three single lines cut in a row still stop it. Glossary terms are split the same way; a term that times out even alone is left untranslated and the others are saved.
 - Explain, in French and in English, that the app must be updated when the database comes from a newer, incompatible version.
 
 ### Fixed

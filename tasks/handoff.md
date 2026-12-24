@@ -22,7 +22,10 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   Journal : `docs/journal/2026-12-24-cl-phase-2.md` (commits, tests, écarts au plan, limites).
 - Livré : programme `src-tauri/src/cli/` (`--features cli`), erreur 524 (`llm/gateway.rs`), workflow manuel `cli.yml`, `docs/cli.md`,
   `docs/cli-ia.md`, ADR-011.
-- Contrôles cloud : `cargo test` 876 réussis / 0 échec / 12 ignorés, 936 avec `--features cli` ; Vitest 243 ; détail au journal.
+- **Après relecture (2026-12-24)**, deux corrections demandées par l'utilisateur, journal `docs/journal/2026-12-24-cl-phase-2-corrections.md` :
+  `8abf2fa` Ctrl+C arrête toute commande du menu et la fin d'`open --unpack` ; `0f87a44` `glossary translate` coupe ses demandes en 524
+  et suit `batch_size`.
+- Contrôles cloud sur `0f87a44` : `cargo test` 881 réussis / 0 échec / 12 ignorés, 947 avec `--features cli` ; Vitest 243 ; détail au journal
 - **Non vérifié :** vrai modèle, vrai jeu, pod, Windows, workflow sur GitHub, app relancée après cette phase.
 - **Prochaine action :** l'utilisateur relit et fusionne. Ensuite CL-10, essai réel en local : base sauvegardée d'abord, app et CLI
   compilés depuis le même commit.

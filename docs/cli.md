@@ -81,13 +81,16 @@ read -rs HOSHI2STAR_API_KEY && export HOSHI2STAR_API_KEY
 
 - `batch_size` : lignes par requête, dans la limite du profil (`eco` 8, `balanced` 20, `fast` 100).
 - `rest_every_mins`, `rest_mins` : pauses pour ménager la machine. `--rest 0` les supprime, par exemple sur un pod loué.
-- Le proxy d'un pod RunPod coupe une requête après 100 s (erreur 524). Le lot est alors coupé en deux et les suivants
-  gardent la taille qui passe. Trois lignes seules coupées d'affilée arrêtent la traduction.
+- Pour `glossary translate`, c'est aussi le nombre de termes par requête (50 au plus avec `fast`).
+- Le proxy d'un pod RunPod coupe une requête après 100 s (erreur 524). Le lot, de lignes ou de termes, est alors coupé en
+  deux et les suivants gardent la taille qui passe. Une ligne ou un terme coupé même seul est compté en échec, et la commande
+  continue (code 3). Trois d'affilée l'arrêtent (code 5) ; ce qui est déjà enregistré le reste.
 
 ## Arrêter et reprendre
 
-- **Ctrl+C** : la requête en cours se termine, son résultat est enregistré, puis arrêt. Cela peut prendre quelques minutes.
-  Un second Ctrl+C coupe tout de suite.
+- **Ctrl+C** arrête toujours la commande en cours, dans le menu comme en appel direct.
+- `translate` et `glossary translate` s'arrêtent proprement : la requête en cours se termine, son résultat est enregistré, puis
+  arrêt. Cela peut prendre quelques minutes. Un second Ctrl+C coupe tout de suite.
 - Relancer `translate` reprend ce qui manque, même après un plantage.
 - Un projet en cours de traduction est verrouillé, pour l'app aussi : une seule opération à la fois. Une ligne déjà traduite
   peut être corrigée ; une ligne en attente est refusée.

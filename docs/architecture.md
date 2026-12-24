@@ -70,7 +70,7 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `projects.rs`, `segments.rs`, `options.rs`, `glossary.rs`, `server.rs`, `quality.rs` | Une famille de commandes chacun. |
 | `run.rs` | `translate` : reçoit les `RunEvents`, tient l'état du run et l'affichage. |
 | `menu.rs` | Menu sans argument, dans un terminal : il ne fait que construire des lignes de commande. |
-| `signals.rs` | Ctrl+C, SIGTERM, terminal fermé. |
+| `signals.rs` | Ctrl+C, SIGTERM, terminal fermé : arrêt propre pour la commande qui écoute, arrêt immédiat pour les autres. |
 
 ### `commands/` — couche IPC
 
@@ -121,7 +121,7 @@ mise en page.
 | `pipeline.rs` | Orchestration par lots : dédoublonnage, TM, jetons, contexte, appel, restauration, QA, écriture, événements, pauses. |
 | `provider.rs` | Trait `LlmProvider` et `OpenAiCompatibleProvider` (Ollama et API compatibles). |
 | `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). |
-| `gateway.rs` | Délais dépassés (HTTP 524) : taille de lot qui passe, panne après trois lignes seules. |
+| `gateway.rs` | Délais dépassés (HTTP 524) : taille de lot qui passe, panne après trois lignes ou termes seuls. |
 | `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai segment par segment si la QA sémantique refuse. |
 | `batch.rs`, `progress.rs`, `prompts.rs` | Lots et dédoublonnage ; événements `h2s://llm/*` (`RunEvent`, trait `RunEvents` : le pipeline ne connaît pas Tauri) ; gabarits (`src-tauri/prompts/`). |
 | `context/` | Contexte envoyé au LLM, par moteur (`mv_mz.rs`, `wolf.rs`). |

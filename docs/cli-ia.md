@@ -30,8 +30,11 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
      ouvert à tous.
    - `models --provider <serveur> --url <adresse> --json` : le serveur répond et le modèle est listé. Code 5 : il ne répond pas.
 3. **Régler.** `config set provider custom url <adresse> model <modèle> --json`. L'app lit les mêmes réglages.
-   - Machine de l'utilisateur : garde les pauses. Pod : `rest_mins 0`, et commence avec `batch_size 8`.
+   - Machine de l'utilisateur : garde les pauses. Pod : `rest_mins 0`, et commence avec `batch_size 8`. Il vaut aussi pour les termes
+     du glossaire.
 4. **Noms.** `glossary scan <id>`, puis `glossary translate <id>`, puis `glossary list <id>`.
+   - Code 3 : des termes sont en échec (`data.failed`). Relance une fois, puis écris les derniers avec `glossary add`. Code 5 :
+     le serveur ne répond plus ; les noms déjà traduits sont gardés.
    - Relis tous les noms : une erreur se retrouve dans tout le jeu. Corrige avec `glossary edit <id> <terme> --target <nom>`.
    - Montre les personnages principaux à l'utilisateur.
 5. **Échantillon.** `translate <id> --limit 20 --json`, puis `segments <id> --status translated --limit 20 --json`.

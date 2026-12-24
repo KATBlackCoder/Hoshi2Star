@@ -312,7 +312,9 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     `japanese_titles_stay_aligned`. L'aspect se juge à l'œil, avec l'utilisateur.
 - [x] **CL-8 — Erreur 524.**
   - Dans `translate` seulement : nouvelle erreur `LlmError::GatewayTimeout`, sans nouvel essai à l'identique ; `split.rs`
-    coupe le lot en deux. `chat` (terminologie) garde son comportement.
+    coupe le lot en deux. `chat` garde son comportement. **Changé après relecture (2026-12-24, demandé par l'utilisateur)** :
+    les termes du glossaire passent par `chat_batch`, qui coupe aussi en deux, car `glossary translate` échouait toujours au
+    même endroit.
   - Retenir la taille qui passe pour le reste du run, sinon chaque lot reperdrait 100 s : méthode du trait
     `max_batch_hint()`, `usize::MAX` par défaut, lue par `translate_batch`.
   - Un segment seul en 524 est marqué en échec, le run continue. Au troisième d'affilée, le fournisseur rend `Unavailable`.
