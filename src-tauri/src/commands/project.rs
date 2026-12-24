@@ -8,7 +8,11 @@ use std::path::{Path, PathBuf};
 use sqlx::{QueryBuilder, Sqlite};
 
 use crate::{
-    core::{manifest, originals, qa, tm},
+    core::{
+        manifest, originals,
+        project_lock::{LockError, ProjectLock},
+        qa, tm,
+    },
     domain::types::*,
     engines::{
         detector::{detect_engine, guess_wolf_version_from_structure, DetectionError, Engine},
@@ -55,6 +59,16 @@ pub async fn open_project(
     source_lang: Option<String>,
     target_lang: Option<String>,
     state: tauri::State<'_, AppState>,
+) -> Result<OpenProjectResult, String> {
+    open_project_core(&state, path, source_lang, target_lang).await
+}
+
+/// [`open_project`] without Tauri.
+pub(crate) async fn open_project_core(
+    state: &AppState,
+    path: String,
+    source_lang: Option<String>,
+    target_lang: Option<String>,
 ) -> Result<OpenProjectResult, String> {
     // 0. Smart restore: check manifest before doing any engine detection
     let mut preserved_project_id: Option<String> = None;
@@ -345,12 +359,25 @@ pub async fn get_segments(
 /// 2. Otherwise runs QA checks and stores the score.
 /// 3. Inserts the (source, target) pair into the global TM for the project language pair.
 ///
+/// While a run holds the project, a line it still has to translate is refused
+/// ([`SEGMENT_PENDING_IN_RUN`]): the run would overwrite it. A line already
+/// translated can be corrected (plan CL, CL-D9).
+///
 /// Returns the updated `Segment` row (includes fresh `qa_score`).
 #[tauri::command]
 pub async fn update_segment(
     id: String,
     target_text: String,
     state: tauri::State<'_, AppState>,
+) -> Result<Segment, String> {
+    update_segment_core(&state, id, target_text).await
+}
+
+/// [`update_segment`] without Tauri.
+pub(crate) async fn update_segment_core(
+    state: &AppState,
+    id: String,
+    target_text: String,
 ) -> Result<Segment, String> {
     // Fetch source_text + project context for QA, TM and manifest refresh.
     let (
@@ -419,6 +446,16 @@ pub async fn update_segment(
         )
     };
 
+    // Held until the line is written: a run starting now waits for it.
+    let edit = match ProjectLock::for_edit(&state.data_dir, &project_id) {
+        Ok(lock) => Some(lock),
+        Err(LockError::Busy) => {
+            refuse_pending_segment(&state.db, &id).await?;
+            None
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+
     // Update DB with new translation + QA score
     sqlx::query(
         "UPDATE segments \
@@ -433,6 +470,8 @@ pub async fn update_segment(
     .execute(&state.db)
     .await
     .map_err(|e| e.to_string())?;
+
+    drop(edit);
 
     // Insert into TM (best-effort — never fail the command if TM insert fails).
     if !is_empty {
@@ -455,6 +494,28 @@ pub async fn update_segment(
     .map_err(|e| e.to_string())
 }
 
+/// Stable marker of an edit refused because a run will translate the line.
+pub const SEGMENT_PENDING_IN_RUN: &str = "segment_pending_in_run";
+
+/// Refuse a segment that a run picks up, by the run's own rule.
+async fn refuse_pending_segment(db: &sqlx::SqlitePool, id: &str) -> Result<(), String> {
+    let pending: bool = sqlx::query_scalar(&format!(
+        "SELECT {} FROM segments WHERE id = ?",
+        crate::commands::translate::RESUMABLE_SEGMENT
+    ))
+    .bind(id)
+    .fetch_one(db)
+    .await
+    .map_err(|error| error.to_string())?;
+    if pending {
+        return Err(format!(
+            "{SEGMENT_PENDING_IN_RUN}: an operation is running on this project and this line is \
+             still waiting for its translation"
+        ));
+    }
+    Ok(())
+}
+
 /// Return lightweight project statistics used to gate the "Export All" action.
 ///
 /// `untranslated_count` counts only `status = 'untranslated'` segments.
@@ -472,7 +533,7 @@ pub async fn get_project_stats(
 
 /// Project-wide counters. All four statuses are counted so that
 /// `untranslated + translated + needs_review + reviewed == total_segments`.
-async fn fetch_project_stats(
+pub(crate) async fn fetch_project_stats(
     pool: &sqlx::SqlitePool,
     project_id: &str,
 ) -> Result<ProjectStats, sqlx::Error> {
@@ -526,6 +587,11 @@ async fn fetch_project_stats(
 /// List all projects in the DB, ordered by most recently updated.
 #[tauri::command]
 pub async fn list_projects(state: tauri::State<'_, AppState>) -> Result<Vec<Project>, String> {
+    list_projects_core(&state).await
+}
+
+/// [`list_projects`] without Tauri.
+pub(crate) async fn list_projects_core(state: &AppState) -> Result<Vec<Project>, String> {
     sqlx::query_as::<_, Project>(
         "SELECT id, name, engine, game_path, \
                 COALESCE(source_language, 'ja') AS source_lang, \
@@ -545,6 +611,9 @@ pub async fn delete_project(
     project_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
+    let _lock = ProjectLock::acquire(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     // Fetch game_path before deleting so we can remove the manifest
     let game_path: Option<String> =
         sqlx::query_scalar("SELECT game_path FROM projects WHERE id = ?")

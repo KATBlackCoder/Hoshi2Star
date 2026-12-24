@@ -12,6 +12,8 @@
 //! sides ordered by extraction order) — never by segment UUIDs, which are
 //! local to each database.
 
+use crate::core::project_lock::ProjectLock;
+use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -508,6 +510,9 @@ pub async fn apply_h2s_import(
     state: tauri::State<'_, AppState>,
 ) -> Result<ImportReport, String> {
     let policy = Policy::parse(&policy)?;
+    let lock = ProjectLock::acquire(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
 
     // Defensive re-validation — the UI always previews first, but apply must
     // hold on its own (spec: no write path without the same checks).
@@ -530,7 +535,7 @@ pub async fn apply_h2s_import(
         ..Default::default()
     };
 
-    let mut tx = state.db.begin().await.map_err(|e| e.to_string())?;
+    let mut tx = begin_write(&state.db).await.map_err(|e| e.to_string())?;
 
     apply_segments(
         &mut tx,
@@ -556,6 +561,7 @@ pub async fn apply_h2s_import(
     tx.commit().await.map_err(|e| e.to_string())?;
 
     manifest::refresh_stats(&state.db, &project_id).await;
+    drop(lock);
     let _ = app.emit("h2s://project/import-done", report.clone());
 
     Ok(report)

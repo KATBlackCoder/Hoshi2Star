@@ -54,6 +54,7 @@ const INTEGRITY_ERROR =
   "js/plugins.js line 4: unplanned change";
 
 interface MockOptions {
+  stripError?: string;
   untranslated: number;
   statsError?: string;
   preflight?: ExportPreflight | Error;
@@ -65,6 +66,7 @@ interface MockOptions {
 /** Mock the backend; returns the arguments of every `export_project` and
  * `export_debug_project` call, with the command name. */
 function mockBackend({
+  stripError,
   untranslated,
   statsError,
   preflight,
@@ -86,6 +88,11 @@ function mockBackend({
       case "preflight_export":
         if (preflight instanceof Error) throw preflight;
         return preflight ?? { locale: null };
+      case "scan_font_status":
+        return { engine: "mv_mz", existingFontCount: 2 };
+      case "strip_font_prefixes":
+        if (stripError) throw stripError;
+        return undefined;
       case "export_project":
         exportCalls.push(args);
         if (exportResult instanceof Error) throw exportResult.message;
@@ -319,5 +326,28 @@ describe("useAppHandlers — Translate all (audit F2)", () => {
       i18n.t("toasts.translateAllError", { error: "db locked" }),
     );
     expect(result.current.showTranslateAll).toBe(false);
+  });
+});
+
+describe("useAppHandlers — project held by another operation (plan CL)", () => {
+  it("says so and exports nothing when the font prefixes cannot be removed", async () => {
+    const exportCalls = mockBackend({
+      untranslated: 0,
+      stripError: "project_busy: another operation is running",
+    });
+    const { result } = renderHook(() => useAppHandlers());
+
+    await act(async () => {
+      await result.current.handleExportConfirm();
+    });
+    await act(async () => {
+      await result.current.handleExportFontSkip();
+    });
+
+    expect(toast.error).toHaveBeenCalledWith(
+      i18n.t("toasts.exportError", { error: i18n.t("lockErrors.projectBusy") }),
+    );
+    expect(exportCalls).toHaveLength(0);
+    expect(result.current.isExporting).toBe(false);
   });
 });

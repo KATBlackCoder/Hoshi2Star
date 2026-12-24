@@ -119,7 +119,9 @@ export function TerminologyWorkspace() {
     setScanProgress(null);
     void queryClient.invalidateQueries({ queryKey: terminologyKeys.all });
     if (done.status === "failed")
-      toast.error(done.error ?? t("terminology.scanFailed"));
+      toast.error(
+        done.error ? errorMessage(done.error) : t("terminology.scanFailed"),
+      );
     else
       toast.success(
         t(

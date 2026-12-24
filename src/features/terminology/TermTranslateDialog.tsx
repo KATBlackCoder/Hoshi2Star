@@ -20,6 +20,7 @@ import type {
 import { terminologyApi } from "./api";
 import { TerminologySelect } from "./TerminologySelect";
 import { errorMessage } from "@/lib/utils";
+import { freshProviderConfig } from "@/stores/settings";
 
 type SelectionMode = "selected" | "visible" | "untranslated";
 
@@ -71,6 +72,7 @@ export function TermTranslateDialog({
   async function start() {
     if (!ids.length) return;
     setRunning(true);
+    const freshConfig = await freshProviderConfig();
     let unlisten: Array<() => void> = [];
     unlisten = await Promise.all([
       terminologyApi.onTranslateProgress((event) => {
@@ -81,7 +83,7 @@ export function TermTranslateDialog({
         if (activeJobId.current && event.jobId !== activeJobId.current) return;
         unlisten.forEach((fn) => fn());
         activeJobId.current = null;
-        if (event.error) toast.error(event.error);
+        if (event.error) toast.error(errorMessage(event.error));
         else
           toast.success(
             t("terminology.translateDialog.done", {
@@ -99,7 +101,7 @@ export function TermTranslateDialog({
         targetLanguage,
         projectId,
         scope,
-        providerConfig,
+        providerConfig: freshConfig,
       });
       activeJobId.current = started.jobId;
     } catch (error) {

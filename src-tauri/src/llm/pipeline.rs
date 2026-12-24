@@ -10,7 +10,7 @@
 //! 7. Persist the batch's `target_text`/`status` to the DB immediately
 //!    (incremental persistence — a crash mid-run only loses the in-flight batch)
 //! 8. Emit `h2s://llm/segments-updated` (the batch's persisted `target_text`/
-//!    `status`) and `h2s://llm/progress` (if an `AppHandle` was provided), and
+//!    `status`) and `h2s://llm/progress` (if a `RunEvents` listener was provided), and
 //!    call `on_progress(done, total)`. Per-segment outcomes are summarised once
 //!    by the caller (`RunSummary`), never one event per segment.
 //! 9. If a `CooldownState` was provided, possibly `.await` a rest period
@@ -26,11 +26,13 @@
 //! Recursive batch-split logic lives in `split.rs`.
 //! Event payload types live in `progress.rs`.
 
-use crate::core::{qa, terminology::resolver, tm};
+use crate::core::{project_lock::LockError, qa, terminology::resolver, tm};
 use crate::engines::detector::Engine as GameEngine;
 use crate::llm::batch;
 use crate::llm::context::{self, PromptContextClass};
-use crate::llm::progress::{CoolingPayload, ProgressPayload, SegmentUpdatePayload};
+use crate::llm::progress::{
+    CoolingPayload, ProgressPayload, RunEvent, RunEvents, SegmentUpdatePayload,
+};
 use crate::llm::provider::{LlmError, LlmProvider, PromptContextPolicy, TranslationContext};
 use crate::llm::semantic_retry::{self, SemanticRetryRequest};
 use crate::llm::split::{llm_translate_with_split, PipelineBatchMetrics};
@@ -39,7 +41,6 @@ use serde::Serialize;
 use sqlx::SqlitePool;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use tauri::Emitter;
 use thiserror::Error;
 
 #[cfg(test)]
@@ -85,6 +86,9 @@ pub enum PipelineError {
     ProviderUnavailable { message: String, processed: usize },
     #[error("Database error: {0}")]
     Database(String),
+    /// The project could not be held: nothing was started.
+    #[error(transparent)]
+    Lock(#[from] LockError),
 }
 
 impl From<LlmError> for PipelineError {
@@ -115,26 +119,26 @@ impl CooldownState {
     }
 
     /// If enough time has elapsed since the last rest, sleep for `duration`,
-    /// emitting `h2s://llm/cooling { remainingSecs }` once per second so the
-    /// frontend can display a countdown. No-op if `duration` is zero or the
+    /// emitting `h2s://llm/cooling { remainingSecs }` once per second so a
+    /// listener can display a countdown. No-op if `duration` is zero or the
     /// threshold hasn't elapsed yet. A set `cancel` flag ends the rest early.
-    async fn maybe_rest(&mut self, handle: &tauri::AppHandle, cancel: Option<&AtomicBool>) {
+    async fn maybe_rest(&mut self, events: Option<&dyn RunEvents>, cancel: Option<&AtomicBool>) {
         if self.duration.is_zero() || self.last_rest.elapsed() < self.threshold {
             return;
         }
 
+        let announce = |remaining_secs| {
+            if let Some(events) = events {
+                events.emit(RunEvent::Cooling(CoolingPayload { remaining_secs }));
+            }
+        };
         let mut remaining = self.duration.as_secs();
         while remaining > 0 && !cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
-            let _ = handle.emit(
-                "h2s://llm/cooling",
-                CoolingPayload {
-                    remaining_secs: remaining,
-                },
-            );
+            announce(remaining);
             tokio::time::sleep(Duration::from_secs(1)).await;
             remaining -= 1;
         }
-        let _ = handle.emit("h2s://llm/cooling", CoolingPayload { remaining_secs: 0 });
+        announce(0);
 
         self.last_rest = Instant::now();
     }
@@ -233,19 +237,19 @@ async fn persist_batch_results(
 ///
 /// `segments` is a list of `(id, source_text)` pairs. After each inner batch:
 /// - `target_text`/`status` are persisted to the DB immediately
-/// - if `app_handle` is `Some`, `h2s://llm/segments-updated` and
+/// - if `events` is `Some`, `h2s://llm/segments-updated` and
 ///   `h2s://llm/progress` are emitted
 /// - `on_progress(done, total)` is called (used by tests)
-/// - if `cooldown` is `Some` (and `app_handle` is `Some`), the automatic
-///   cooldown may `.await` a rest period before the next batch
+/// - if `cooldown` is `Some`, the automatic cooldown may `.await` a rest
+///   period before the next batch
 ///
 /// `global_progress`, when `Some((done_offset, global_total))`, rewrites the
 /// `done`/`total` reported to `on_progress` and emitted in `ProgressPayload`
 /// as `(done_offset + done, global_total)` — used by "Translate All" so the
 /// progress bar reflects the whole project, not just the current file.
 ///
-/// The public `run` function wraps this with a real Tauri `AppHandle` for
-/// event emission. Tests call `run_inner` directly with `None, None, None`
+/// The public `run` function wraps this with a listener and a cancellation
+/// flag. Tests call `run_inner` directly with `None, None, None`
 /// and a closure.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_inner<P, F>(
@@ -253,7 +257,7 @@ pub async fn run_inner<P, F>(
     provider: &P,
     context: TranslationContext,
     db: &SqlitePool,
-    app_handle: Option<&tauri::AppHandle>,
+    events: Option<&dyn RunEvents>,
     cooldown: Option<&mut CooldownState>,
     global_progress: Option<(usize, usize)>,
     on_progress: F,
@@ -267,7 +271,7 @@ where
         provider,
         context,
         db,
-        app_handle,
+        events,
         cooldown,
         global_progress,
         on_progress,
@@ -284,7 +288,7 @@ pub async fn run_inner_with_metrics<P, F>(
     provider: &P,
     context: TranslationContext,
     db: &SqlitePool,
-    app_handle: Option<&tauri::AppHandle>,
+    events: Option<&dyn RunEvents>,
     cooldown: Option<&mut CooldownState>,
     global_progress: Option<(usize, usize)>,
     on_progress: F,
@@ -298,7 +302,7 @@ where
         provider,
         context,
         db,
-        app_handle,
+        events,
         cooldown,
         global_progress,
         None,
@@ -315,7 +319,7 @@ async fn run_controlled<P, F>(
     provider: &P,
     context: TranslationContext,
     db: &SqlitePool,
-    app_handle: Option<&tauri::AppHandle>,
+    events: Option<&dyn RunEvents>,
     mut cooldown: Option<&mut CooldownState>,
     global_progress: Option<(usize, usize)>,
     cancel: Option<&AtomicBool>,
@@ -343,13 +347,13 @@ where
         let batch_outcome =
             translate_batch(batch_segments, provider, &context, &lang_pair, db).await;
 
-        // A real Tauri session consumes metrics per batch for live reporting.
+        // A run with a listener consumes metrics per batch for live reporting.
         // Tests and the upcoming isolated pilot keep them available for an
         // explicit `drain_metrics()` after `run_inner` returns.
-        if let Some(handle) = app_handle {
+        if let Some(events) = events {
             let metrics = provider.drain_metrics();
             if !metrics.is_empty() {
-                let _ = handle.emit("h2s://llm/metrics", metrics);
+                events.emit(RunEvent::Metrics(metrics));
             }
         }
 
@@ -364,13 +368,13 @@ where
         })?;
         run_metrics.merge(pipeline_metrics.clone());
 
-        if let Some(handle) = app_handle {
-            let _ = handle.emit("h2s://llm/pipeline-metrics", pipeline_metrics);
+        if let Some(events) = events {
+            events.emit(RunEvent::PipelineMetrics(pipeline_metrics));
         }
 
         repaired += persist_batch_results(db, &batch_results).await?;
 
-        if let Some(handle) = app_handle {
+        if let Some(events) = events {
             let updates: Vec<SegmentUpdatePayload> = batch_results
                 .iter()
                 .filter(|r| !r.failed)
@@ -380,7 +384,7 @@ where
                     status: result_status(r).to_string(),
                 })
                 .collect();
-            let _ = handle.emit("h2s://llm/segments-updated", updates);
+            events.emit(RunEvent::SegmentsUpdated(updates));
         }
 
         done += batch_segments.len();
@@ -390,18 +394,15 @@ where
         };
         on_progress(emit_done, emit_total);
 
-        if let Some(handle) = app_handle {
-            let _ = handle.emit(
-                "h2s://llm/progress",
-                ProgressPayload {
-                    done: emit_done,
-                    total: emit_total,
-                },
-            );
+        if let Some(events) = events {
+            events.emit(RunEvent::Progress(ProgressPayload {
+                done: emit_done,
+                total: emit_total,
+            }));
         }
 
-        if let (Some(cd), Some(handle)) = (cooldown.as_deref_mut(), app_handle) {
-            cd.maybe_rest(handle, cancel).await;
+        if let Some(cooldown) = cooldown.as_deref_mut() {
+            cooldown.maybe_rest(events, cancel).await;
         }
 
         results.extend(batch_results);
@@ -420,10 +421,10 @@ where
 }
 
 // ---------------------------------------------------------------------------
-// Entry point used by Tauri commands (emits events via AppHandle)
+// Entry point of real runs (listener + cancellation)
 // ---------------------------------------------------------------------------
 
-/// Tauri-aware wrapper around `run_inner`. Persists each batch to the DB,
+/// `run_inner` with a listener and a cancellation flag. Persists each batch to the DB,
 /// emits `h2s://llm/segments-updated` and `h2s://llm/progress`, stops before
 /// the next batch once `cancel` is set, and — if `cooldown` is provided —
 /// applies the automatic cooldown between batches.
@@ -433,7 +434,7 @@ pub async fn run<P>(
     provider: &P,
     context: TranslationContext,
     db: &SqlitePool,
-    app_handle: &tauri::AppHandle,
+    events: &dyn RunEvents,
     cooldown: Option<&mut CooldownState>,
     global_progress: Option<(usize, usize)>,
     cancel: &AtomicBool,
@@ -446,7 +447,7 @@ where
         provider,
         context,
         db,
-        Some(app_handle),
+        Some(events),
         cooldown,
         global_progress,
         Some(cancel),
@@ -843,6 +844,136 @@ mod tests {
             prompt_context_policy: PromptContextPolicy::EngineOwned,
             segment_contexts: vec![],
         }
+    }
+
+    /// Keeps every event of a run, in order.
+    #[derive(Default)]
+    struct RecordedEvents(std::sync::Mutex<Vec<RunEvent>>);
+
+    impl RunEvents for RecordedEvents {
+        fn emit(&self, event: RunEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    impl RecordedEvents {
+        fn names(&self) -> Vec<&'static str> {
+            self.0.lock().unwrap().iter().map(RunEvent::name).collect()
+        }
+    }
+
+    fn two_segments() -> Vec<(String, String)> {
+        vec![
+            ("1".to_string(), "剣".to_string()),
+            ("2".to_string(), "盾".to_string()),
+        ]
+    }
+
+    #[tokio::test]
+    async fn run_emits_events_in_order() {
+        let (db, _file) = test_db().await;
+        let provider = MockProvider::new(vec![
+            Ok(vec!["Sword".to_string()]),
+            Ok(vec!["Shield".to_string()]),
+        ]);
+        let events = RecordedEvents::default();
+        let context = TranslationContext {
+            batch_size: 1,
+            ..ctx()
+        };
+
+        run(
+            two_segments(),
+            &provider,
+            context,
+            &db,
+            &events,
+            None,
+            Some((3, 9)),
+            &AtomicBool::new(false),
+        )
+        .await
+        .unwrap();
+
+        // No provider metrics here: the mock reports none, and an empty list
+        // is never emitted.
+        let batch = [
+            "h2s://llm/pipeline-metrics",
+            "h2s://llm/segments-updated",
+            "h2s://llm/progress",
+        ];
+        assert_eq!(events.names(), [batch, batch].concat());
+        let progress: Vec<(usize, usize)> = events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                RunEvent::Progress(payload) => Some((payload.done, payload.total)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(progress, vec![(4, 9), (5, 9)]);
+    }
+
+    #[tokio::test]
+    async fn cooldown_runs_without_tauri() {
+        let (db, _file) = test_db().await;
+        let provider = MockProvider::new(vec![Ok(vec!["Sword".to_string(), "Shield".to_string()])]);
+        let events = RecordedEvents::default();
+        let mut cooldown = CooldownState::new(1, 1);
+        cooldown.last_rest = Instant::now() - Duration::from_secs(5);
+
+        run(
+            two_segments(),
+            &provider,
+            ctx(),
+            &db,
+            &events,
+            Some(&mut cooldown),
+            None,
+            &AtomicBool::new(false),
+        )
+        .await
+        .unwrap();
+
+        let remaining: Vec<u64> = events
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                RunEvent::Cooling(payload) => Some(payload.remaining_secs),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(remaining, vec![1, 0]);
+    }
+
+    /// A run nobody listens to rests too: the pause protects the machine, it
+    /// is not a display feature.
+    #[tokio::test]
+    async fn cooldown_rests_without_a_listener() {
+        let (db, _file) = test_db().await;
+        let provider = MockProvider::new(vec![Ok(vec!["Sword".to_string(), "Shield".to_string()])]);
+        let mut cooldown = CooldownState::new(1, 1);
+        cooldown.last_rest = Instant::now() - Duration::from_secs(5);
+        let started = Instant::now();
+
+        run_inner(
+            two_segments(),
+            &provider,
+            ctx(),
+            &db,
+            None,
+            Some(&mut cooldown),
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+
+        assert!(started.elapsed() >= Duration::from_secs(1));
     }
 
     async fn insert_dialogue_scene(db: &SqlitePool) {

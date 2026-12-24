@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useProjectStore } from "@/stores/project";
 import { useEditorStore } from "@/stores/editor";
 import { ensureModelConfigured, useLlmStore } from "@/stores/llm";
+import { useSettingsStore } from "@/stores/settings";
 import type {
   ExportPreflight,
   FitScan,
@@ -61,6 +62,7 @@ export function useAppHandlers() {
   // every progress / cooldown event of a run.
   const startTranslation = useLlmStore((s) => s.startTranslation);
   const startTranslateAll = useLlmStore((s) => s.startTranslateAll);
+  const saveRestPauses = useSettingsStore((s) => s.saveRestPauses);
 
   async function handleExportAll() {
     if (!activeProjectId) return;
@@ -191,6 +193,9 @@ export function useAppHandlers() {
         await exportApi.stripFontPrefixes(activeProjectId);
       }
       await doExport(null, false);
+    } catch (err) {
+      // Only the prefix removal lands here: nothing was exported.
+      reportExportError(err);
     } finally {
       setIsExporting(false);
     }
@@ -217,6 +222,10 @@ export function useAppHandlers() {
   ) {
     setShowTranslateAll(false);
     if (!activeProjectId) return;
+    saveRestPauses(thresholdMins, cooldownMins).catch((err: unknown) => {
+      // Not worth stopping the run: the pauses are asked again next time.
+      console.warn("[h2s] pauses not saved:", err);
+    });
     void startTranslateAll(activeProjectId, thresholdMins, cooldownMins);
   }
 

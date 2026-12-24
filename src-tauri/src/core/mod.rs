@@ -1,6 +1,7 @@
 pub mod h2s_pack;
 pub mod manifest;
 pub mod originals;
+pub mod project_lock;
 pub mod qa;
 pub mod report;
 pub mod terminology;

@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Runtime, State};
 
+use crate::core::project_lock::ProjectLock;
 use crate::core::terminology::normalize::normalize_term;
 use crate::core::terminology::repository;
 use crate::core::terminology::resolver::{self, QaTerminologyRule};
@@ -16,6 +17,7 @@ use crate::core::terminology::types::{
     PaginatedTerminology, TerminologyEntryView, TerminologyQuery, TerminologyStats,
     TerminologyTranslationView, TranslationScope, UpdateTermInput, UpsertTranslationInput,
 };
+use crate::db::pool::begin_write;
 use crate::domain::types::ProviderConfig;
 use crate::engines::wolf::extractor::extract_wolf_speaker_names;
 use crate::llm::provider::{LlmProvider, OpenAiCompatibleProvider};
@@ -118,6 +120,9 @@ pub async fn extract_wolf_speakers(
         .map(|(source, _)| source.trim())
         .filter(|source| !source.is_empty())
         .ok_or_else(|| format!("terminology: invalid language pair: {lang_pair:?}"))?;
+    let _lock = ProjectLock::acquire(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     extract_wolf_speakers_into_terminology(&state.db, &project_id, source_language)
         .await
         .map_err(stable_error)
@@ -159,7 +164,7 @@ async fn extract_wolf_speakers_into_terminology(
                 .map(|speaker| (segment_id, speaker.canonical))
         })
         .collect::<Vec<_>>();
-    let mut transaction = pool.begin().await?;
+    let mut transaction = begin_write(pool).await?;
     let mut result = Vec::with_capacity(speakers.len());
     for speaker in speakers {
         let normalized = normalize_term(&speaker.canonical, source_language)?;
@@ -315,7 +320,20 @@ pub async fn start_terminology_scan_with_app<R: Runtime>(
     app: AppHandle<R>,
     state: &AppState,
 ) -> Result<StartTerminologyScanResponse, String> {
+    // Held by the scan through its listener, until its last event.
+    let lock = std::sync::Mutex::new(Some(
+        ProjectLock::acquire(&state.data_dir, &project_id)
+            .await
+            .map_err(|error| error.to_string())?,
+    ));
     let sink: ScanEventSink = std::sync::Arc::new(move |event| {
+        if matches!(event, ScanEvent::Done(_)) {
+            // Released first: whoever hears the end may start something else.
+            match lock.lock() {
+                Ok(mut held) => drop(held.take()),
+                Err(poisoned) => drop(poisoned.into_inner().take()),
+            }
+        }
         let emitted = match event {
             ScanEvent::Progress(progress) => app.emit(SCAN_PROGRESS_EVENT, progress),
             ScanEvent::Done(done) => app.emit(SCAN_DONE_EVENT, done),
@@ -372,6 +390,7 @@ pub async fn translate_terminology_entries(
     };
     let pool = state.db.clone();
     let service = state.terminology.clone();
+    let data_dir = state.data_dir.clone();
     tokio::spawn(async move {
         let _permit = match service.translation_permit().await {
             Ok(permit) => permit,
@@ -385,6 +404,23 @@ pub async fn translate_terminology_entries(
                 return;
             }
         };
+        // After the permit: jobs of this process queue instead of refusing
+        // each other.
+        let lock = match input.project_id.as_deref() {
+            Some(project_id) => match ProjectLock::acquire(&data_dir, project_id).await {
+                Ok(lock) => Some(lock),
+                Err(error) => {
+                    let _ = app.emit(
+                        TRANSLATE_DONE_EVENT,
+                        serde_json::json!({
+                            "jobId": job_id, "summary": null, "error": error.to_string()
+                        }),
+                    );
+                    return;
+                }
+            },
+            None => None,
+        };
         let provider = OpenAiCompatibleProvider::new_for_preset(
             &input.provider_config.provider_id,
             &input.provider_config.url,
@@ -393,6 +429,7 @@ pub async fn translate_terminology_entries(
             std::time::Duration::from_secs(180),
         );
         if let Err(error) = provider.health_check().await {
+            drop(lock);
             let _ = app.emit(
                 TRANSLATE_DONE_EVENT,
                 serde_json::json!({
@@ -431,6 +468,7 @@ pub async fn translate_terminology_entries(
             Some(progress),
         )
         .await;
+        drop(lock);
         let metrics = provider.drain_metrics();
         if !metrics.is_empty() {
             let _ = app.emit("h2s://llm/metrics", metrics);

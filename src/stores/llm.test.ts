@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   listen: vi.fn(),
+  disk: {} as Record<string, unknown>,
   toast: {
     success: vi.fn(),
     warning: vi.fn(),
@@ -13,6 +14,12 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: async () => ({
+    reload: async () => {},
+    get: async (key: string) => mocks.disk[key],
+  }),
+}));
 vi.mock("sonner", () => ({ toast: mocks.toast }));
 
 import {
@@ -38,6 +45,7 @@ let handlers: Map<string, Handler>;
 beforeEach(() => {
   useLlmStore.setState(initialState, true);
   vi.clearAllMocks();
+  mocks.disk = {};
   handlers = new Map();
   mocks.listen.mockImplementation(async (name: string, cb: Handler) => {
     handlers.set(name, cb);
@@ -94,6 +102,35 @@ describe("llm store", () => {
     expect(s.providerConfig.model).toBe("custom:1b");
   });
 
+  it.each([
+    [
+      "translate_segments",
+      () => useLlmStore.getState().startTranslation(["s1"]),
+    ],
+    [
+      "translate_all_segments",
+      () => useLlmStore.getState().startTranslateAll("p1", 60, 0),
+    ],
+  ] as const)(
+    "%s uses the server written by another program",
+    async (command, start) => {
+      mocks.disk = {
+        provider_url: "https://pod.example/v1",
+        provider_model: "pod",
+      };
+      await start();
+      expect(mocks.invoke).toHaveBeenCalledWith(
+        command,
+        expect.objectContaining({
+          providerConfig: expect.objectContaining({
+            url: "https://pod.example/v1",
+            model: "pod",
+          }),
+        }),
+      );
+    },
+  );
+
   describe("R1 — one notice per run", () => {
     it("never listens to per-segment warnings", async () => {
       await useLlmStore.getState().startTranslateAll("p1", 60, 0);
@@ -126,6 +163,20 @@ describe("llm store", () => {
       const state = useLlmStore.getState();
       expect(state.isTranslating).toBe(false);
       expect(state.error).toBe("connection refused");
+    });
+
+    it("a refused launch says why and stops the timer", async () => {
+      mocks.invoke.mockRejectedValueOnce("project_busy: another operation");
+      await useLlmStore.getState().startTranslateAll("p1", 60, 0);
+      expect(handlers.size).toBe(0);
+      expect(toastCalls()).toBe(1);
+      expect(mocks.toast.error.mock.calls[0][1]).toMatchObject({
+        id: RUN_TOAST_ID,
+        description: fr.lockErrors.projectBusy,
+      });
+      const state = useLlmStore.getState();
+      expect(state.isTranslating).toBe(false);
+      expect(state.translationStartTime).toBeNull();
     });
 
     it("a finished run shows one summary toast", async () => {
@@ -167,7 +218,12 @@ describe("llm store", () => {
     });
 
     it("a cancelled run says the rest is untouched", () => {
-      notifyRunCompleted({ ...SUMMARY, count: 1, translated: 1, cancelled: true });
+      notifyRunCompleted({
+        ...SUMMARY,
+        count: 1,
+        translated: 1,
+        cancelled: true,
+      });
       expect(mocks.toast.info).toHaveBeenCalledTimes(1);
       expect(mocks.toast.info.mock.calls[0][0]).toContain("Tout traduire");
     });

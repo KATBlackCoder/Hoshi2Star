@@ -785,6 +785,10 @@
       "asTranslated": "Export this text exactly as translated"
     }
   },
+  "lockErrors": {
+    "projectBusy": "This project is in use by another operation: a translation, a term scan, or the command-line tool. Try again once it has finished.",
+    "segmentPendingInRun": "This line is still waiting for its translation, and an operation is running on this project. Wait for it to end, or stop it, to edit this line. Lines already translated can still be edited."
+  },
   "llmRun": {
     "completedOk": "Translation finished: {{translated}} segment(s) translated.",
     "completedIssues": "Translation finished: {{translated}} translated, {{needsReview}} to review, {{failed}} failed (left unchanged).",

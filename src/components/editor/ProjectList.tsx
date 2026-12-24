@@ -29,6 +29,7 @@ import {
   loadAllProjects,
   deleteProject,
 } from "@/stores/project";
+import { lockErrorMessage } from "@/lib/utils";
 import type { Project, ProjectStats } from "@/lib/types";
 import { engineLabel, relativeDate } from "@/lib/format";
 import { openProjectErrorKey, wolfReadErrorDetail } from "@/lib/projectError";
@@ -104,8 +105,8 @@ export function ProjectList() {
     try {
       await deleteProject(project.id);
       toast.success(t("projectList.deleted", { name: project.name }));
-    } catch {
-      toast.error(t("projectList.deleteError"));
+    } catch (err) {
+      toast.error(lockErrorMessage(err) ?? t("projectList.deleteError"));
     } finally {
       setIsDeleting(null);
     }

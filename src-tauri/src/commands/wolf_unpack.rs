@@ -1,7 +1,7 @@
 //! Decrypt a packed Wolf RPG game from the app (plan UWF, UWF-4).
 //!
 //! The work itself is in [`crate::engines::wolf::unpack`]; this layer allows
-//! one run at a time, wires the cancel flag and throttles the progress events.
+//! one run at a time (across processes too), wires the cancel flag and throttles the progress events.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Runtime, State};
 
+use crate::core::project_lock::{LockError, WolfUnpackLock};
 use crate::engines::wolf::unpack::{unpack_game, UnpackProgress, UnpackReport};
 use crate::state::AppState;
 
@@ -66,6 +67,13 @@ pub async fn unpack_wolf_game_with_app<R: Runtime>(
         ));
     }
     let running = RunningGuard(Arc::clone(&state.wolf_unpack_running));
+    // The flag only sees this process; the lock sees the others too.
+    let lock = WolfUnpackLock::try_acquire(&state.data_dir).map_err(|error| match error {
+        LockError::Busy => {
+            format!("{WOLF_UNPACK_BUSY}: another program is already decrypting a Wolf RPG game")
+        }
+        other => other.to_string(),
+    })?;
     state.wolf_unpack_cancel.store(false, Ordering::SeqCst);
     let cancel = Arc::clone(&state.wolf_unpack_cancel);
     let config_path = unwolf_config_path(&state.data_dir);
@@ -73,6 +81,7 @@ pub async fn unpack_wolf_game_with_app<R: Runtime>(
 
     tokio::task::spawn_blocking(move || {
         let _running = running;
+        let _lock = lock;
         let mut last_event: Option<Instant> = None;
         let mut on_progress = |progress: &UnpackProgress| {
             let now = Instant::now();

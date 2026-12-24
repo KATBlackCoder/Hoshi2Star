@@ -33,6 +33,7 @@ import type {
   PilotVariantSummary,
 } from "@/lib/types";
 import { useProviderConfig } from "@/stores/llm";
+import { freshProviderConfig } from "@/stores/settings";
 import {
   PILOT_PHASES,
   type PilotCategoryFilter,
@@ -147,7 +148,11 @@ export function PilotComparisonWorkspace() {
             <SetupPanel
               error={error}
               isRunning={isRunning}
-              onRun={() => void runPilot(project, providerConfig)}
+              onRun={() =>
+                void freshProviderConfig().then((config) =>
+                  runPilot(project, config),
+                )
+              }
               sampleSize={sampleSize}
               setSampleSize={setSampleSize}
             />

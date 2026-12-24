@@ -11,6 +11,8 @@
 //! extraction as `open_project` and the same candidates as enabling an
 //! optional category. Pairing rules: [`resync::align`].
 
+use crate::core::project_lock::ProjectLock;
+use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
 use crate::engines::detector::Engine;
 use std::collections::{HashMap, HashSet};
@@ -91,7 +93,18 @@ pub async fn resync_project<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     state: tauri::State<'_, AppState>,
 ) -> Result<ResyncSummary, String> {
+    // A preview writes nothing: only applying needs the project alone.
+    let lock = if apply {
+        Some(
+            ProjectLock::acquire(&state.data_dir, &project_id)
+                .await
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
     let summary = resync(&state, &project_id, apply).await?;
+    drop(lock);
     if summary.applied {
         let _ = app.emit("h2s://project/resynced", summary.clone());
     }
@@ -522,7 +535,7 @@ async fn write(
     new_files: &[NewFile],
 ) -> Result<(), String> {
     let error = |error: sqlx::Error| error.to_string();
-    let mut tx = db.begin().await.map_err(error)?;
+    let mut tx = begin_write(db).await.map_err(error)?;
     let mut next_rowid: i64 =
         sqlx::query_scalar("SELECT COALESCE(MAX(rowid), 0) + 1 FROM segments")
             .fetch_one(&mut *tx)

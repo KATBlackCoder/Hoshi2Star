@@ -15,7 +15,9 @@ use serde_json::Value;
 use sqlx::SqlitePool;
 
 use crate::commands::project::insert_source_file;
+use crate::core::project_lock::ProjectLock;
 use crate::core::{manifest, originals};
+use crate::db::pool::begin_write;
 use crate::db::project_context::ProjectContext;
 use crate::engines::detector::Engine;
 use crate::engines::filter::{classify_file_type, FileClass};
@@ -124,6 +126,14 @@ pub async fn scan_text_coverage(
     project_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<CoverageView, String> {
+    scan_text_coverage_core(&state, project_id).await
+}
+
+/// [`scan_text_coverage`] without Tauri.
+pub(crate) async fn scan_text_coverage_core(
+    state: &AppState,
+    project_id: String,
+) -> Result<CoverageView, String> {
     let Some((report, store)) = scan_project(
         &state.db,
         &state.data_dir,
@@ -145,6 +155,18 @@ pub async fn set_text_categories(
     changes: Vec<CategoryChange>,
     state: tauri::State<'_, AppState>,
 ) -> Result<CoverageView, String> {
+    set_text_categories_core(&state, project_id, changes).await
+}
+
+/// [`set_text_categories`] without Tauri. Takes the project lock.
+pub(crate) async fn set_text_categories_core(
+    state: &AppState,
+    project_id: String,
+    changes: Vec<CategoryChange>,
+) -> Result<CoverageView, String> {
+    let _lock = ProjectLock::acquire(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let Some((report, store)) = scan_project(
         &state.db,
         &state.data_dir,
@@ -439,7 +461,7 @@ async fn apply_changes(
     .collect();
     let game_path = ProjectContext::load(db, project_id).await?.game_path;
 
-    let mut tx = db.begin().await.map_err(|error| error.to_string())?;
+    let mut tx = begin_write(db).await.map_err(|error| error.to_string())?;
     // js/plugins.js is not part of core extraction: register it on first use.
     let needs_plugins_row = changes
         .iter()
