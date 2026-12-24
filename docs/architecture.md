@@ -117,7 +117,7 @@ mise en page.
 
 | Chemin | Rôle |
 |---|---|
-| `pool.rs` | Pool SQLite en WAL, `begin_write` (transaction qui lit puis écrit), migrations embarquées (`src-tauri/migrations/`, dernière : `0013`), réparation `translation_secs`. |
+| `pool.rs` | Pool SQLite en WAL (une écriture attend l'autre jusqu'à 60 s), `begin_write` (transaction qui lit puis écrit), migrations embarquées (`src-tauri/migrations/`, dernière : `0013`), réparation `translation_secs`. |
 | `project_context.rs` | `ProjectContext::load` : une lecture du projet, moteur typé, fichiers sources. |
 
 ---
@@ -185,6 +185,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Texte d'interface | Même clé dans `src/locales/fr.json` et `en.json`. |
 | Opération qui remplace ou traduit les segments d'un projet | Prendre `ProjectLock::acquire` au début, une seule fois par opération, et le relâcher avant d'annoncer la fin. |
 | Nouveau réglage | `AppSettings`, `DEFAULT_SETTINGS` et `STORE_KEYS` dans `src/stores/settings.ts` : lecture et enregistrement en découlent. |
+| Nouvelle tâche qui appelle le LLM depuis l'interface | Prendre le serveur par `freshProviderConfig()` (`src/stores/settings.ts`) juste avant de lancer : un autre programme a pu le changer. |
 | Schéma de base | Nouvelle migration dans `src-tauri/migrations/` ; jamais modifier une migration publiée. |
 
 ---
