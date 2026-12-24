@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use crate::cli::args::SegmentsArgs;
 use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome};
 use crate::cli::quality::{is_critical, qa_errors};
-use crate::cli::{projects, Context};
+use crate::cli::{projects, shell_quoted, Context};
 use crate::commands::project::{update_segments_core, EditRefusal, SegmentEdit};
 use crate::commands::search::{list_project_segments, SegmentFilter};
 use crate::core::qa::QaError;
@@ -142,11 +142,6 @@ pub async fn segments(context: &Context, args: SegmentsArgs) -> CommandResult {
         ));
     }
     Ok(outcome)
-}
-
-/// `text` as one word of a POSIX shell.
-fn shell_quoted(text: &str) -> String {
-    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 fn read_edits(context: &Context) -> Result<Vec<SegmentEdit>, CliError> {

@@ -354,6 +354,11 @@ fn validate_response(
     Ok(validated)
 }
 
+/// Terms sent in one request.
+pub fn terms_per_request(profile: ResourceProfile) -> usize {
+    policy(profile).0
+}
+
 fn policy(profile: ResourceProfile) -> (usize, i64) {
     match profile {
         ResourceProfile::Eco => (8, 1),

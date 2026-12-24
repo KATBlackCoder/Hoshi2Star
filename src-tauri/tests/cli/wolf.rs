@@ -84,12 +84,12 @@ fn wolf_v2_map(message: &str) -> Vec<u8> {
 }
 
 /// A game whose text archives are `Data/BasicData.wolf` and `Data/MapData.wolf`.
-fn packed_game(world: &World) -> PathBuf {
+pub fn packed_game(world: &World, message: &str) -> PathBuf {
     let game = world.path().join("wolf");
     write_wolf_v2_basic_data(&game);
     let maps = game.join("Data").join("MapData");
     std::fs::create_dir_all(&maps).unwrap();
-    std::fs::write(maps.join("Map001.mps"), wolf_v2_map(MESSAGE)).unwrap();
+    std::fs::write(maps.join("Map001.mps"), wolf_v2_map(message)).unwrap();
     std::fs::write(game.join("Game.exe"), b"mock").unwrap();
     std::fs::write(game.join("Game.ini"), b"").unwrap();
     let mode = &unwolf::modes::default_modes()[3];
@@ -104,7 +104,7 @@ fn packed_game(world: &World) -> PathBuf {
 #[test]
 fn a_packed_wolf_game_is_only_unpacked_on_request() {
     let world = World::new();
-    let game = packed_game(&world);
+    let game = packed_game(&world, MESSAGE);
     let path = game.to_str().unwrap();
 
     let refused = world.run_json(&["open", path]);
@@ -132,7 +132,7 @@ fn a_packed_wolf_game_is_only_unpacked_on_request() {
 #[test]
 fn one_decryption_at_a_time() {
     let world = World::new();
-    let game = packed_game(&world);
+    let game = packed_game(&world, MESSAGE);
     let _held =
         hoshi2star_lib::core::project_lock::WolfUnpackLock::try_acquire(&world.data_dir()).unwrap();
     let run = world.run_json(&["open", game.to_str().unwrap(), "--unpack"]);

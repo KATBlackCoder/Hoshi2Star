@@ -17,7 +17,6 @@ pub const MODEL: &str = "mock-model";
 /// One translation request, as the server saw it.
 #[derive(Clone, Debug)]
 pub struct Call {
-    #[allow(dead_code)]
     pub system: String,
     /// Source texts of the request, placeholders already replaced by tokens.
     pub texts: Vec<String>,
@@ -71,7 +70,6 @@ impl MockServer {
     }
 
     /// Impose the translation of one source text.
-    #[allow(dead_code)]
     pub fn answer(&self, source: &str, target: &str) {
         self.shared
             .answers
@@ -88,7 +86,6 @@ impl MockServer {
     }
 
     /// Answer an HTTP error to the requests `rule` picks.
-    #[allow(dead_code)]
     pub fn fail_when(&self, rule: impl Fn(&Call) -> Option<u16> + Send + Sync + 'static) {
         *self.shared.status.lock().unwrap() = Some(Box::new(rule));
     }
@@ -139,6 +136,12 @@ fn serve(stream: TcpStream, shared: &Shared) {
 
 fn chat(request: &Value, authorization: Option<String>, shared: &Shared) -> (u16, Value) {
     let message = |index: usize| request["messages"][index]["content"].as_str().unwrap();
+    // Terms of the glossary: one JSON array of `{id, source, …}`.
+    let terms: Vec<Value> = message(1)
+        .lines()
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap_or_default();
+    let text = |value: &Value| value.as_str().unwrap().to_string();
     let units: Vec<(u64, String)> = message(1)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -146,7 +149,9 @@ fn chat(request: &Value, authorization: Option<String>, shared: &Shared) -> (u16
         .collect();
     let call = Call {
         system: message(0).to_string(),
-        texts: units.iter().map(|(_, text)| text.clone()).collect(),
+        texts: (units.iter().map(|(_, text)| text.clone()))
+            .chain(terms.iter().map(|term| text(&term["source"])))
+            .collect(),
         authorization,
     };
     shared.calls.lock().unwrap().push(call.clone());
@@ -167,7 +172,16 @@ fn chat(request: &Value, authorization: Option<String>, shared: &Shared) -> (u16
         .iter()
         .map(|(id, text)| (*id, translate(text, shared)))
         .collect();
-    let content = if request.get("response_format").is_some() {
+    let content = if !terms.is_empty() {
+        let items: Vec<Value> = terms
+            .iter()
+            .map(|term| {
+                let target = translate(&text(&term["source"]), shared);
+                json!({ "id": term["id"], "target": target, "confidence": 0.9 })
+            })
+            .collect();
+        json!(items).to_string()
+    } else if request.get("response_format").is_some() {
         let items: Vec<Value> = translated
             .iter()
             .map(|(id, text)| json!({ "id": id, "text": text }))

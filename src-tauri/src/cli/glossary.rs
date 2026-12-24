@@ -1,0 +1,704 @@
+//! `glossary`: the names and words the model must translate the same way
+//! everywhere (CL-D7). A term acts as soon as it has a translation.
+
+use std::collections::VecDeque;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::cli::args::{GlossaryAction, GlossaryListArgs, ModelArgs, ProjectArg, TermArgs};
+use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome};
+use crate::cli::{projects, server, signals, Context};
+use crate::commands::terminology::{
+    save_term_core, scan_terminology_core, translate_terminology_core, TermChange,
+    TranslateTerminologyCommandInput, TranslateTermsError,
+};
+use crate::core::terminology::repository::{self, MAX_PAGE_SIZE};
+use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
+use crate::core::terminology::translator::terms_per_request;
+use crate::core::terminology::types::{
+    Enforcement, EntryStatus, TerminologyEntryView, TerminologyQuery, TranslationScope,
+};
+use crate::core::terminology::TerminologyError;
+use crate::domain::types::Project;
+use crate::state::AppState;
+
+/// Time between two progress lines.
+const LINE_INTERVAL: Duration = Duration::from_secs(5);
+
+pub async fn glossary(context: &Context, action: GlossaryAction) -> CommandResult {
+    match action {
+        GlossaryAction::Scan(project) => scan(context, &project).await,
+        GlossaryAction::List(args) => list(context, args).await,
+        GlossaryAction::Add {
+            project,
+            source,
+            target,
+            options,
+        } => {
+            let (state, project) = opened(context, &project).await?;
+            let change = change(options, Some(target));
+            save(context, &state, &project, &source, change).await
+        }
+        GlossaryAction::Edit {
+            project,
+            source,
+            target,
+            options,
+        } => edit(context, &project, &source, change(options, target)).await,
+        GlossaryAction::Archive { project, sources } => archive(context, &project, &sources).await,
+        GlossaryAction::Translate {
+            project,
+            model,
+            all,
+        } => translate(context, &project, &model, all).await,
+    }
+}
+
+async fn opened(context: &Context, asked: &ProjectArg) -> Result<(AppState, Project), CliError> {
+    let state = context.state().await?;
+    let project = projects::find(context, &state, &asked.project).await?;
+    Ok((state, project))
+}
+
+fn short(project: &Project) -> &str {
+    project.id.get(..8).unwrap_or(&project.id)
+}
+
+fn change(options: TermArgs, target: Option<String>) -> TermChange {
+    TermChange {
+        target,
+        semantic_type: options.semantic_type,
+        enforcement: options
+            .enforcement
+            .and_then(|enforcement| enforcement.parse::<Enforcement>().ok()),
+        global: options.global,
+    }
+}
+
+fn term_error(context: &Context, error: TerminologyError) -> CliError {
+    match error {
+        TerminologyError::InvalidInput(message) => CliError::new(
+            exit::USAGE,
+            "invalid_term",
+            context.lang().tr(
+                format!("Terme refusé : {message}"),
+                format!("Term refused: {message}"),
+            ),
+        ),
+        other => context.engine_error(other),
+    }
+}
+
+/// The active terms a query finds, page after page.
+async fn all_terms(
+    context: &Context,
+    state: &AppState,
+    mut query: TerminologyQuery,
+) -> Result<Vec<TerminologyEntryView>, CliError> {
+    query.page = 0;
+    query.page_size = MAX_PAGE_SIZE;
+    let mut terms = Vec::new();
+    loop {
+        let page = repository::list(&state.db, &query)
+            .await
+            .map_err(|error| term_error(context, error))?;
+        let last = page.items.len() < MAX_PAGE_SIZE as usize;
+        terms.extend(page.items);
+        if last {
+            return Ok(terms);
+        }
+        query.page += 1;
+    }
+}
+
+fn query(project: &Project) -> TerminologyQuery {
+    TerminologyQuery {
+        source_language: project.source_lang.clone(),
+        target_language: project.target_lang.clone(),
+        project_id: Some(project.id.clone()),
+        status: Some(EntryStatus::Active),
+        ..TerminologyQuery::default()
+    }
+}
+
+fn term_json(term: &TerminologyEntryView) -> Value {
+    let translation = term.translation.as_ref();
+    json!({
+        "id": term.id,
+        "source": term.canonical_text,
+        "target": translation.map(|translation| &translation.target_text),
+        "type": term.semantic_type,
+        "partOfSpeech": term.part_of_speech,
+        "count": term.occurrence_count,
+        "enforcement": translation.map(|translation| translation.enforcement),
+        "global": translation.is_some_and(|translation| translation.project_id.is_none()),
+        "examples": term
+            .contexts
+            .iter()
+            .map(|context| &context.source_text)
+            .collect::<Vec<_>>(),
+    })
+}
+
+async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
+    let lang = context.lang();
+    let (state, project) = opened(context, asked).await?;
+    let ui = context.ui.clone();
+    let printed = Mutex::new(Instant::now());
+    let sink: ScanEventSink = Arc::new(move |event| {
+        let ScanEvent::Progress(progress) = event else {
+            return;
+        };
+        let Ok(mut printed) = printed.lock() else {
+            return;
+        };
+        if printed.elapsed() >= LINE_INTERVAL {
+            *printed = Instant::now();
+            let (done, total) = (lang.number(progress.processed), lang.number(progress.total));
+            ui.notice(&lang.tr(
+                format!("{done} / {total} lignes lues"),
+                format!("{done} / {total} lines read"),
+            ));
+        }
+    });
+    let stop = signals::listen(|| {}).map_err(|error| context.engine_error(error))?;
+    let status = {
+        let work = scan_terminology_core(&state, &project.id, Some(sink));
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                status = &mut work => break status,
+                () = tokio::time::sleep(Duration::from_millis(250)) => {
+                    if stop.load(Ordering::SeqCst) {
+                        if let Some(scan) = state.terminology.active_scan_id(&project.id).await {
+                            state.terminology.cancel_scan(&scan).await;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    .map_err(|error| match error {
+        TranslateTermsError::Terminology(TerminologyError::InvalidInput(message)) => {
+            CliError::new(exit::ERROR, "scan_unsupported", message)
+        }
+        other => context.engine_error(other),
+    })?;
+
+    let everything = all_terms(context, &state, query(&project)).await?;
+    let names = all_terms(
+        context,
+        &state,
+        TerminologyQuery {
+            names_only: true,
+            ..query(&project)
+        },
+    )
+    .await?;
+    let left = names
+        .iter()
+        .filter(|term| term.translation.is_none())
+        .count();
+    let number = |count: usize| lang.number(count as i64);
+    let mut outcome = Outcome::new(json!({
+        "projectId": project.id,
+        "status": status,
+        "terms": everything.len(),
+        "names": names.len(),
+        "untranslatedNames": left,
+    }))
+    .title(projects::project_title(&project));
+    if status == ScanStatus::Cancelled {
+        outcome.exit = exit::INTERRUPTED;
+        outcome.warn(
+            "interrupted",
+            lang.tr(
+                "Arrêté avant la fin. Relancer reprend le reste.",
+                "Stopped before the end. Running it again does the rest.",
+            ),
+        );
+        return Ok(outcome.next(format!("glossary scan {}", short(&project))));
+    }
+    outcome = outcome.line(
+        Mark::Ok,
+        lang.tr(
+            format!(
+                "{} noms, dont {} sans traduction ; {} termes en tout.",
+                number(names.len()),
+                number(left),
+                number(everything.len())
+            ),
+            format!(
+                "{} names, {} of them without a translation; {} terms in all.",
+                number(names.len()),
+                number(left),
+                number(everything.len())
+            ),
+        ),
+    );
+    if left > 0 {
+        outcome = outcome.next(format!("glossary translate {}", short(&project)));
+    }
+    Ok(outcome.next(format!("glossary list {}", short(&project))))
+}
+
+async fn list(context: &Context, args: GlossaryListArgs) -> CommandResult {
+    let lang = context.lang();
+    let (state, project) = opened(context, &args.project).await?;
+    let terms = all_terms(
+        context,
+        &state,
+        TerminologyQuery {
+            search: args.search.clone(),
+            // Whoever looks for a word wants it, name or not.
+            names_only: !args.all && args.search.is_none(),
+            untranslated_only: args.untranslated,
+            ..query(&project)
+        },
+    )
+    .await?;
+    let shown: Vec<_> = terms
+        .iter()
+        .skip(args.offset as usize)
+        .take(args.limit as usize)
+        .collect();
+    let mut outcome = Outcome::new(json!({
+        "projectId": project.id,
+        "total": terms.len(),
+        "offset": args.offset,
+        "terms": shown.iter().map(|term| term_json(term)).collect::<Vec<_>>(),
+    }))
+    .title(projects::project_title(&project));
+    if shown.is_empty() {
+        outcome = outcome.line(Mark::Plain, lang.tr("Aucun terme.", "No term."));
+        let scanned = repository::was_scanned(&state.db, &project.id)
+            .await
+            .map_err(|error| context.engine_error(error))?;
+        if !scanned {
+            outcome = outcome.next(format!("glossary scan {}", short(&project)));
+        }
+        return Ok(outcome);
+    }
+    let rows = shown
+        .iter()
+        .map(|term| {
+            vec![
+                term.canonical_text.clone(),
+                term.translation
+                    .as_ref()
+                    .map_or_else(|| "-".into(), |known| known.target_text.clone()),
+                term.semantic_type.clone(),
+                lang.number(term.occurrence_count),
+            ]
+        })
+        .collect();
+    let last = args.offset as usize + shown.len();
+    outcome = outcome
+        .table(
+            vec![
+                lang.tr("Terme", "Term"),
+                lang.tr("Traduction", "Translation"),
+                lang.tr("Type", "Type"),
+                lang.tr("Fois", "Times"),
+            ],
+            rows,
+        )
+        .line(
+            Mark::Plain,
+            lang.tr(
+                format!("Termes {} à {last} sur {}.", args.offset + 1, terms.len()),
+                format!("Terms {} to {last} of {}.", args.offset + 1, terms.len()),
+            ),
+        );
+    if last < terms.len() {
+        let mut command = format!("glossary list {}", short(&project));
+        for (flag, on) in [("--all", args.all), ("--untranslated", args.untranslated)] {
+            if on {
+                command.push_str(&format!(" {flag}"));
+            }
+        }
+        if let Some(search) = &args.search {
+            command.push_str(&format!(" --search {}", super::shell_quoted(search)));
+        }
+        command.push_str(&format!(" --limit {} --offset {last}", args.limit));
+        outcome = outcome.next(command);
+    }
+    Ok(outcome.next(lang.tr(
+        format!(
+            "glossary edit {} <terme> --target <traduction>",
+            short(&project)
+        ),
+        format!(
+            "glossary edit {} <term> --target <translation>",
+            short(&project)
+        ),
+    )))
+}
+
+async fn save(
+    context: &Context,
+    state: &AppState,
+    project: &Project,
+    source: &str,
+    change: TermChange,
+) -> CommandResult {
+    let lang = context.lang();
+    let global = change.global;
+    let term = save_term_core(state, project, source, change)
+        .await
+        .map_err(|error| term_error(context, error))?;
+    let target = term
+        .translation
+        .as_ref()
+        .map_or("-", |known| known.target_text.as_str())
+        .to_string();
+    let count = lang.number(term.occurrence_count);
+    let mut outcome = Outcome::new(json!({ "projectId": project.id, "term": term_json(&term) }))
+        .title(projects::project_title(project))
+        .line(
+            Mark::Ok,
+            lang.tr(
+                format!(
+                    "{} → {target} ({}), {count} fois dans ce jeu.",
+                    term.canonical_text, term.semantic_type
+                ),
+                format!(
+                    "{} → {target} ({}), {count} times in this game.",
+                    term.canonical_text, term.semantic_type
+                ),
+            ),
+        );
+    if global {
+        outcome = outcome.line(
+            Mark::Plain,
+            lang.tr(
+                "La traduction vaut aussi pour les autres projets.",
+                "The translation also applies to the other projects.",
+            ),
+        );
+    }
+    if term.occurrence_count == 0 {
+        outcome.warn(
+            "term_not_in_game",
+            lang.tr(
+                "Aucune ligne du jeu ne contient ce terme : il ne servira à rien ici.",
+                "No line of the game holds this term: it will do nothing here.",
+            ),
+        );
+    }
+    // Lines are not translated again on their own.
+    let done: i64 = sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT o.segment_id) FROM terminology_occurrences o \
+         JOIN segments s ON s.id = o.segment_id \
+         WHERE o.entry_id = ? AND o.project_id = ? AND s.status != 'untranslated'",
+    )
+    .bind(&term.id)
+    .bind(&project.id)
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| context.engine_error(error))?;
+    if done > 0 {
+        let done = lang.number(done);
+        outcome.warn(
+            "lines_already_translated",
+            lang.tr(
+                format!("{done} lignes avec ce terme sont déjà traduites et ne changent pas."),
+                format!("{done} lines with this term are already translated and do not change."),
+            ),
+        );
+        outcome = outcome.next(format!(
+            "segments {} --search {}",
+            short(project),
+            super::shell_quoted(&term.canonical_text)
+        ));
+    }
+    Ok(outcome.next(format!("glossary list {}", short(project))))
+}
+
+async fn known(
+    context: &Context,
+    state: &AppState,
+    project: &Project,
+    source: &str,
+) -> Result<String, CliError> {
+    let lang = context.lang();
+    repository::find_entry_id(&state.db, &project.source_lang, source)
+        .await
+        .map_err(|error| term_error(context, error))?
+        .ok_or_else(|| {
+            CliError::new(
+                exit::USAGE,
+                "unknown_term",
+                lang.tr(
+                    format!("Le glossaire n'a pas de terme « {source} »."),
+                    format!("The glossary has no term \"{source}\"."),
+                ),
+            )
+            .hint(lang.tr(
+                format!(
+                    "Pour l'ajouter : glossary add {} {source} <traduction>",
+                    short(project)
+                ),
+                format!(
+                    "To add it: glossary add {} {source} <translation>",
+                    short(project)
+                ),
+            ))
+        })
+}
+
+async fn edit(
+    context: &Context,
+    asked: &ProjectArg,
+    source: &str,
+    change: TermChange,
+) -> CommandResult {
+    if change.target.is_none() && change.semantic_type.is_none() && change.enforcement.is_none() {
+        return Err(CliError::new(
+            exit::USAGE,
+            "nothing_to_change",
+            context.lang().tr(
+                "Rien à changer : donne --target, --type ou --enforcement.",
+                "Nothing to change: give --target, --type or --enforcement.",
+            ),
+        ));
+    }
+    let (state, project) = opened(context, asked).await?;
+    known(context, &state, &project, source).await?;
+    save(context, &state, &project, source, change).await
+}
+
+async fn archive(context: &Context, asked: &ProjectArg, sources: &[String]) -> CommandResult {
+    let lang = context.lang();
+    let (state, project) = opened(context, asked).await?;
+    let mut ids = Vec::new();
+    for source in sources {
+        ids.push(known(context, &state, &project, source).await?);
+    }
+    for id in &ids {
+        repository::archive_entry(&state.db, id)
+            .await
+            .map_err(|error| term_error(context, error))?;
+    }
+    Ok(
+        Outcome::new(json!({ "projectId": project.id, "archived": ids }))
+            .title(projects::project_title(&project))
+            .line(
+                Mark::Ok,
+                lang.tr(
+                    format!("{} : ne sert plus, dans aucun projet.", sources.join(", ")),
+                    format!("{}: no longer used, in any project.", sources.join(", ")),
+                ),
+            )
+            .line(
+                Mark::Plain,
+                lang.tr(
+                    "« glossary add » le remet en service.",
+                    "\"glossary add\" brings it back.",
+                ),
+            )
+            .next(format!("glossary list {}", short(&project))),
+    )
+}
+
+async fn translate(
+    context: &Context,
+    asked: &ProjectArg,
+    model: &ModelArgs,
+    all: bool,
+) -> CommandResult {
+    let lang = context.lang();
+    let number = |count: usize| lang.number(count as i64);
+    let (config, _) = server::resolve(context, model, true)?;
+    let (state, project) = opened(context, asked).await?;
+    let terms = all_terms(
+        context,
+        &state,
+        TerminologyQuery {
+            names_only: !all,
+            untranslated_only: true,
+            ..query(&project)
+        },
+    )
+    .await?;
+    let ids: Vec<String> = terms.into_iter().map(|term| term.id).collect();
+    let mut size = terms_per_request(config.resource_profile);
+    if model.batch_size.is_some() {
+        size = size.min(config.batch_size);
+    }
+    let stop = signals::listen({
+        let ui = context.ui.clone();
+        move || {
+            ui.notice(&ui.lang.tr(
+                "Arrêt demandé : la requête en cours se termine. Ctrl+C encore une fois : arrêt \
+                 immédiat, sans elle.",
+                "Stopping: the current request is ending. Ctrl+C once more: stop at once, \
+                 without it.",
+            ));
+        }
+    })
+    .map_err(|error| context.engine_error(error))?;
+    if !ids.is_empty() {
+        let (count, model) = (number(ids.len()), &config.model);
+        context.ui.notice(&lang.tr(
+            format!("{count} termes à traduire avec {model}."),
+            format!("{count} terms to translate with {model}."),
+        ));
+    }
+
+    let (mut translated, mut failed, mut interrupted) = (0, 0, false);
+    let mut refusal = None;
+    let mut printed = Instant::now();
+    // One request at a time: the engine saves at the end of what it is given,
+    // and refuses the whole of it for one unusable answer. It is then cut in
+    // two, down to the terms the model cannot translate.
+    let mut requests: VecDeque<&[String]> = ids.chunks(size.max(1)).collect();
+    while let Some(request) = requests.pop_front() {
+        if stop.load(Ordering::SeqCst) {
+            interrupted = true;
+            break;
+        }
+        let input = TranslateTerminologyCommandInput {
+            entry_ids: request.to_vec(),
+            target_language: project.target_lang.clone(),
+            project_id: Some(project.id.clone()),
+            scope: TranslationScope::Project,
+            provider_config: config.clone(),
+        };
+        let result = translate_terminology_core(
+            &state.db,
+            &state.terminology,
+            &state.data_dir,
+            &input,
+            Arc::new(|_| {}),
+            |_| {},
+        )
+        .await;
+        match result {
+            Ok(summary) => translated += summary.translated,
+            Err(TranslateTermsError::Terminology(TerminologyError::InvalidInput(_)))
+                if request.len() > 1 =>
+            {
+                let (first, second) = request.split_at(request.len() / 2);
+                requests.push_front(second);
+                requests.push_front(first);
+            }
+            Err(TranslateTermsError::Terminology(TerminologyError::InvalidInput(message))) => {
+                failed += request.len();
+                refusal = Some(message);
+            }
+            Err(
+                error @ (TranslateTermsError::Provider(_)
+                | TranslateTermsError::Terminology(TerminologyError::Analyzer(_))),
+            ) => {
+                return Err(server::provider_error(context, &error.to_string())
+                    .details(json!({ "projectId": project.id, "translated": translated })))
+            }
+            Err(error) => return Err(context.engine_error(error)),
+        }
+        if printed.elapsed() >= LINE_INTERVAL {
+            printed = Instant::now();
+            let (done, total) = (number(translated + failed), number(ids.len()));
+            context.ui.notice(&format!("{done} / {total}"));
+        }
+    }
+
+    let mut outcome = Outcome::new(json!({
+        "projectId": project.id,
+        "translated": translated,
+        "failed": failed,
+        "remaining": ids.len() - translated,
+        "model": config.model,
+    }))
+    .title(projects::project_title(&project));
+    outcome = if ids.is_empty() {
+        outcome.line(
+            Mark::Ok,
+            lang.tr(
+                "Aucun terme n'attend de traduction.",
+                "No term is waiting for a translation.",
+            ),
+        )
+    } else {
+        outcome.line(
+            Mark::Ok,
+            lang.tr(
+                format!("{} termes traduits", number(translated)),
+                format!("{} terms translated", number(translated)),
+            ),
+        )
+    };
+    if failed > 0 {
+        outcome.exit = exit::TO_REVIEW;
+        let (count, reason) = (number(failed), refusal.unwrap_or_default());
+        outcome.warn(
+            "terms_failed",
+            lang.tr(
+                format!(
+                    "{count} termes sans réponse utilisable ({reason}). Relance la commande, ou \
+                     écris-les avec glossary add."
+                ),
+                format!(
+                    "{count} terms without a usable answer ({reason}). Run the command again, or \
+                     write them with glossary add."
+                ),
+            ),
+        );
+    }
+    if interrupted {
+        outcome.exit = exit::INTERRUPTED;
+        outcome.warn(
+            "interrupted",
+            lang.tr(
+                "Arrêté avant la fin. Relancer reprend le reste.",
+                "Stopped before the end. Running it again does the rest.",
+            ),
+        );
+    }
+    if translated > 0 {
+        // CL-D7: a wrong name would spread to the whole game.
+        outcome = outcome.line(
+            Mark::Warn,
+            lang.tr(
+                "Relis les noms avec « glossary list » avant de lancer « translate » : une erreur \
+                 se retrouverait dans tout le jeu.",
+                "Read the names with \"glossary list\" before running \"translate\": a mistake \
+                 would spread to the whole game.",
+            ),
+        );
+    }
+    let id = short(&project);
+    if failed > 0 || interrupted {
+        outcome = outcome.next(format!("glossary translate {id}"));
+    }
+    Ok(outcome
+        .next(format!("glossary list {id}"))
+        .next(format!("translate {id} --limit 20")))
+}
+
+/// Said by `translate`, which goes on all the same.
+pub async fn warn_if_never_scanned(
+    context: &Context,
+    state: &AppState,
+    project: &Project,
+) -> Result<Option<String>, CliError> {
+    let scanned = repository::was_scanned(&state.db, &project.id)
+        .await
+        .map_err(|error| context.engine_error(error))?;
+    Ok((!scanned).then(|| {
+        let id = short(project);
+        context.lang().tr(
+            format!(
+                "Le glossaire n'a jamais été préparé : les noms peuvent varier d'une ligne à \
+                 l'autre. Pour le faire : glossary scan {id}"
+            ),
+            format!(
+                "The glossary was never prepared: names may change from one line to another. To \
+                 do it: glossary scan {id}"
+            ),
+        )
+    }))
+}

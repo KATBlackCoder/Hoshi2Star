@@ -4,6 +4,7 @@
 
 mod base;
 mod edit;
+mod glossary;
 mod server;
 mod wolf;
 mod world;

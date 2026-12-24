@@ -6,10 +6,11 @@
 //!
 //! - `args`: the command line and its help;
 //! - `output`: answers and errors, readable or JSON;
-//! - `projects`, `server`, `options`, `run`, `segments`, `quality`: the commands;
+//! - `projects`, `server`, `options`, `glossary`, `run`, `segments`, `quality`: the commands;
 //! - `signals`: Ctrl+C and the end of the terminal.
 
 mod args;
+mod glossary;
 mod options;
 mod output;
 mod projects;
@@ -144,6 +145,11 @@ fn api_key() -> Option<String> {
         .filter(|key| !key.is_empty())
 }
 
+/// `text` as one word of a POSIX shell.
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 fn shown(name: &str, text: String) -> Outcome {
     let mut outcome = Outcome::new(json!({ name: text.trim_end() }));
     outcome.text.push(Block::Raw(text));
@@ -172,6 +178,7 @@ fn execute(context: &Context, command: Command) -> CommandResult {
             Command::Status(args) => projects::status(context, &args.project).await,
             Command::Config { action } => server::config(context, action),
             Command::Models(args) => server::models(context, args).await,
+            Command::Glossary { action } => glossary::glossary(context, action).await,
             Command::Translate(args) => run::translate(context, args).await,
             Command::Options(args) => options::options(context, args).await,
             Command::Segments(args) => segments::segments(context, args).await,

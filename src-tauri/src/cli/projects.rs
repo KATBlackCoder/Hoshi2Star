@@ -326,6 +326,9 @@ pub async fn open(context: &Context, args: OpenArgs) -> CommandResult {
     .line(Mark::Ok, message)
     .fields(fields);
     available.report(lang, &id, &mut outcome);
+    if stats.total_segments > 0 {
+        outcome = outcome.next(format!("glossary scan {id}"));
+    }
     Ok(outcome.next(format!("translate {id} --limit 20")))
 }
 

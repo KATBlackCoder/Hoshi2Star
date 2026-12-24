@@ -52,6 +52,11 @@ pub enum Command {
     },
     /// Lister les modèles du serveur : vérifie aussi qu'il répond
     Models(ServerArgs),
+    /// Préparer les noms et les mots à traduire partout de la même façon
+    Glossary {
+        #[command(subcommand)]
+        action: GlossaryAction,
+    },
     /// Traduire ce qui reste d'un projet
     Translate(TranslateArgs),
     /// Montrer ou changer les options du jeu : textes en plus, ajustement aux fenêtres
@@ -75,6 +80,7 @@ impl Command {
             Self::Status(_) => "status",
             Self::Config { .. } => "config",
             Self::Models(_) => "models",
+            Self::Glossary { action } => action.name(),
             Self::Translate(_) => "translate",
             Self::Options(_) => "options",
             Self::Segments(_) => "segments",
@@ -164,6 +170,107 @@ pub struct ModelArgs {
     pub profile: Option<String>,
 }
 
+#[derive(Debug, Subcommand)]
+pub enum GlossaryAction {
+    /// Chercher les noms et les mots du jeu
+    Scan(ProjectArg),
+    /// Lister les termes du projet : les noms, sauf demande contraire
+    List(GlossaryListArgs),
+    /// Ajouter un terme et sa traduction, ou remettre un terme archivé
+    Add {
+        #[command(flatten)]
+        project: ProjectArg,
+        /// Terme, écrit comme dans le jeu
+        #[arg(value_name = "TERME")]
+        source: String,
+        /// Traduction à utiliser
+        #[arg(value_name = "TRADUCTION")]
+        target: String,
+        #[command(flatten)]
+        options: TermArgs,
+    },
+    /// Changer un terme
+    Edit {
+        #[command(flatten)]
+        project: ProjectArg,
+        /// Terme, écrit comme dans le jeu
+        #[arg(value_name = "TERME")]
+        source: String,
+        /// Traduction à utiliser
+        #[arg(long, value_name = "TRADUCTION")]
+        target: Option<String>,
+        #[command(flatten)]
+        options: TermArgs,
+    },
+    /// Ne plus utiliser un terme, dans aucun projet
+    Archive {
+        #[command(flatten)]
+        project: ProjectArg,
+        /// Un ou plusieurs termes, écrits comme dans le jeu
+        #[arg(value_name = "TERME", required = true)]
+        sources: Vec<String>,
+    },
+    /// Faire traduire par le modèle les noms qui n'ont pas de traduction
+    Translate {
+        #[command(flatten)]
+        project: ProjectArg,
+        #[command(flatten)]
+        model: ModelArgs,
+        /// Traduire aussi les mots ordinaires
+        #[arg(long)]
+        all: bool,
+    },
+}
+
+impl GlossaryAction {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Scan(_) => "glossary scan",
+            Self::List(_) => "glossary list",
+            Self::Add { .. } => "glossary add",
+            Self::Edit { .. } => "glossary edit",
+            Self::Archive { .. } => "glossary archive",
+            Self::Translate { .. } => "glossary translate",
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub struct TermArgs {
+    /// Sorte de terme : character, place, item, skill, general…
+    #[arg(long = "type", value_name = "TYPE")]
+    pub semantic_type: Option<String>,
+    /// Force : required (exigé), preferred (préféré) ou contextual (indicatif)
+    #[arg(long, value_name = "FORCE",
+          value_parser = PossibleValuesParser::new(["required", "preferred", "contextual"]))]
+    pub enforcement: Option<String>,
+    /// Utiliser aussi cette traduction dans les autres projets
+    #[arg(long)]
+    pub global: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct GlossaryListArgs {
+    #[command(flatten)]
+    pub project: ProjectArg,
+    /// Montrer aussi les mots ordinaires
+    #[arg(long)]
+    pub all: bool,
+    /// Seulement les termes sans traduction
+    #[arg(long)]
+    pub untranslated: bool,
+    /// Chercher un terme, nom ou mot ordinaire
+    #[arg(long, value_name = "TEXTE")]
+    pub search: Option<String>,
+    /// Nombre de termes montrés (100 par défaut, 500 au plus)
+    #[arg(long, value_name = "N", default_value_t = 100,
+          value_parser = clap::value_parser!(u32).range(1..=500))]
+    pub limit: u32,
+    /// Nombre de termes à sauter
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub offset: u32,
+}
+
 #[derive(Debug, Args)]
 pub struct OptionsArgs {
     #[command(flatten)]
@@ -221,6 +328,25 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Montrer l'avancement d'un projet", "Show the progress of a project"),
     ("Montrer ou changer les réglages, communs avec l'app", "Show or change the settings, shared with the app"),
     ("Lister les modèles du serveur : vérifie aussi qu'il répond", "List the models of the server: also checks that it answers"),
+    ("Préparer les noms et les mots à traduire partout de la même façon", "Prepare the names and words to translate the same way everywhere"),
+    ("Chercher les noms et les mots du jeu", "Look for the names and words of the game"),
+    ("Lister les termes du projet : les noms, sauf demande contraire", "List the terms of the project: names, unless asked otherwise"),
+    ("Ajouter un terme et sa traduction, ou remettre un terme archivé", "Add a term and its translation, or bring an archived one back"),
+    ("Terme, écrit comme dans le jeu", "Term, written as in the game"),
+    ("Traduction à utiliser", "Translation to use"),
+    ("Changer un terme", "Change a term"),
+    ("Ne plus utiliser un terme, dans aucun projet", "Stop using a term, in any project"),
+    ("Un ou plusieurs termes, écrits comme dans le jeu", "One or more terms, written as in the game"),
+    ("Faire traduire par le modèle les noms qui n'ont pas de traduction", "Have the model translate the names without a translation"),
+    ("Traduire aussi les mots ordinaires", "Also translate the ordinary words"),
+    ("Sorte de terme : character, place, item, skill, general…", "Kind of term: character, place, item, skill, general…"),
+    ("Force : required (exigé), preferred (préféré) ou contextual (indicatif)", "Strength: required, preferred or contextual (a mere hint)"),
+    ("Utiliser aussi cette traduction dans les autres projets", "Also use this translation in the other projects"),
+    ("Montrer aussi les mots ordinaires", "Also show the ordinary words"),
+    ("Seulement les termes sans traduction", "Only the terms without a translation"),
+    ("Chercher un terme, nom ou mot ordinaire", "Look for a term, name or ordinary word"),
+    ("Nombre de termes montrés (100 par défaut, 500 au plus)", "Number of terms shown (100 by default, 500 at most)"),
+    ("Nombre de termes à sauter", "Number of terms to skip"),
     ("Traduire ce qui reste d'un projet", "Translate what is left of a project"),
     ("Montrer ou changer les options du jeu : textes en plus, ajustement aux fenêtres", "Show or change the options of the game: extra texts, fitting to the windows"),
     ("Ajuster le texte aux fenêtres du jeu à l'export : on ou off", "Fit the text to the windows of the game at export: on or off"),
@@ -263,6 +389,9 @@ const ENGLISH_VALUES: &[(&str, &str)] = &[
     ("ADRESSE", "ADDRESS"),
     ("MODÈLE", "MODEL"),
     ("PROFIL", "PROFILE"),
+    ("TERME", "TERM"),
+    ("TRADUCTION", "TRANSLATION"),
+    ("FORCE", "STRENGTH"),
     ("CLÉ", "KEY"),
     ("CATÉGORIE", "CATEGORY"),
     ("ÉTAT", "STATUS"),
@@ -510,7 +639,7 @@ mod tests {
                 let help = arg.get_help().expect("an argument without help");
                 assert!(english(&help.to_string()).is_some(), "{help}");
                 for name in arg.get_value_names().unwrap_or_default() {
-                    let known = ["N", "MIN", "on|off"].contains(&name.as_str());
+                    let known = ["N", "MIN", "on|off", "TYPE"].contains(&name.as_str());
                     let flag = !arg.get_action().takes_values();
                     assert!(known || flag || english(name).is_some(), "{name}");
                 }

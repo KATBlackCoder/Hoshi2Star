@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::cli::args::TranslateArgs;
-use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome, Ui};
-use crate::cli::{projects, server, signals, Context};
+use crate::cli::output::{exit, CliError, CommandResult, Mark, Notice, Outcome, Ui};
+use crate::cli::{glossary, projects, server, signals, Context};
 use crate::commands::translate::{translate_all_core, CooldownSettings};
 use crate::core::run_status::{RunState, RunStatusWriter};
 use crate::domain::types::{Project, ProviderConfig};
@@ -22,7 +22,7 @@ const LINE_INTERVAL: Duration = Duration::from_secs(15);
 const STOP_INTERVAL: Duration = Duration::from_millis(250);
 
 pub async fn translate(context: &Context, args: TranslateArgs) -> CommandResult {
-    let (config, warnings) = server::resolve(context, &args.model, true)?;
+    let (config, mut warnings) = server::resolve(context, &args.model, true)?;
     let settings = context.settings()?;
     let state = context.state().await?;
     let project = projects::find(context, &state, &args.project.project).await?;
@@ -31,6 +31,12 @@ pub async fn translate(context: &Context, args: TranslateArgs) -> CommandResult 
         duration_secs: args.rest.unwrap_or(settings.rest_mins) * 60,
     };
     let limit = args.limit.map(|limit| limit as usize);
+    if let Some(message) = glossary::warn_if_never_scanned(context, &state, &project).await? {
+        warnings.push(Notice {
+            code: "glossary_never_scanned",
+            message,
+        });
+    }
 
     for warning in &warnings {
         context.ui.notice(&format!("! {}", warning.message));

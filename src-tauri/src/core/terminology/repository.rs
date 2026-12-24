@@ -14,7 +14,7 @@ use super::types::{
 };
 use super::{Result, TerminologyError};
 
-const MAX_PAGE_SIZE: i64 = 200;
+pub const MAX_PAGE_SIZE: i64 = 200;
 const MAX_DELETE_ENTRIES: usize = 10_000;
 const CONTEXTS_PER_ENTRY: i64 = 3;
 
@@ -137,6 +137,22 @@ fn push_common_filters<'args>(
         builder
             .push(" AND entry.status = ")
             .push_bind(status.as_str());
+    }
+    if query.names_only {
+        builder.push(
+            " AND (entry.semantic_type != 'general' OR entry.part_of_speech = 'proper_noun')",
+        );
+    }
+    if query.untranslated_only {
+        builder
+            .push(
+                " AND NOT EXISTS (SELECT 1 FROM terminology_translations known \
+                  WHERE known.entry_id = entry.id AND known.target_language = ",
+            )
+            .push_bind(query.target_language.trim().to_lowercase())
+            .push(" AND (known.project_id IS NULL OR known.project_id = ")
+            .push_bind(query.project_id.as_deref())
+            .push("))");
     }
     if let Some(project_id) = query.project_id.as_deref() {
         builder.push(
@@ -849,6 +865,81 @@ async fn globalize_translation_ids(
     }
     transaction.commit().await?;
     Ok(summary)
+}
+
+/// Whether the terms of a project were ever looked for, to the end.
+pub async fn was_scanned(pool: &SqlitePool, project_id: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM terminology_scans \
+         WHERE project_id = ? AND status = 'completed')",
+    )
+    .bind(project_id)
+    .fetch_one(pool)
+    .await?)
+}
+
+/// The entry of a term written `text`, whatever its status: the one the scan
+/// would use when several share the text.
+pub async fn find_entry_id(
+    pool: &SqlitePool,
+    source_language: &str,
+    text: &str,
+) -> Result<Option<String>> {
+    let source_language = normalize_language(source_language)?;
+    Ok(sqlx::query_scalar(
+        "SELECT id FROM terminology_entries \
+         WHERE source_language = ? AND normalized_text = ? AND sense_key = '' \
+         ORDER BY CASE WHEN semantic_type = 'general' THEN 1 ELSE 0 END, \
+                  CASE origin WHEN 'manual' THEN 0 WHEN 'import' THEN 1 ELSE 2 END, id \
+         LIMIT 1",
+    )
+    .bind(&source_language)
+    .bind(normalize_term(text, &source_language)?)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// One entry, as [`list`] shows it for this project and language.
+pub async fn view_entry(
+    pool: &SqlitePool,
+    entry_id: &str,
+    target_language: &str,
+    project_id: &str,
+) -> Result<TerminologyEntryView> {
+    let found: Option<(String, String)> = sqlx::query_as(
+        "SELECT source_language, canonical_text FROM terminology_entries WHERE id = ?",
+    )
+    .bind(entry_id)
+    .fetch_optional(pool)
+    .await?;
+    let not_found = || TerminologyError::NotFound(entry_id.to_string());
+    let (source_language, canonical_text) = found.ok_or_else(not_found)?;
+    let mut query = TerminologyQuery {
+        source_language,
+        target_language: target_language.to_string(),
+        project_id: Some(project_id.to_string()),
+        search: Some(canonical_text),
+        status: None,
+        page_size: MAX_PAGE_SIZE,
+        ..TerminologyQuery::default()
+    };
+    // Without the project, an entry that is not used there yet.
+    for project_id in [query.project_id.clone(), None] {
+        query.project_id = project_id;
+        query.page = 0;
+        loop {
+            let page = list(pool, &query).await?;
+            let last = page.items.len() < MAX_PAGE_SIZE as usize;
+            if let Some(entry) = page.items.into_iter().find(|entry| entry.id == entry_id) {
+                return Ok(entry);
+            }
+            if last {
+                break;
+            }
+            query.page += 1;
+        }
+    }
+    Err(not_found())
 }
 
 pub async fn stats(

@@ -57,7 +57,10 @@ Légende : [F] vérifié dans le code ou la documentation, [H] hypothèse, [?] i
 - [F] Un terme agit dès qu'il est actif et a une traduction : il n'y a pas d'étape de validation (`resolve_for_request`).
   Une mauvaise traduction automatique d'un nom se propage donc partout. Il faut relire les noms avant de lancer le jeu.
 - [F] Un terme n'est transmis au modèle que pour les segments où il a une occurrence enregistrée
-  (`terminology_occurrences`). [H] Un terme ajouté à la main demande un nouveau scan pour agir : à vérifier en CL-6.
+  (`terminology_occurrences`). [F] **Corrigé en CL-6.** Un nouveau scan ne suffit pas à faire agir un terme
+  ajouté à la main : `scan_pages` saute les segments déjà lus, et l'analyseur ne reconnaît pas un nom en plusieurs mots.
+  `core/terminology/manual.rs::index_entries` rattache le terme aux lignes qui le contiennent ; le CLI l'appelle après
+  `add`, `edit` et `scan`. L'app ne l'appelle pas : un terme ajouté dans l'app agit après `glossary scan` du CLI.
 - [F] `translation_permit` ne protège qu'à l'intérieur d'un processus.
 
 **App et CLI ensemble**
@@ -295,8 +298,9 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
   - Tests : `critical_segment_can_be_fixed_then_exported` ; `set_keeps_escape_codes_and_newlines` ;
     `set_refuses_a_segment_of_another_project` ; `set_is_all_or_nothing_on_invalid_input` ; `text_fit_can_be_enabled` ;
     `open_reports_disabled_options`.
-- [ ] **CL-6 — Glossaire** : `scan`, `list`, `add`, `edit`, `archive`, `translate`, avec les fonctions existantes.
-  - Vérifier d'abord l'hypothèse sur les termes ajoutés à la main. Si un scan est nécessaire, `add` le dit ou le lance.
+- [x] **CL-6 — Glossaire** : `scan`, `list`, `add`, `edit`, `archive`, `translate`, avec les fonctions existantes.
+  - Hypothèse sur les termes ajoutés à la main : fausse, voir plus haut. `add` et `edit` rattachent le terme eux-mêmes.
+  - Wolf RPG n'a pas d'analyse des termes : `scan` y trouve les personnages qui parlent (`extract_wolf_speakers`).
   - `glossary translate` finit par : relis les noms avec `glossary list`, puis lance `translate`.
   - Tests : `glossary_scan_finds_the_speakers` ; `added_term_reaches_the_prompt` ; `archived_term_is_ignored` ;
     `translate_warns_when_the_glossary_was_never_scanned`.
