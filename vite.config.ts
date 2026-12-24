@@ -33,8 +33,14 @@ export default defineConfig(async () => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell Vite to ignore watching `src-tauri`, and the local game folders:
+      // an HTML file changed there would reload the whole app
+      ignored: [
+        "**/src-tauri/**",
+        "**/RAE-PLAN/**",
+        "**/docs/games/**",
+        path.resolve(__dirname, "./test/**"),
+      ],
     },
   },
 }));

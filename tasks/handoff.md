@@ -30,8 +30,11 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - **Non vérifié :** vrai modèle, vrai jeu, pod, Windows, workflow sur GitHub, app relancée après cette phase.
 - **Base sauvegardée le 2026-12-24 à 14:54**, avant l'essai : `backups/hoshi2star-avant-cl-phase3-2026-12-24-1454.db` du dossier de
   données (1 projet MV/MZ, 127 fichiers, 22 915 segments, 1 traduit), avec `settings.json`.
-- **Prochaine action :** CL-10, essai réel en local avec l'utilisateur. Il compile lui-même le CLI puis l'app depuis le même commit
-  (jamais l'agent sur son PC), vérifie l'app, puis essaie sur une copie d'un petit jeu avec Ollama : noms, 20 lignes, jugement.
+- **CLI et app compilés par l'utilisateur le 2026-12-24** depuis `478df6d`. CLI : `list`, `config`, `status` et `models` répondent (Ollama,
+  3 modèles). App : démarre et ouvre un jeu.
+- **Rechargement de l'app en développement corrigé** (`vite.config.ts`, dossiers de jeux ignorés) : `docs/journal/2026-12-24-vite-dossiers-jeux.md`.
+- **Prochaine action :** CL-10, essai réel en local avec l'utilisateur, sur une copie et une base séparée, avec Ollama : noms, 20 lignes,
+  jugement. Jeu à choisir ; proposé en attendant : `src-tauri/tests/fixtures/mv_mz/mz`. L'agent ne compile jamais sur ce PC.
   RunPod ensuite seulement, prix accepté d'abord.
 
 ## Phase 1 fusionnée et essayée (2026-12-24, Claude) — CL-0 à CL-3
