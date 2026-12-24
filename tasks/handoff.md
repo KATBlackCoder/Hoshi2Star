@@ -18,6 +18,7 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 
 ## Phase 1 écrite, à fusionner (2026-12-24, Claude, session cloud) — CL-0 à CL-3
 
+- PR ouverte : [KATBlackCoder/Hoshi2Star#45](https://github.com/KATBlackCoder/Hoshi2Star/pull/45).
 - Branche `feat/cl-phase-1`, partie de `main` @ `05873fd` . Journal : `docs/journal/2026-12-24-cl-phase-1.md`.
 - Commits : `9be8788` CL-0, `38c265d` CL-1, `78df02c` CL-2, `b0f2a2c`, `6027abd` et `3f1c059` CL-3.
 - Gate cloud : `cargo fmt --check` OK, `clippy --all-targets -D warnings` OK, `cargo test` 855 réussis, 0 échec, 12 ignorés, typecheck OK, lint 0 erreur (10 avertissements), Vitest 230 réussis. Aucun test existant de `src-tauri/tests/` modifié.
