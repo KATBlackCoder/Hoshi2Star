@@ -6,14 +6,16 @@
 //!
 //! - `args`: the command line and its help;
 //! - `output`: answers and errors, readable or JSON;
-//! - `projects`, `server`, `run`, `quality`: the commands;
+//! - `projects`, `server`, `options`, `run`, `segments`, `quality`: the commands;
 //! - `signals`: Ctrl+C and the end of the terminal.
 
 mod args;
+mod options;
 mod output;
 mod projects;
 mod quality;
 mod run;
+mod segments;
 mod server;
 mod signals;
 
@@ -171,6 +173,9 @@ fn execute(context: &Context, command: Command) -> CommandResult {
             Command::Config { action } => server::config(context, action),
             Command::Models(args) => server::models(context, args).await,
             Command::Translate(args) => run::translate(context, args).await,
+            Command::Options(args) => options::options(context, args).await,
+            Command::Segments(args) => segments::segments(context, args).await,
+            Command::Set(args) => segments::set(context, &args.project).await,
             Command::Qa(args) => quality::qa(context, &args.project).await,
             Command::Export(args) => quality::export(context, &args.project).await,
         }

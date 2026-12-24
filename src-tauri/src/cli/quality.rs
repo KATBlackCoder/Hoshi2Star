@@ -6,15 +6,15 @@ use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::{projects, Context};
 use crate::commands::export::{export_complete_project_core, ExportError, ExportPreflight};
 use crate::commands::text_fit::get_text_fit_core;
-use crate::core::report::{preview_project, QaSegmentDetail};
+use crate::core::qa::QaError;
+use crate::core::report::preview_project;
 use crate::state::AppState;
 
 /// Lines detailed by `qa`: the first ones, critical errors first.
 const QA_DETAILS: usize = 50;
 
-pub fn qa_errors(detail: &QaSegmentDetail, lang: Lang) -> Vec<Value> {
-    detail
-        .errors
+pub fn qa_errors(errors: &[QaError], lang: Lang) -> Vec<Value> {
+    errors
         .iter()
         .map(|error| {
             json!({
@@ -26,8 +26,8 @@ pub fn qa_errors(detail: &QaSegmentDetail, lang: Lang) -> Vec<Value> {
         .collect()
 }
 
-fn is_critical(detail: &QaSegmentDetail) -> bool {
-    detail.errors.iter().any(|error| error.is_critical())
+pub fn is_critical(errors: &[QaError]) -> bool {
+    errors.iter().any(QaError::is_critical)
 }
 
 pub async fn qa(context: &Context, asked: &str) -> CommandResult {
@@ -38,7 +38,7 @@ pub async fn qa(context: &Context, asked: &str) -> CommandResult {
     let (report, mut details) = preview_project(&state.db, &project.id)
         .await
         .map_err(|error| context.engine_error(error))?;
-    details.sort_by_key(|detail| !is_critical(detail));
+    details.sort_by_key(|detail| !is_critical(&detail.errors));
     let total = details.len();
     details.truncate(QA_DETAILS);
 
@@ -52,8 +52,8 @@ pub async fn qa(context: &Context, asked: &str) -> CommandResult {
                 "source": detail.source_text,
                 "target": detail.target_text,
                 "score": detail.qa_score,
-                "critical": is_critical(detail),
-                "errors": qa_errors(detail, lang),
+                "critical": is_critical(&detail.errors),
+                "errors": qa_errors(&detail.errors, lang),
             })
         })
         .collect();
@@ -121,6 +121,9 @@ pub async fn qa(context: &Context, asked: &str) -> CommandResult {
         );
         if stats.resumable_count > 0 {
             outcome = outcome.next(format!("translate {id}"));
+        }
+        if report.critical_count > 0 {
+            outcome = outcome.next(format!("segments {id} --critical"));
         }
         outcome
     })
@@ -222,6 +225,8 @@ async fn warn_about_export(
                      overflow.",
                 ),
             );
+            let id = project_id.get(..8).unwrap_or(project_id);
+            outcome.next.push(format!("options {id} --text-fit on"));
         }
     }
 }
@@ -263,8 +268,8 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
             ),
         )
         .hint(lang.tr(
-            format!("Vois-les : {program} qa {id}"),
-            format!("See them: {program} qa {id}"),
+            format!("Vois-les : {program} segments {id} --critical"),
+            format!("See them: {program} segments {id} --critical"),
         ))
         .details(json!({ "criticalCount": count })),
         ExportError::Integrity(message) => refused("export_integrity", message),

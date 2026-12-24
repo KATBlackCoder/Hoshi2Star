@@ -90,6 +90,11 @@ pub enum Block {
         rows: Vec<Vec<String>>,
     },
     Line(Mark, String),
+    /// One item of a list whose texts are too long for a table.
+    Entry {
+        title: String,
+        lines: Vec<(Mark, String)>,
+    },
     /// Printed as it is (help).
     Raw(String),
 }
@@ -139,6 +144,14 @@ impl Outcome {
 
     pub fn line(mut self, mark: Mark, line: impl Into<String>) -> Self {
         self.text.push(Block::Line(mark, line.into()));
+        self
+    }
+
+    pub fn entry(mut self, title: impl Into<String>, lines: Vec<(Mark, String)>) -> Self {
+        self.text.push(Block::Entry {
+            title: title.into(),
+            lines,
+        });
         self
     }
 
@@ -276,6 +289,12 @@ impl Ui {
                     }
                 }
                 Block::Line(mark, line) => text.push_str(&self.render_line(*mark, line)),
+                Block::Entry { title, lines } => {
+                    text.push_str(&format!("  {title}\n"));
+                    for (mark, line) in lines {
+                        text.push_str(&self.render_line(*mark, line));
+                    }
+                }
                 Block::Raw(raw) => text.push_str(raw),
             }
         }

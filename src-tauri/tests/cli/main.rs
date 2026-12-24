@@ -3,6 +3,7 @@
 //! a paid service.
 
 mod base;
+mod edit;
 mod server;
 mod wolf;
 mod world;

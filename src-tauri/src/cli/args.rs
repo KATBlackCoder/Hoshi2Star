@@ -54,6 +54,12 @@ pub enum Command {
     Models(ServerArgs),
     /// Traduire ce qui reste d'un projet
     Translate(TranslateArgs),
+    /// Montrer ou changer les options du jeu : textes en plus, ajustement aux fenêtres
+    Options(OptionsArgs),
+    /// Lister les lignes d'un projet
+    Segments(SegmentsArgs),
+    /// Corriger des traductions, lues sur l'entrée standard : [{"id": "…", "target": "…"}]
+    Set(ProjectArg),
     /// Contrôler les traductions, sans rien changer
     Qa(ProjectArg),
     /// Créer le zip du jeu traduit ; refusé s'il manque une ligne ou si une erreur est critique
@@ -70,6 +76,9 @@ impl Command {
             Self::Config { .. } => "config",
             Self::Models(_) => "models",
             Self::Translate(_) => "translate",
+            Self::Options(_) => "options",
+            Self::Segments(_) => "segments",
+            Self::Set(_) => "set",
             Self::Qa(_) => "qa",
             Self::Export(_) => "export",
         }
@@ -155,6 +164,47 @@ pub struct ModelArgs {
     pub profile: Option<String>,
 }
 
+#[derive(Debug, Args)]
+pub struct OptionsArgs {
+    #[command(flatten)]
+    pub project: ProjectArg,
+    /// Ajuster le texte aux fenêtres du jeu à l'export : on ou off
+    #[arg(long, value_name = "on|off", value_parser = PossibleValuesParser::new(["on", "off"]))]
+    pub text_fit: Option<String>,
+    /// Ajouter une catégorie de textes au projet (répétable)
+    #[arg(long, value_name = "CATÉGORIE")]
+    pub enable: Vec<String>,
+    /// Retirer une catégorie, avec ses traductions (répétable)
+    #[arg(long, value_name = "CATÉGORIE")]
+    pub disable: Vec<String>,
+    /// Accepter les conséquences affichées d'une catégorie liée
+    #[arg(long)]
+    pub accept_consequences: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SegmentsArgs {
+    #[command(flatten)]
+    pub project: ProjectArg,
+    /// Seulement : untranslated, translated, needs_review ou reviewed
+    #[arg(long, value_name = "ÉTAT",
+          value_parser = PossibleValuesParser::new(["untranslated", "translated", "needs_review", "reviewed"]))]
+    pub status: Option<String>,
+    /// Seulement les lignes qui empêchent l'export, avec leurs erreurs
+    #[arg(long)]
+    pub critical: bool,
+    /// Seulement les lignes contenant ce texte, dans le jeu ou la traduction
+    #[arg(long, value_name = "TEXTE")]
+    pub search: Option<String>,
+    /// Nombre de lignes montrées (50 par défaut, 500 au plus)
+    #[arg(long, value_name = "N", default_value_t = 50,
+          value_parser = clap::value_parser!(u32).range(1..=500))]
+    pub limit: u32,
+    /// Nombre de lignes à sauter
+    #[arg(long, value_name = "N", default_value_t = 0)]
+    pub offset: u32,
+}
+
 const HELP_FLAG: &str = "Afficher cette aide";
 const VERSION_FLAG: &str = "Afficher la version";
 
@@ -172,6 +222,18 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Montrer ou changer les réglages, communs avec l'app", "Show or change the settings, shared with the app"),
     ("Lister les modèles du serveur : vérifie aussi qu'il répond", "List the models of the server: also checks that it answers"),
     ("Traduire ce qui reste d'un projet", "Translate what is left of a project"),
+    ("Montrer ou changer les options du jeu : textes en plus, ajustement aux fenêtres", "Show or change the options of the game: extra texts, fitting to the windows"),
+    ("Ajuster le texte aux fenêtres du jeu à l'export : on ou off", "Fit the text to the windows of the game at export: on or off"),
+    ("Ajouter une catégorie de textes au projet (répétable)", "Add a category of texts to the project (repeatable)"),
+    ("Retirer une catégorie, avec ses traductions (répétable)", "Remove a category, with its translations (repeatable)"),
+    ("Accepter les conséquences affichées d'une catégorie liée", "Accept the shown consequences of a linked category"),
+    ("Lister les lignes d'un projet", "List the lines of a project"),
+    ("Seulement : untranslated, translated, needs_review ou reviewed", "Only: untranslated, translated, needs_review or reviewed"),
+    ("Seulement les lignes qui empêchent l'export, avec leurs erreurs", "Only the lines that block the export, with their errors"),
+    ("Seulement les lignes contenant ce texte, dans le jeu ou la traduction", "Only the lines holding this text, in the game or the translation"),
+    ("Nombre de lignes montrées (50 par défaut, 500 au plus)", "Number of lines shown (50 by default, 500 at most)"),
+    ("Nombre de lignes à sauter", "Number of lines to skip"),
+    ("Corriger des traductions, lues sur l'entrée standard : [{\"id\": \"…\", \"target\": \"…\"}]", "Correct translations, read from standard input: [{\"id\": \"…\", \"target\": \"…\"}]"),
     ("Contrôler les traductions, sans rien changer", "Check the translations, without changing anything"),
     ("Créer le zip du jeu traduit ; refusé s'il manque une ligne ou si une erreur est critique", "Build the zip of the translated game; refused if a line is missing or an error is critical"),
     ("Identifiant du projet, début de l'identifiant, ou nom", "Project id, start of the id, or name"),
@@ -202,6 +264,9 @@ const ENGLISH_VALUES: &[(&str, &str)] = &[
     ("MODÈLE", "MODEL"),
     ("PROFIL", "PROFILE"),
     ("CLÉ", "KEY"),
+    ("CATÉGORIE", "CATEGORY"),
+    ("ÉTAT", "STATUS"),
+    ("TEXTE", "TEXT"),
     ("VALEUR", "VALUE"),
 ];
 
@@ -445,7 +510,7 @@ mod tests {
                 let help = arg.get_help().expect("an argument without help");
                 assert!(english(&help.to_string()).is_some(), "{help}");
                 for name in arg.get_value_names().unwrap_or_default() {
-                    let known = ["N", "MIN"].contains(&name.as_str());
+                    let known = ["N", "MIN", "on|off"].contains(&name.as_str());
                     let flag = !arg.get_action().takes_values();
                     assert!(known || flag || english(name).is_some(), "{name}");
                 }

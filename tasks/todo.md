@@ -291,7 +291,7 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     `flag_overrides_settings` ; `url_without_provider_is_refused` ; `ambiguous_project_name_exits_2` ;
     `batch_size_above_the_profile_cap_is_refused` ; `busy_project_exits_6` ; `provider_down_exits_5` ;
     `sigterm_and_sighup_keep_the_finished_batches` ; `stale_stop_request_is_ignored`.
-- [ ] **CL-5 — Corriger et régler** : `segments`, `set`, `options`.
+- [x] **CL-5 — Corriger et régler** : `segments`, `set`, `options`.
   - Tests : `critical_segment_can_be_fixed_then_exported` ; `set_keeps_escape_codes_and_newlines` ;
     `set_refuses_a_segment_of_another_project` ; `set_is_all_or_nothing_on_invalid_input` ; `text_fit_can_be_enabled` ;
     `open_reports_disabled_options`.

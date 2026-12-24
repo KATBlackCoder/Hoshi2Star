@@ -97,7 +97,6 @@ impl World {
         self.run(&[&["--json"], args].concat())
     }
 
-    #[allow(dead_code)]
     pub fn run_with_input(&self, args: &[&str], input: &str) -> Run {
         let mut child = self.command(args).stdin(Stdio::piped()).spawn().unwrap();
         // Closed right away when the program refuses before reading.
@@ -128,7 +127,6 @@ impl World {
     }
 
     /// Rows of the database, read as another program would.
-    #[allow(dead_code)]
     pub fn query(&self, sql: &str) -> Vec<String> {
         let path = self.data_dir().join("hoshi2star.db");
         block_on(async {

@@ -52,7 +52,7 @@ pub async fn qa_check_segment(
 
 /// Testable core of [`qa_check_segment`] (no Tauri `State`). Best-effort:
 /// terminology/engine lookups degrade to defaults on DB errors, never fail QA.
-async fn check_segment_live(
+pub(crate) async fn check_segment_live(
     db: &SqlitePool,
     source_text: &str,
     target_text: &str,

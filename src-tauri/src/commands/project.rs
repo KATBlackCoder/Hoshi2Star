@@ -5,11 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use sqlx::{QueryBuilder, Sqlite};
 
 pub(crate) use crate::utils::language::normalize_language;
 
 use crate::{
+    commands::qa::check_segment_live,
     core::{
         manifest, originals,
         project_lock::{LockError, ProjectLock},
@@ -579,6 +581,96 @@ pub(crate) async fn update_segment_core(
 
 /// Stable marker of an edit refused because a run will translate the line.
 pub const SEGMENT_PENDING_IN_RUN: &str = "segment_pending_in_run";
+
+/// A new translation for one line; empty to remove it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentEdit {
+    pub id: String,
+    pub target: String,
+}
+
+/// Why [`update_segments_core`] wrote nothing, but for `Failed`.
+#[derive(Debug)]
+pub enum EditRefusal {
+    /// The same line twice: which one should win?
+    Duplicates(Vec<String>),
+    /// Not lines of this project.
+    Unknown(Vec<String>),
+    /// Lines a running operation is still going to write.
+    Pending(Vec<String>),
+    /// The database failed; the lines before this one may be written.
+    Failed(String),
+}
+
+/// Write several translations of one project, like [`update_segment_core`]
+/// for each. Everything is checked before the first one is written. Returns
+/// each line with its QA result, in the order given.
+pub async fn update_segments_core(
+    state: &AppState,
+    project_id: &str,
+    edits: Vec<SegmentEdit>,
+) -> Result<Vec<(Segment, qa::QaResult)>, EditRefusal> {
+    let failed = |error: sqlx::Error| EditRefusal::Failed(error.to_string());
+    let mut seen = std::collections::HashSet::new();
+    let duplicates: Vec<String> = edits
+        .iter()
+        .filter(|edit| !seen.insert(edit.id.as_str()))
+        .map(|edit| edit.id.clone())
+        .collect();
+    if !duplicates.is_empty() {
+        return Err(EditRefusal::Duplicates(duplicates));
+    }
+
+    // Held until the last line is written: no run starts in between.
+    let busy = match ProjectLock::for_edit(&state.data_dir, project_id) {
+        Ok(lock) => Ok(lock),
+        Err(LockError::Busy) => Err(()),
+        Err(error) => return Err(EditRefusal::Failed(error.to_string())),
+    };
+    let (mut unknown, mut pending) = (Vec::new(), Vec::new());
+    for edit in &edits {
+        let line: Option<bool> = sqlx::query_scalar(&format!(
+            "SELECT {} FROM segments WHERE id = ? AND source_file_id IN \
+               (SELECT id FROM source_files WHERE project_id = ?)",
+            crate::commands::translate::RESUMABLE_SEGMENT
+        ))
+        .bind(&edit.id)
+        .bind(project_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(failed)?;
+        match line {
+            None => unknown.push(edit.id.clone()),
+            Some(true) if busy.is_err() => pending.push(edit.id.clone()),
+            Some(_) => {}
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(EditRefusal::Unknown(unknown));
+    }
+    if !pending.is_empty() {
+        return Err(EditRefusal::Pending(pending));
+    }
+
+    let mut written = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let segment = update_segment_core(state, edit.id, edit.target)
+            .await
+            .map_err(EditRefusal::Failed)?;
+        let qa = check_segment_live(
+            &state.db,
+            &segment.source_text,
+            &segment.target_text,
+            None,
+            Some(project_id),
+            Some(&segment.id),
+        )
+        .await;
+        written.push((segment, qa));
+    }
+    Ok(written)
+}
 
 /// Refuse a segment that a run picks up, by the run's own rule.
 async fn refuse_pending_segment(db: &sqlx::SqlitePool, id: &str) -> Result<(), String> {

@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::cli::args::OpenArgs;
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
-use crate::cli::{signals, Context};
+use crate::cli::{options, signals, Context};
 use crate::commands::project::{
     check_reopen, fetch_project_stats, list_projects_core, open_project_strict, OpenRefusal,
 };
@@ -230,13 +230,23 @@ pub async fn status(context: &Context, asked: &str) -> CommandResult {
         last_json["state"] = json!("interrupted");
     }
     let id = short_id(&project).to_string();
-    let outcome = Outcome::new(json!({
+    // Reading them scans the game: not while something works on it.
+    let available = if active {
+        None
+    } else {
+        Some(options::available(&state, &project).await)
+    };
+    let mut outcome = Outcome::new(json!({
         "project": project,
         "stats": stats,
+        "options": available.as_ref().map(options::Available::json),
         "run": { "active": active, "last": last_json },
     }))
     .title(project_title(&project))
     .fields(fields);
+    if let Some(available) = &available {
+        available.report(lang, &id, &mut outcome);
+    }
     Ok(if active {
         outcome
     } else if stats.resumable_count > 0 {
@@ -304,16 +314,19 @@ pub async fn open(context: &Context, args: OpenArgs) -> CommandResult {
     let mut fields = vec![(lang.tr("Identifiant", "Id"), project.id.clone())];
     fields.extend(stats_fields(lang, &stats));
     let id = short_id(&project).to_string();
-    Ok(Outcome::new(json!({
+    let available = options::available(&state, &project).await;
+    let mut outcome = Outcome::new(json!({
         "project": project,
+        "options": available.json(),
         "wasRestored": opened.was_restored,
         "stats": stats,
         "unpacked": unpacked,
     }))
     .title(project_title(&project))
     .line(Mark::Ok, message)
-    .fields(fields)
-    .next(format!("translate {id} --limit 20")))
+    .fields(fields);
+    available.report(lang, &id, &mut outcome);
+    Ok(outcome.next(format!("translate {id} --limit 20")))
 }
 
 fn open_error(context: &Context, refusal: OpenRefusal, folder: &Path) -> CliError {
