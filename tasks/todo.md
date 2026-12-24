@@ -22,10 +22,10 @@ Légende : [F] vérifié dans le code ou la documentation, [H] hypothèse, [?] i
 - [F] `tauri-cli` met dans l'installateur tout binaire de `src/bin` ou `[[bin]]`, sauf si ses `required-features` sont
   absentes (`get_binaries`, `crates/tauri-cli/src/interface/rust.rs`).
 
-**Moteur (lu sur `1f2b841`)** — repères par nom de fonction. Contrôle rapide sur `origin/main` @ `4374458` (v0.5.0) :
-les fonctions citées existent toujours, WAL et `store:allow-reload` manquent toujours. Relecture complète en CL-0.
+**Moteur (lu sur `1f2b841`, relu en CL-0 sur `05873fd`, après la v0.5.0)** — repères par nom de fonction.
 - [F] Les commandes prennent `tauri::State<AppState>`, qu'on ne peut pas construire hors de Tauri. `AppState::new` ne
-  demande que la base et un dossier.
+  demande que la base et un dossier. Depuis le découpage DD, `write_export`, `resync::resync`, `text_fit::support` et
+  `start_terminology_scan_with_app` prennent déjà `&AppState` : leur cœur n'est plus à extraire.
 - [F] `translate_all_segments` lance un `tokio::spawn` et rend la main aussitôt : résultat et erreurs ne sortent que par
   des événements. Le repos automatique (`CooldownState`) ne marche qu'avec un `AppHandle`.
 - [F] **Le refus d'exporter un projet incomplet n'existe que dans l'interface** (`useAppHandlers.ts`, `handleExportAll`).
@@ -65,8 +65,13 @@ les fonctions citées existent toujours, WAL et `store:allow-reload` manquent to
 - [F] La base est en `journal_mode=delete`, avec 5 s d'attente si elle est occupée (défaut sqlx 0.8).
 - [F] La grille et la recherche se mettent à jour avec `h2s://llm/segments-updated` ; `invalidateSegmentViews` ne recharge
   pas la grille. Chaque écriture du pipeline met `updated_at` à l'heure courante, à la seconde près.
-- [F] sqlx refuse une base qui contient une migration inconnue (`VersionMissing`) : une app plus ancienne que le CLI ne
-  démarrerait plus.
+- [F] **Corrigé en CL-0.** Une base plus récente n'est pas toujours refusée : `db::pool::init` l'accepte exprès quand son
+  schéma reste compatible (`validate_patch_schema`, test `test_newer_compatible_database_is_preserved`). Elle n'est
+  refusée que s'il manque une table ou une colonne, avec un message technique en anglais.
+- [F] `wolf_unpack_running` ne vaut aussi que dans un processus (`commands/wolf_unpack.rs`, nouveau depuis le plan). Deux
+  déchiffrements lancés par l'app et le CLI partageraient `<données>/unwolf/UberWolfConfig.json` et pourraient déplacer
+  les mêmes archives. Aucun projet n'existe encore à ce moment : le verrou par projet ne peut pas le couvrir.
+- [F] `extract_wolf_speakers` écrit aussi des occurrences de termes. L'interface ne l'appelle pas aujourd'hui.
 - [F] Le code ne copie jamais le fichier de base lui-même : seuls des packs `.h2s` sont sauvegardés avant un import.
 
 **Affichage**
@@ -209,9 +214,9 @@ Chaque étape = un commit relisible, test d'abord (rouge, puis vert). **Aucune c
 Gate : `cargo fmt --check`, `clippy -D warnings`, `cargo test`, **puis clippy et tests avec `--features cli`** (sinon le
 CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque phase est fusionnée à part.
 
-- [ ] **CL-0 — Préparation.** Décisions validées le 2026-12-24. Reste : partir de `origin/main`
-  @ `4374458` ou plus récent, et y relire les constats (`commands/export.rs`, `text_fit.rs` et `llm/split.rs` ont changé ;
-  `src/lib/api/`, `db/project_context.rs` et `commands/wolf_unpack.rs` sont nouveaux).
+- [x] **CL-0 — Préparation.** Constats relus sur `05873fd` le 2026-12-24. Un constat était faux (base plus récente),
+  deux manquaient (`unpack_wolf_game`, `extract_wolf_speakers`). Aucune décision CL-D1 à CL-D19 n'est remise en cause.
+  Référence avant tout changement : `cargo test` 827 réussis, 0 échec, 12 ignorés.
 
 **Phase 1 — Le moteur, sans changement visible, sauf les protections**
 - [ ] **CL-1 — Événements sans Tauri.**
@@ -243,7 +248,11 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     répondre `project_busy`. Message en fr et en en.
   - `update_segment_core` : refus `segment_pending_in_run` si le projet est verrouillé et le segment en attente, selon la
     règle du run lui-même (`RESUMABLE_SEGMENT`), pas seulement le statut `untranslated`.
-  - `db/pool.rs` : WAL, et message « mets à jour l'app et le CLI ensemble » quand la base contient une migration inconnue.
+  - `db/pool.rs` : WAL, et message « mets à jour l'app et le CLI ensemble » quand la base est plus récente **et
+    incompatible**. Une base plus récente mais compatible reste acceptée (comportement testé, constat corrigé en CL-0).
+  - `unpack_wolf_game` : verrou à part, un seul pour tout le dossier de données (`locks/wolf-unpack.lock`), avec le message
+    existant `wolf_unpack_busy`. `open --unpack` (CL-4) devra prendre le même. `extract_wolf_speakers` prend le verrou du
+    projet, comme le scan des termes.
   - `settings.ts` : `reload()` avant chaque lecture et avant chaque enregistrement, sans écraser une clé modifiée ailleurs.
   - Tests : `second_lock_is_refused` ; `lock_is_released_on_drop` ; `other_project_is_not_blocked` ;
     `short_probe_does_not_refuse_a_starting_run` ; `pending_segment_edit_is_refused_during_a_run` ;
@@ -341,7 +350,8 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
 
 ### Risques
 - **Régression de l'app** par la phase 1 : tests d'événements et e2e inchangés, fusion séparée.
-- **Versions différentes** de l'app et du CLI : la plus ancienne refuse la base. Toujours mettre à jour les deux.
+- **Versions différentes** de l'app et du CLI : la plus ancienne ouvre la base si le schéma reste compatible, et la
+  refuse sinon. Une version de l'app antérieure à CL-3 ignore aussi les verrous. Toujours mettre à jour les deux.
 - **Base occupée** : WAL ne bloque plus les lectures, mais une seule écriture passe à la fois. Au-delà de 5 s d'attente,
   erreur et arrêt du run (la reprise fonctionne).
 - **Taille du chantier** : bien plus gros que la v2. La phase 2 est utile sans la phase 4.
