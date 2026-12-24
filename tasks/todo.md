@@ -79,8 +79,9 @@ Légende : [F] vérifié dans le code ou la documentation, [H] hypothèse, [?] i
 
 **Affichage**
 - [F] `indicatif` écrit sur stderr et se cache entièrement hors d'un terminal (documentation lue le 2026-12-24).
-- [H] `console` gère les couleurs, `NO_COLOR` et la largeur des caractères japonais ; `dialoguer` ou `inquire` fournit le
-  menu. À confirmer dans leur documentation en CL-7.
+- [F] **Vérifié en CL-7** (documentation et sources de `console` 0.16.8, `indicatif` 0.18.6, `dialoguer` 0.12.1, lues le
+  2026-12-24). `console` gère les couleurs par flux et la largeur des caractères japonais ; `dialoguer` fournit le menu.
+  Mais `CLICOLOR_FORCE` y passe devant `NO_COLOR` : le CLI fait donc passer `NO_COLOR` d'abord (`cli/output.rs`).
 
 **RunPod** (docs.runpod.io, « Expose ports », lu le 2026-12-24)
 - [F] Le proxy HTTP coupe toute réponse de plus de 100 s (erreur 524) et n'ajoute aucune authentification.
@@ -304,7 +305,7 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
   - `glossary translate` finit par : relis les noms avec `glossary list`, puis lance `translate`.
   - Tests : `glossary_scan_finds_the_speakers` ; `added_term_reaches_the_prompt` ; `archived_term_is_ignored` ;
     `translate_warns_when_the_glossary_was_never_scanned`.
-- [ ] **CL-7 — Présentation** : couleurs, barre, tableaux, fins de commande, erreurs utiles, menu. Lire d'abord la
+- [x] **CL-7 — Présentation** : couleurs, barre, tableaux, fins de commande, erreurs utiles, menu. Lire d'abord la
   documentation des bibliothèques choisies.
   - Le menu ne fait qu'appeler les commandes : aucune logique à lui.
   - Tests : `no_color_output_has_no_escape_codes` ; `json_output_never_prompts` ; `no_argument_without_a_terminal_exits_2` ;

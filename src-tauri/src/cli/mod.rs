@@ -5,14 +5,17 @@
 //! belongs to `commands/` or `core/`, never here.
 //!
 //! - `args`: the command line and its help;
-//! - `output`: answers and errors, readable or JSON;
+//! - `output`, `progress`: answers and errors, readable or JSON, and the bar;
 //! - `projects`, `server`, `options`, `glossary`, `run`, `segments`, `quality`: the commands;
+//! - `menu`: without a command, in a terminal; it only calls the commands;
 //! - `signals`: Ctrl+C and the end of the terminal.
 
 mod args;
 mod glossary;
+mod menu;
 mod options;
 mod output;
+mod progress;
 mod projects;
 mod quality;
 mod run;
@@ -110,7 +113,7 @@ pub fn main() -> ExitCode {
         None => args::PROGRAM.to_string(),
     };
     let Some(data_dir) = data_dir(global.data_dir.clone()) else {
-        let ui = Ui::new(Lang::Fr, global.json, program, secret);
+        let ui = Ui::new(Lang::Fr, global.json, global.no_color, program, secret);
         let error = CliError::new(
             exit::ERROR,
             "no_data_folder",
@@ -123,19 +126,34 @@ pub fn main() -> ExitCode {
         |_| Settings::default().language,
         |file| file.settings().language,
     );
-    let ui = Ui::new(Lang::from_setting(&language), global.json, program, secret);
+    let ui = Ui::new(
+        Lang::from_setting(&language),
+        global.json,
+        global.no_color,
+        program,
+        secret,
+    );
     let context = Context { ui, data_dir };
 
-    let (name, result) = match args::parse(&argv, context.lang()) {
+    if args::has_only_global_options(&argv) && context.ui.is_interactive() {
+        let run = |command: &[OsString]| run_once(&context, &[&argv, command].concat());
+        return ExitCode::from(menu::show(&context, &run));
+    }
+    ExitCode::from(run_once(&context, &argv))
+}
+
+/// Run one command line, print its answer and return its exit code.
+fn run_once(context: &Context, argv: &[OsString]) -> u8 {
+    let (name, result) = match args::parse(argv, context.lang()) {
         Ok(Request::Run(command)) => {
             let name = command.name();
-            (Some(name), execute(&context, command))
+            (Some(name), execute(context, command))
         }
         Ok(Request::Show(name, text)) => (Some(name), Ok(shown(name, text))),
-        Ok(Request::Nothing) => (None, Err(no_command(&context))),
+        Ok(Request::Nothing) => (None, Err(no_command(context))),
         Err(error) => (None, Err(error)),
     };
-    ExitCode::from(context.ui.finish(name, result))
+    context.ui.finish(name, result)
 }
 
 fn api_key() -> Option<String> {
@@ -168,9 +186,13 @@ fn no_command(context: &Context) -> CliError {
     error
 }
 
+fn runtime() -> Result<tokio::runtime::Runtime, CliError> {
+    tokio::runtime::Runtime::new()
+        .map_err(|error| CliError::new(exit::ERROR, "operation_failed", error.to_string()))
+}
+
 fn execute(context: &Context, command: Command) -> CommandResult {
-    let runtime = tokio::runtime::Runtime::new()
-        .map_err(|error| CliError::new(exit::ERROR, "operation_failed", error.to_string()))?;
+    let runtime = runtime()?;
     let result = runtime.block_on(async {
         match command {
             Command::List => projects::list(context).await,

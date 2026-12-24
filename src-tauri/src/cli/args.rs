@@ -558,8 +558,14 @@ fn usage_error(error: &clap::Error, lang: Lang) -> CliError {
         ErrorKind::TooFewValues | ErrorKind::WrongNumberOfValues | ErrorKind::TooManyValues => (
             "missing_value",
             lang.tr(
-                format!("Nombre de valeurs incorrect pour {names}."),
-                format!("Wrong number of values for {names}."),
+                format!(
+                    "Nombre de valeurs incorrect pour {}.",
+                    names.trim_end_matches('.')
+                ),
+                format!(
+                    "Wrong number of values for {}.",
+                    names.trim_end_matches('.')
+                ),
             ),
         ),
         _ => (
@@ -608,6 +614,11 @@ pub fn global_options(argv: &[OsString]) -> Global {
         }
     }
     global
+}
+
+/// Whether nothing is asked for: the menu may be shown.
+pub fn has_only_global_options(argv: &[OsString]) -> bool {
+    matches!(parse(argv, Lang::Fr), Ok(Request::Nothing))
 }
 
 #[cfg(test)]

@@ -149,6 +149,11 @@ pub async fn stats(
         .map_err(|error| context.engine_error(error))
 }
 
+/// The bar of a project, then its counts.
+pub fn progress(lang: Lang, outcome: Outcome, stats: &ProjectStats) -> Outcome {
+    outcome.progress(lang.tr("Traduction", "Translation"), percent(stats))
+}
+
 pub fn stats_fields(lang: Lang, stats: &ProjectStats) -> Vec<(String, String)> {
     let number = |value| lang.number(value);
     vec![
@@ -242,8 +247,8 @@ pub async fn status(context: &Context, asked: &str) -> CommandResult {
         "options": available.as_ref().map(options::Available::json),
         "run": { "active": active, "last": last_json },
     }))
-    .title(project_title(&project))
-    .fields(fields);
+    .title(project_title(&project));
+    outcome = progress(lang, outcome, &stats).fields(fields);
     if let Some(available) = &available {
         available.report(lang, &id, &mut outcome);
     }

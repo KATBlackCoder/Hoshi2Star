@@ -4,8 +4,11 @@
 //! Progress, notices and readable errors go to stderr. JSON keys and codes are
 //! never translated.
 
-use std::io::Write;
+use std::io::{IsTerminal, Write};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use console::{measure_text_width, truncate_str, Style, Term};
+use indicatif::ProgressBar;
 use serde_json::{json, Value};
 
 pub mod exit {
@@ -50,6 +53,22 @@ impl Lang {
         }
     }
 
+    /// `1 ligne`, `12 lignes`: the number and its words, `(one, several)`.
+    pub fn count(self, count: usize, fr: (&str, &str), en: (&str, &str)) -> String {
+        let words = match (self, count) {
+            (Self::Fr, 0 | 1) => fr.0,
+            (Self::Fr, _) => fr.1,
+            (Self::En, 1) => en.0,
+            (Self::En, _) => en.1,
+        };
+        format!("{} {words}", self.number(count as i64))
+    }
+
+    /// `1 ligne`, `12 lines`.
+    pub fn lines(self, count: usize) -> String {
+        self.count(count, ("ligne", "lignes"), ("line", "lines"))
+    }
+
     /// `12 345` or `12,345`.
     pub fn number(self, value: i64) -> String {
         let digits = value.unsigned_abs().to_string();
@@ -85,11 +104,15 @@ pub enum Mark {
 pub enum Block {
     Title(String),
     Fields(Vec<(String, String)>),
+    /// A bar, laid out as a field.
+    Progress(String, i64),
     Table {
         headers: Vec<String>,
         rows: Vec<Vec<String>>,
     },
     Line(Mark, String),
+    /// Several results on one line.
+    Marks(Vec<(Mark, String)>),
     /// One item of a list whose texts are too long for a table.
     Entry {
         title: String,
@@ -134,6 +157,16 @@ impl Outcome {
 
     pub fn fields(mut self, fields: Vec<(String, String)>) -> Self {
         self.text.push(Block::Fields(fields));
+        self
+    }
+
+    pub fn progress(mut self, name: impl Into<String>, percent: i64) -> Self {
+        self.text.push(Block::Progress(name.into(), percent));
+        self
+    }
+
+    pub fn marks(mut self, marks: Vec<(Mark, String)>) -> Self {
+        self.text.push(Block::Marks(marks));
         self
     }
 
@@ -206,6 +239,50 @@ impl CliError {
 
 pub type CommandResult = Result<Outcome, CliError>;
 
+/// Width of the names of fields, so that successive blocks line up.
+const NAME_WIDTH: usize = 16;
+const BAR_WIDTH: usize = 32;
+/// A column is never made narrower to fit the terminal.
+const MIN_COLUMN: usize = 12;
+
+/// Where a text goes: each stream has its own colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stream {
+    Out,
+    Err,
+}
+
+/// `CLICOLOR_FORCE` asks for colours outside a terminal; `NO_COLOR` and
+/// `--no-color` win over everything (<https://no-color.org>).
+fn colours(stream: Stream, no_color: bool) -> bool {
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    if no_color || set("NO_COLOR").is_some() {
+        return false;
+    }
+    match stream {
+        Stream::Out => console::colors_enabled(),
+        Stream::Err => console::colors_enabled_stderr(),
+    }
+}
+
+/// `text` without the control characters a game could hold: they would give
+/// orders to the terminal.
+fn printable(text: &str) -> String {
+    text.chars()
+        .map(|character| match character {
+            '\n' => '\n',
+            character if character.is_control() => '\u{fffd}',
+            character => character,
+        })
+        .collect()
+}
+
+/// `text` filled with spaces to `width` columns. A Japanese character takes two.
+pub fn padded(text: &str, width: usize) -> String {
+    let missing = width.saturating_sub(measure_text_width(text));
+    format!("{text}{}", " ".repeat(missing))
+}
+
 /// The terminal, or whatever stands in for it.
 #[derive(Debug, Clone)]
 pub struct Ui {
@@ -215,22 +292,74 @@ pub struct Ui {
     pub program: String,
     /// Never printed, whatever message a server or a library puts it in.
     secret: Option<String>,
+    no_color: bool,
+    /// The bar being drawn, that a notice must not cut.
+    bar: Arc<Mutex<Option<ProgressBar>>>,
 }
 
 impl Ui {
-    pub fn new(lang: Lang, json: bool, program: String, secret: Option<String>) -> Self {
+    pub fn new(
+        lang: Lang,
+        json: bool,
+        no_color: bool,
+        program: String,
+        secret: Option<String>,
+    ) -> Self {
         Self {
             lang,
             json,
             program,
             // A very short value would only blank out ordinary words.
             secret: secret.filter(|secret| secret.len() >= 6),
+            no_color,
+            bar: Arc::default(),
         }
     }
 
-    /// A line on stderr. A closed terminal must not stop the work in progress.
-    pub fn notice(&self, line: &str) {
-        let _ = writeln!(std::io::stderr().lock(), "{}", self.masked(line));
+    /// Whether a person is in front of the screen to answer a question.
+    pub fn is_interactive(&self) -> bool {
+        !self.json
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+            && std::io::stderr().is_terminal()
+    }
+
+    /// Whether a bar can be drawn on stderr.
+    pub fn can_draw(&self) -> bool {
+        !self.json && Term::stderr().features().is_attended()
+    }
+
+    pub fn colours_on_stderr(&self) -> bool {
+        colours(Stream::Err, self.no_color)
+    }
+
+    pub fn set_bar(&self, bar: Option<ProgressBar>) {
+        *self.bar.lock().unwrap_or_else(PoisonError::into_inner) = bar;
+    }
+
+    /// Text on stderr. A closed terminal must not stop the work in progress.
+    pub fn notice(&self, text: &str) {
+        self.print_notice(&format!("{}\n", printable(text)));
+    }
+
+    pub fn notice_block(&self, block: Block) {
+        self.print_notice(&self.render(&[block], Stream::Err));
+    }
+
+    /// Text for the bar, which goes to stderr too.
+    pub fn render_notice(&self, blocks: &[Block]) -> String {
+        self.masked(&self.render(blocks, Stream::Err))
+    }
+
+    fn print_notice(&self, text: &str) {
+        let print = || {
+            let _ = write!(std::io::stderr().lock(), "{}", self.masked(text));
+        };
+        let bar = self.bar.lock().unwrap_or_else(PoisonError::into_inner);
+        match bar.as_ref() {
+            Some(bar) => bar.suspend(print),
+            None => print(),
+        }
     }
 
     /// Print the end of `command` and return the exit code.
@@ -250,9 +379,9 @@ impl Ui {
         }
         match result {
             Ok(outcome) => {
-                let mut text = self.render(&outcome.text);
+                let mut text = self.render(&outcome.text, Stream::Out);
                 for warning in &outcome.warnings {
-                    text.push_str(&self.render_line(Mark::Warn, &warning.message));
+                    text.push_str(&self.marked(Mark::Warn, &warning.message, Stream::Out));
                 }
                 if !outcome.next.is_empty() {
                     text.push_str(&self.render_next(&outcome.next));
@@ -260,10 +389,10 @@ impl Ui {
                 let _ = write!(std::io::stdout().lock(), "{}", self.masked(&text));
             }
             Err(error) => {
-                let mut text = self.render(&error.text);
-                text.push_str(&self.render_line(Mark::Fail, &error.message));
+                let mut text = self.render(&error.text, Stream::Err);
+                text.push_str(&self.marked(Mark::Fail, &error.message, Stream::Err));
                 if let Some(hint) = &error.hint {
-                    for line in hint.lines() {
+                    for line in printable(hint).lines() {
                         text.push_str(&format!("    {line}\n"));
                     }
                 }
@@ -273,26 +402,65 @@ impl Ui {
         exit
     }
 
-    fn render(&self, blocks: &[Block]) -> String {
+    fn paint(&self, style: Style, text: &str, stream: Stream) -> String {
+        style
+            .force_styling(colours(stream, self.no_color))
+            .apply_to(text)
+            .to_string()
+    }
+
+    fn render(&self, blocks: &[Block], stream: Stream) -> String {
         let mut text = String::new();
+        let name = |name: &str, width: usize| {
+            let name = padded(&printable(name), width);
+            self.paint(Style::new().dim(), &name, stream)
+        };
         for block in blocks {
             match block {
-                Block::Title(title) => text.push_str(&format!("{title}\n")),
+                Block::Title(title) => {
+                    let star = self.paint(Style::new().yellow(), "★", stream);
+                    let title = self.paint(Style::new().bold(), &printable(title), stream);
+                    text.push_str(&format!("\n  {star} {title}\n\n"));
+                }
                 Block::Fields(fields) => {
-                    for (name, value) in fields {
-                        text.push_str(&format!("  {name}: {value}\n"));
+                    let width = fields
+                        .iter()
+                        .map(|(name, _)| measure_text_width(name))
+                        .fold(NAME_WIDTH, usize::max);
+                    for (label, value) in fields {
+                        let label = name(label, width);
+                        text.push_str(&format!("  {label}  {}\n", printable(value)));
                     }
+                }
+                Block::Progress(label, percent) => {
+                    let done = (*percent).clamp(0, 100) as usize * BAR_WIDTH / 100;
+                    let done_bar = self.paint(Style::new().green(), &"━".repeat(done), stream);
+                    let left = "─".repeat(BAR_WIDTH - done);
+                    let left = self.paint(Style::new().dim(), &left, stream);
+                    let label = name(label, NAME_WIDTH);
+                    text.push_str(&format!("  {label}  {done_bar}{left}  {percent} %\n"));
                 }
                 Block::Table { headers, rows } => {
-                    for row in std::iter::once(headers).chain(rows) {
-                        text.push_str(&format!("  {}\n", row.join("  ")));
+                    if !text.is_empty() && !text.ends_with("\n\n") {
+                        text.push('\n');
                     }
+                    text.push_str(&self.render_table(headers, rows, stream));
                 }
-                Block::Line(mark, line) => text.push_str(&self.render_line(*mark, line)),
+                Block::Line(mark, line) => text.push_str(&self.marked(*mark, line, stream)),
+                Block::Marks(marks) => {
+                    let marks: Vec<String> = marks
+                        .iter()
+                        .map(|(mark, text)| {
+                            format!("{} {}", self.symbol(*mark, stream), printable(text))
+                        })
+                        .collect();
+                    text.push_str(&format!("  {}\n", marks.join("    ")));
+                }
                 Block::Entry { title, lines } => {
+                    let title = self.paint(Style::new().dim(), &printable(title), stream);
                     text.push_str(&format!("  {title}\n"));
                     for (mark, line) in lines {
-                        text.push_str(&self.render_line(*mark, line));
+                        text.push_str(&self.marked(*mark, line, stream));
                     }
                 }
                 Block::Raw(raw) => text.push_str(raw),
@@ -301,20 +469,69 @@ impl Ui {
         text
     }
 
-    fn render_line(&self, mark: Mark, line: &str) -> String {
-        let symbol = match mark {
-            Mark::Plain => " ",
-            Mark::Ok => "✓",
-            Mark::Warn => "!",
-            Mark::Fail => "✗",
+    fn render_table(&self, headers: &[String], rows: &[Vec<String>], stream: Stream) -> String {
+        let cells: Vec<Vec<String>> = std::iter::once(headers)
+            .chain(rows.iter().map(Vec::as_slice))
+            .map(|row| {
+                row.iter()
+                    .map(|cell| printable(cell).replace('\n', "⏎"))
+                    .collect()
+            })
+            .collect();
+        let mut widths = vec![0; headers.len()];
+        for row in &cells {
+            for (width, cell) in widths.iter_mut().zip(row) {
+                *width = (*width).max(measure_text_width(cell));
+            }
+        }
+        // A program reading the output gets the whole texts.
+        let term = Term::stdout();
+        if let Some((_, columns)) = term.size_checked().filter(|_| term.is_term()) {
+            shrink(&mut widths, usize::from(columns));
+        }
+        let mut text = String::new();
+        for (index, row) in cells.iter().enumerate() {
+            let line = row
+                .iter()
+                .zip(&widths)
+                .map(|(cell, width)| padded(&truncate_str(cell, *width, "…"), *width))
+                .collect::<Vec<_>>()
+                .join("  ");
+            let line = line.trim_end();
+            if index == 0 {
+                let line = self.paint(Style::new().dim(), line, stream);
+                text.push_str(&format!("  {line}\n"));
+            } else {
+                text.push_str(&format!("  {line}\n"));
+            }
+        }
+        text
+    }
+
+    fn symbol(&self, mark: Mark, stream: Stream) -> String {
+        let (symbol, style) = match mark {
+            Mark::Plain => (" ", Style::new()),
+            Mark::Ok => ("✓", Style::new().green()),
+            Mark::Warn => ("!", Style::new().yellow()),
+            Mark::Fail => ("✗", Style::new().red()),
         };
-        format!("  {symbol} {line}\n")
+        self.paint(style, symbol, stream)
+    }
+
+    fn marked(&self, mark: Mark, text: &str, stream: Stream) -> String {
+        let text = printable(text).replace('\n', "\n    ");
+        match mark {
+            Mark::Plain => format!("    {text}\n"),
+            _ => format!("  {} {text}\n", self.symbol(mark, stream)),
+        }
     }
 
     fn render_next(&self, next: &[String]) -> String {
         let mut text = format!("\n  {}\n", self.lang.tr("Ensuite :", "Next:"));
         for command in next {
-            text.push_str(&format!("    {} {command}\n", self.program));
+            let command = printable(&format!("{} {command}", self.program));
+            let command = self.paint(Style::new().cyan(), &command, Stream::Out);
+            text.push_str(&format!("    {command}\n"));
         }
         text
     }
@@ -356,5 +573,42 @@ impl Ui {
                 },
             }),
         }
+    }
+}
+
+/// Narrow the widest columns until the table fits in `columns`.
+fn shrink(widths: &mut [usize], columns: usize) {
+    loop {
+        // Two spaces before each column.
+        let total: usize = widths.iter().map(|width| width + 2).sum();
+        let Some(widest) = widths.iter_mut().max().filter(|width| **width > MIN_COLUMN) else {
+            return;
+        };
+        if total <= columns {
+            return;
+        }
+        *widest -= 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_is_narrowed_to_the_terminal() {
+        let mut widths = [8, 60, 40];
+        shrink(&mut widths, 80);
+        assert_eq!(widths.iter().map(|width| width + 2).sum::<usize>(), 80);
+        assert_eq!(widths[0], 8);
+        // Better a line that wraps than a column nobody can read.
+        shrink(&mut widths, 10);
+        assert_eq!(widths, [8, MIN_COLUMN, MIN_COLUMN]);
+    }
+
+    #[test]
+    fn a_japanese_character_takes_two_columns() {
+        assert_eq!(padded("星", 4), "星  ");
+        assert_eq!(padded("ab", 4), "ab  ");
     }
 }

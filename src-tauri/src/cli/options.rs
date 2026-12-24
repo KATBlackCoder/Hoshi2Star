@@ -91,11 +91,15 @@ impl Available {
                 .iter()
                 .map(|category| category.segment_count)
                 .sum();
-            let (count, lines) = (self.disabled.len(), lang.number(lines as i64));
-            off.push(lang.tr(
-                format!("{count} catégories de textes en plus ({lines} lignes)"),
-                format!("{count} extra categories of texts ({lines} lines)"),
-            ));
+            let count = lang.count(
+                self.disabled.len(),
+                (
+                    "catégorie de textes en plus",
+                    "catégories de textes en plus",
+                ),
+                ("extra category of texts", "extra categories of texts"),
+            );
+            off.push(format!("{count} ({})", lang.lines(lines)));
         }
         if self.text_fit_available() && !self.text_fit_enabled() {
             off.push(lang.tr(

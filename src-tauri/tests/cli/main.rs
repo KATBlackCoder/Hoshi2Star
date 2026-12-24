@@ -3,6 +3,7 @@
 //! a paid service.
 
 mod base;
+mod display;
 mod edit;
 mod glossary;
 mod server;

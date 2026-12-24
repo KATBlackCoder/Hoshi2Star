@@ -217,21 +217,18 @@ pub async fn set(context: &Context, asked: &str) -> CommandResult {
         "criticalCount": critical,
         "segments": lines,
     });
-    let count = lang.number(written.len() as i64);
+    let count = lang.lines(written.len());
     outcome = outcome.line(
         Mark::Ok,
-        lang.tr(
-            format!("{count} lignes enregistrées."),
-            format!("{count} lines saved."),
-        ),
+        lang.tr(format!("Enregistré : {count}."), format!("Saved: {count}.")),
     );
     if critical > 0 {
-        let count = lang.number(critical as i64);
+        let count = lang.lines(critical);
         outcome.warn(
             "critical_errors",
             lang.tr(
-                format!("{count} lignes ont encore une erreur critique : l'export sera refusé."),
-                format!("{count} lines still have a critical error: the export will be refused."),
+                format!("Encore une erreur critique sur {count} : l'export sera refusé."),
+                format!("Still a critical error on {count}: the export will be refused."),
             ),
         );
     }

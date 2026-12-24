@@ -1,5 +1,6 @@
 //! `translate`: a run of the engine, followed on stderr and stopped cleanly.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -7,7 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use crate::cli::args::TranslateArgs;
-use crate::cli::output::{exit, CliError, CommandResult, Mark, Notice, Outcome, Ui};
+use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark, Notice, Outcome, Ui};
+use crate::cli::progress::Meter;
 use crate::cli::{glossary, projects, server, signals, Context};
 use crate::commands::translate::{translate_all_core, CooldownSettings};
 use crate::core::run_status::{RunState, RunStatusWriter};
@@ -39,7 +41,9 @@ pub async fn translate(context: &Context, args: TranslateArgs) -> CommandResult 
     }
 
     for warning in &warnings {
-        context.ui.notice(&format!("! {}", warning.message));
+        context
+            .ui
+            .notice_block(Block::Line(Mark::Warn, warning.message.clone()));
     }
     let reporter = Arc::new(Reporter::new(context, &state, &project, &config));
     let started = Instant::now();
@@ -55,11 +59,15 @@ pub async fn translate(context: &Context, args: TranslateArgs) -> CommandResult 
         )
         .await;
         stop.abort();
+        reporter.meter.clear();
         outcome
     };
     let summary = outcome.map_err(|error| run_error(context, error, &project))?;
     let mut outcome = report(context, &state, &project, &summary).await?;
-    outcome.warnings.splice(0..0, warnings);
+    if context.ui.json {
+        // A person has already read them, above the bar.
+        outcome.warnings.splice(0..0, warnings);
+    }
     outcome.data["runId"] = json!(reporter.status.run_id());
     outcome.data["elapsedSecs"] = json!(started.elapsed().as_secs());
     outcome.data["server"] = json!({
@@ -148,7 +156,6 @@ async fn report(
     summary: &RunSummary,
 ) -> CommandResult {
     let lang = context.lang();
-    let number = |value: usize| lang.number(value as i64);
     let stats = projects::stats(context, state, &project.id).await?;
     let id = project.id.get(..8).unwrap_or(&project.id);
     let mut outcome = Outcome::new(json!({
@@ -166,34 +173,12 @@ async fn report(
             ),
         );
     } else {
-        outcome = outcome.line(
-            Mark::Ok,
-            lang.tr(
-                format!("{} traduites", number(summary.translated)),
-                format!("{} translated", number(summary.translated)),
-            ),
-        );
-        if summary.needs_review > 0 {
-            outcome = outcome.line(
-                Mark::Warn,
-                lang.tr(
-                    format!("{} à revoir", number(summary.needs_review)),
-                    format!("{} to review", number(summary.needs_review)),
-                ),
-            );
-        }
-        if summary.failed > 0 {
-            outcome = outcome.line(
-                Mark::Fail,
-                lang.tr(
-                    format!(
-                        "{} en échec, laissées non traduites",
-                        number(summary.failed)
-                    ),
-                    format!("{} failed, left untranslated", number(summary.failed)),
-                ),
-            );
-        }
+        outcome = outcome.marks(tally(
+            lang,
+            summary.translated,
+            summary.needs_review,
+            summary.failed,
+        ));
     }
     if summary.cancelled {
         outcome.exit = exit::INTERRUPTED;
@@ -219,20 +204,43 @@ async fn report(
     Ok(outcome)
 }
 
+/// Results of a run, on one line. A failed segment is left untranslated.
+fn tally(lang: Lang, translated: usize, to_review: usize, failed: usize) -> Vec<(Mark, String)> {
+    let count = |count, fr, en| lang.count(count, fr, (en, en));
+    let mut marks = vec![(
+        Mark::Ok,
+        count(translated, ("traduite", "traduites"), "translated"),
+    )];
+    if to_review > 0 {
+        let text = count(to_review, ("à revoir", "à revoir"), "to review");
+        marks.push((Mark::Warn, text));
+    }
+    if failed > 0 {
+        let text = count(failed, ("en échec", "en échec"), "failed");
+        marks.push((Mark::Fail, text));
+    }
+    marks
+}
+
 /// Follows a run: writes its state for the other programs, and tells the user.
 struct Reporter {
     ui: Ui,
     status: RunStatusWriter,
-    header: String,
+    meter: Meter,
+    title: String,
+    model: String,
     progress: Mutex<Progress>,
 }
 
 struct Progress {
     started: Instant,
-    printed: Instant,
     done: usize,
     total: usize,
-    cooling: bool,
+    /// Status of each line, as last written.
+    results: HashMap<String, String>,
+    file: String,
+    /// Seconds left in the rest under way.
+    resting: Option<u64>,
 }
 
 impl Reporter {
@@ -243,25 +251,7 @@ impl Reporter {
         config: &ProviderConfig,
     ) -> Self {
         let lang = context.lang();
-        let header = lang.tr(
-            format!(
-                "{}\nModèle : {} ({}, {}), {} lignes par requête au plus",
-                projects::project_title(project),
-                config.model,
-                config.provider_id,
-                config.url,
-                config.batch_size
-            ),
-            format!(
-                "{}\nModel: {} ({}, {}), {} lines per request at most",
-                projects::project_title(project),
-                config.model,
-                config.provider_id,
-                config.url,
-                config.batch_size
-            ),
-        );
-        let now = Instant::now();
+        let (model, url, size) = (&config.model, &config.url, config.effective_batch_size());
         Self {
             ui: context.ui.clone(),
             status: RunStatusWriter::new(
@@ -270,13 +260,29 @@ impl Reporter {
                 &config.provider_id,
                 &config.model,
             ),
-            header,
+            meter: Meter::new(
+                &context.ui,
+                &lang.tr("Traduction", "Translation"),
+                LINE_INTERVAL,
+            ),
+            title: projects::project_title(project),
+            model: lang.tr(
+                format!(
+                    "{model} ({}, {url}), {size} lignes par requête au plus",
+                    config.provider_id
+                ),
+                format!(
+                    "{model} ({}, {url}), {size} lines per request at most",
+                    config.provider_id
+                ),
+            ),
             progress: Mutex::new(Progress {
-                started: now,
-                printed: now,
+                started: Instant::now(),
                 done: 0,
                 total: 0,
-                cooling: false,
+                results: HashMap::new(),
+                file: String::new(),
+                resting: None,
             }),
         }
     }
@@ -289,12 +295,64 @@ impl Reporter {
         self.status.start(total);
         self.progress().total = total;
         let lang = self.ui.lang;
-        self.ui.notice(&self.header);
-        let count = lang.number(total as i64);
-        self.ui.notice(&lang.tr(
-            format!("{count} lignes à traduire. Ctrl+C : arrêter proprement."),
-            format!("{count} lines to translate. Ctrl+C: stop cleanly."),
-        ));
+        self.ui.notice_block(Block::Title(self.title.clone()));
+        self.ui.notice_block(Block::Fields(vec![
+            (lang.tr("Modèle", "Model"), self.model.clone()),
+            (
+                lang.tr("À traduire", "To translate"),
+                lang.number(total as i64),
+            ),
+        ]));
+        if !self.meter.is_drawn() {
+            self.ui.notice(&format!("  {}", stop_hint(lang)));
+        }
+        self.show();
+    }
+
+    /// Bring the bar up to date, or print a line if it is time to.
+    fn show(&self) {
+        let progress = self.progress();
+        self.meter.show(
+            progress.done,
+            progress.total,
+            || self.details(&progress),
+            || format!("  {}", progress_line(self.ui.lang, &progress)),
+        );
+    }
+
+    /// What goes under the bar.
+    fn details(&self, progress: &Progress) -> String {
+        let lang = self.ui.lang;
+        let mut fields = vec![(lang.tr("Lignes", "Lines"), counts(lang, progress))];
+        if !progress.file.is_empty() {
+            fields.push((lang.tr("Fichier", "File"), progress.file.clone()));
+        }
+        if let Some(secs) = progress.resting {
+            fields.push((
+                lang.tr("Pause", "Rest"),
+                lang.tr(
+                    format!("encore {}", duration(Duration::from_secs(secs))),
+                    format!("{} left", duration(Duration::from_secs(secs))),
+                ),
+            ));
+        } else if let Some(left) = progress.remaining() {
+            fields.push((
+                lang.tr("Temps restant", "Time left"),
+                lang.tr(
+                    format!("environ {}", duration(left)),
+                    format!("about {}", duration(left)),
+                ),
+            ));
+        }
+        let count = |wanted: &str| {
+            let results = progress.results.values();
+            results.filter(|status| *status == wanted).count()
+        };
+        let (translated, to_review) = (count("translated"), count("needs_review"));
+        let mut blocks = vec![Block::Fields(fields), Block::Raw("\n".into())];
+        blocks.push(Block::Marks(tally(lang, translated, to_review, 0)));
+        blocks.push(Block::Raw(format!("\n  {}", stop_hint(lang))));
+        self.ui.render_notice(&blocks)
     }
 
     fn moved(&self, done: usize, total: usize) {
@@ -303,50 +361,57 @@ impl Reporter {
             status.total = total;
             status.state = RunState::Running;
         });
-        let mut progress = self.progress();
-        progress.done = done;
-        progress.total = total;
-        progress.cooling = false;
-        if progress.printed.elapsed() >= LINE_INTERVAL {
-            progress.printed = Instant::now();
-            let line = progress_line(&self.ui, &progress);
-            drop(progress);
-            self.ui.notice(&line);
+        {
+            let mut progress = self.progress();
+            progress.done = done;
+            progress.total = total;
+            progress.resting = None;
         }
+        self.show();
     }
 
     fn cooling(&self, remaining_secs: u64) {
-        let first = !std::mem::replace(&mut self.progress().cooling, true);
+        let first = self.progress().resting.replace(remaining_secs).is_none();
         self.status
             .update(|status| status.state = RunState::Cooling);
-        if first {
+        if self.meter.is_drawn() {
+            self.show();
+        } else if first {
             let minutes = remaining_secs.div_ceil(60);
             self.ui.notice(&self.ui.lang.tr(
-                format!("Pause de {minutes} min pour ménager la machine."),
-                format!("Resting for {minutes} min to spare the machine."),
+                format!("  Pause de {minutes} min pour ménager la machine."),
+                format!("  Resting for {minutes} min to spare the machine."),
             ));
         }
     }
 }
 
+impl Progress {
+    fn remaining(&self) -> Option<Duration> {
+        remaining(self.started.elapsed(), self.done, self.total)
+    }
+}
+
+fn stop_hint(lang: Lang) -> String {
+    lang.tr("Ctrl+C : arrêter proprement", "Ctrl+C: stop cleanly")
+}
+
+fn counts(lang: Lang, progress: &Progress) -> String {
+    let number = |value: usize| lang.number(value as i64);
+    format!("{} / {}", number(progress.done), number(progress.total))
+}
+
 /// `1 240 / 8 000 (15 %), environ 1 h 10 restantes`.
-fn progress_line(ui: &Ui, progress: &Progress) -> String {
-    let lang = ui.lang;
-    let (done, total) = (progress.done, progress.total);
-    let percent = (done * 100).checked_div(total).unwrap_or(100);
-    let counts = format!(
-        "{} / {} ({percent} %)",
-        lang.number(done as i64),
-        lang.number(total as i64)
-    );
-    match remaining(progress.started.elapsed(), done, total) {
-        Some(left) => {
-            let left = duration(left);
-            lang.tr(
-                format!("{counts}, environ {left} restantes"),
-                format!("{counts}, about {left} left"),
-            )
-        }
+fn progress_line(lang: Lang, progress: &Progress) -> String {
+    let percent = (progress.done * 100)
+        .checked_div(progress.total)
+        .unwrap_or(100);
+    let counts = format!("{} ({percent} %)", counts(lang, progress));
+    match progress.remaining().map(duration) {
+        Some(left) => lang.tr(
+            format!("{counts}, environ {left} restantes"),
+            format!("{counts}, about {left} left"),
+        ),
         None => counts,
     }
 }
@@ -375,20 +440,36 @@ impl RunEvents for Reporter {
             RunEvent::Started { count } => self.started(count),
             RunEvent::Progress(progress) => self.moved(progress.done, progress.total),
             RunEvent::Cooling(cooling) => self.cooling(cooling.remaining_secs),
-            RunEvent::Completed(summary) => self.status.finish(if summary.cancelled {
-                RunState::Cancelled
-            } else {
-                RunState::Completed
-            }),
+            RunEvent::Completed(summary) => {
+                self.meter.clear();
+                self.status.finish(if summary.cancelled {
+                    RunState::Cancelled
+                } else {
+                    RunState::Completed
+                });
+            }
             // The error itself is the answer of the command.
-            RunEvent::Error(_) => self.status.finish(RunState::Failed),
-            RunEvent::SegmentsUpdated(_) | RunEvent::Metrics(_) | RunEvent::PipelineMetrics(_) => {}
+            RunEvent::Error(_) => {
+                self.meter.clear();
+                self.status.finish(RunState::Failed);
+            }
+            RunEvent::SegmentsUpdated(updates) => {
+                let mut progress = self.progress();
+                for update in updates {
+                    progress.results.insert(update.id, update.status);
+                }
+            }
+            RunEvent::Metrics(_) | RunEvent::PipelineMetrics(_) => {}
         }
     }
 
     fn file_started(&self, file_name: &str) {
         self.status
             .update(|status| status.file = Some(file_name.to_string()));
+        self.progress().file = file_name.to_string();
+        if self.meter.is_drawn() {
+            self.show();
+        }
     }
 }
 

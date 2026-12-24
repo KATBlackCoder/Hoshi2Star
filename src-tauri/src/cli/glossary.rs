@@ -3,13 +3,14 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::cli::args::{GlossaryAction, GlossaryListArgs, ModelArgs, ProjectArg, TermArgs};
 use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome};
+use crate::cli::progress::Meter;
 use crate::cli::{projects, server, signals, Context};
 use crate::commands::terminology::{
     save_term_core, scan_terminology_core, translate_terminology_core, TermChange,
@@ -146,24 +147,28 @@ fn term_json(term: &TerminologyEntryView) -> Value {
 async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
     let lang = context.lang();
     let (state, project) = opened(context, asked).await?;
-    let ui = context.ui.clone();
-    let printed = Mutex::new(Instant::now());
-    let sink: ScanEventSink = Arc::new(move |event| {
-        let ScanEvent::Progress(progress) = event else {
-            return;
-        };
-        let Ok(mut printed) = printed.lock() else {
-            return;
-        };
-        if printed.elapsed() >= LINE_INTERVAL {
-            *printed = Instant::now();
-            let (done, total) = (lang.number(progress.processed), lang.number(progress.total));
-            ui.notice(&lang.tr(
-                format!("{done} / {total} lignes lues"),
-                format!("{done} / {total} lines read"),
-            ));
-        }
-    });
+    let meter = Arc::new(Meter::new(
+        &context.ui,
+        &lang.tr("Lecture", "Reading"),
+        LINE_INTERVAL,
+    ));
+    let sink: ScanEventSink = {
+        let meter = Arc::clone(&meter);
+        Arc::new(move |event| {
+            let ScanEvent::Progress(progress) = event else {
+                return;
+            };
+            let (done, total) = (progress.processed, progress.total);
+            let line = || {
+                let (done, total) = (lang.number(done), lang.number(total));
+                lang.tr(
+                    format!("  {done} / {total} lignes lues"),
+                    format!("  {done} / {total} lines read"),
+                )
+            };
+            meter.show(done as usize, total as usize, line, line);
+        })
+    };
     let stop = signals::listen(|| {}).map_err(|error| context.engine_error(error))?;
     let status = {
         let work = scan_terminology_core(&state, &project.id, Some(sink));
@@ -186,7 +191,9 @@ async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
             CliError::new(exit::ERROR, "scan_unsupported", message)
         }
         other => context.engine_error(other),
-    })?;
+    });
+    meter.clear();
+    let status = status?;
 
     let everything = all_terms(context, &state, query(&project)).await?;
     let names = all_terms(
@@ -401,12 +408,12 @@ async fn save(
     .await
     .map_err(|error| context.engine_error(error))?;
     if done > 0 {
-        let done = lang.number(done);
+        let done = lang.lines(done as usize);
         outcome.warn(
             "lines_already_translated",
             lang.tr(
-                format!("{done} lignes avec ce terme sont déjà traduites et ne changent pas."),
-                format!("{done} lines with this term are already translated and do not change."),
+                format!("Déjà traduites avec ce terme, et laissées telles quelles : {done}."),
+                format!("Already translated with this term, and left as they are: {done}."),
             ),
         );
         outcome = outcome.next(format!(
@@ -544,14 +551,18 @@ async fn translate(
     if !ids.is_empty() {
         let (count, model) = (number(ids.len()), &config.model);
         context.ui.notice(&lang.tr(
-            format!("{count} termes à traduire avec {model}."),
-            format!("{count} terms to translate with {model}."),
+            format!("  {count} termes à traduire avec {model}."),
+            format!("  {count} terms to translate with {model}."),
         ));
     }
 
     let (mut translated, mut failed, mut interrupted) = (0, 0, false);
     let mut refusal = None;
-    let mut printed = Instant::now();
+    let meter = Meter::new(
+        &context.ui,
+        &lang.tr("Traduction", "Translation"),
+        LINE_INTERVAL,
+    );
     // One request at a time: the engine saves at the end of what it is given,
     // and refuses the whole of it for one unusable answer. It is then cut in
     // two, down to the terms the model cannot translate.
@@ -599,12 +610,11 @@ async fn translate(
             }
             Err(error) => return Err(context.engine_error(error)),
         }
-        if printed.elapsed() >= LINE_INTERVAL {
-            printed = Instant::now();
-            let (done, total) = (number(translated + failed), number(ids.len()));
-            context.ui.notice(&format!("{done} / {total}"));
-        }
+        let done = translated + failed;
+        let line = || format!("  {} / {}", number(done), number(ids.len()));
+        meter.show(done, ids.len(), line, line);
     }
+    meter.clear();
 
     let mut outcome = Outcome::new(json!({
         "projectId": project.id,
