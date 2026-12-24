@@ -3,6 +3,8 @@
 use crate::db::project_context::ProjectContext;
 use std::sync::atomic::Ordering;
 
+use tauri::Manager;
+
 use crate::{
     commands::run_events::AppRunEvents,
     core::manifest,
@@ -28,6 +30,21 @@ pub(crate) const RESUMABLE_SEGMENT: &str = "(status = 'untranslated' OR target_t
 pub async fn cancel_translation(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.translation_cancel.store(true, Ordering::SeqCst);
     Ok(())
+}
+
+/// Start-up check of a run: an unreachable provider stops it before its first
+/// segment.
+async fn check_provider(
+    provider: &OpenAiCompatibleProvider,
+    url: &str,
+) -> Result<(), PipelineError> {
+    provider
+        .health_check()
+        .await
+        .map_err(|error| PipelineError::ProviderUnavailable {
+            message: format!("{url} : {error}"),
+            processed: 0,
+        })
 }
 
 /// Launch a batch LLM translation in a background task (non-blocking).
@@ -91,11 +108,7 @@ pub async fn translate_segments(
             std::time::Duration::from_secs(180),
         );
 
-        if let Err(e) = provider.health_check().await {
-            let error = PipelineError::ProviderUnavailable {
-                message: format!("{} : {e}", provider_config.url),
-                processed: 0,
-            };
+        if let Err(error) = check_provider(&provider, &provider_config.url).await {
             events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
                 &error, count,
             )));
@@ -173,12 +186,236 @@ pub async fn translate_segments(
     Ok(())
 }
 
+/// Automatic rest of a long run, to spare the machine that hosts the model.
+#[derive(Debug, Clone, Copy)]
+pub struct CooldownSettings {
+    /// Working time before a rest.
+    pub threshold_secs: u64,
+    /// Length of a rest; 0 disables it.
+    pub duration_secs: u64,
+}
+
+/// A "translate all" run announced to its listener but not executed yet.
+struct ProjectRun {
+    project_id: String,
+    files: Vec<SourceFile>,
+    /// Segments to translate, as announced.
+    total: usize,
+    /// Set when the caller asked for fewer segments than the project has left.
+    limit: Option<usize>,
+}
+
+/// List the work and announce it. `None`: nothing is left to translate, and
+/// the empty summary was already emitted.
+async fn start_project_run(
+    state: &AppState,
+    project_id: &str,
+    limit: Option<usize>,
+    events: &dyn RunEvents,
+) -> Result<Option<ProjectRun>, sqlx::Error> {
+    let files = sqlx::query_as::<_, SourceFile>(
+        "SELECT id, project_id, file_name, file_path, file_type, translation_secs \
+         FROM source_files WHERE project_id = ? ORDER BY file_name",
+    )
+    .bind(project_id)
+    .fetch_all(&state.db)
+    .await?;
+
+    let pending: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM segments \
+         WHERE source_file_id IN (SELECT id FROM source_files WHERE project_id = ?) \
+           AND {RESUMABLE_SEGMENT}"
+    ))
+    .bind(project_id)
+    .fetch_one(&state.db)
+    .await?;
+    let pending = pending as usize;
+    let total = limit.map_or(pending, |limit| limit.min(pending));
+
+    if total == 0 {
+        events.emit(RunEvent::Completed(RunSummary::default()));
+        return Ok(None);
+    }
+    events.emit(RunEvent::Started { count: total });
+    state.translation_cancel.store(false, Ordering::SeqCst);
+    Ok(Some(ProjectRun {
+        project_id: project_id.to_string(),
+        files,
+        total,
+        limit,
+    }))
+}
+
+/// Execute an announced run to its end, whose outcome is both emitted and
+/// returned.
+async fn finish_project_run(
+    state: &AppState,
+    run: ProjectRun,
+    config: &ProviderConfig,
+    cooldown: CooldownSettings,
+    events: &dyn RunEvents,
+) -> Result<RunSummary, PipelineError> {
+    let outcome = translate_project_files(state, &run, config, cooldown, events).await;
+    match &outcome {
+        Ok(summary) => events.emit(RunEvent::Completed(summary.clone())),
+        Err(error) => events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
+            error, run.total,
+        ))),
+    }
+    outcome
+}
+
+/// The files of `run`, one after the other.
+async fn translate_project_files(
+    state: &AppState,
+    run: &ProjectRun,
+    config: &ProviderConfig,
+    cooldown: CooldownSettings,
+    events: &dyn RunEvents,
+) -> Result<RunSummary, PipelineError> {
+    let db = &state.db;
+    let cancel = &state.translation_cancel;
+    let provider = OpenAiCompatibleProvider::new_for_preset(
+        &config.provider_id,
+        &config.url,
+        &config.model,
+        config.api_key.as_deref(),
+        std::time::Duration::from_secs(180),
+    );
+    check_provider(&provider, &config.url).await?;
+
+    let mut cooldown =
+        pipeline::CooldownState::new(cooldown.threshold_secs, cooldown.duration_secs);
+
+    let (project_engine, source_lang, target_lang) = ProjectContext::load(db, &run.project_id)
+        .await
+        .map(|project| {
+            (
+                project.engine_name,
+                project.source_language,
+                project.target_language,
+            )
+        })
+        .unwrap_or_else(|_| ("mv_mz".to_string(), "ja".to_string(), "fr".to_string()));
+
+    let mut done_offset: usize = 0;
+    let mut remaining = run.limit;
+    let mut summary = RunSummary::default();
+
+    for file in &run.files {
+        if remaining == Some(0) {
+            break;
+        }
+        if cancel.load(Ordering::SeqCst) {
+            summary.cancelled = true;
+            break;
+        }
+        let mut pairs: Vec<(String, String)> = sqlx::query_as(&format!(
+            "SELECT id, source_text FROM segments \
+             WHERE source_file_id = ? AND {RESUMABLE_SEGMENT} ORDER BY rowid"
+        ))
+        .bind(&file.id)
+        .fetch_all(db)
+        .await
+        .map_err(|error| PipelineError::Database(error.to_string()))?;
+
+        // A file cut short by the limit has no meaningful duration.
+        let partial = remaining.is_some_and(|left| pairs.len() > left);
+        if let Some(left) = remaining {
+            pairs.truncate(left);
+        }
+        if pairs.is_empty() {
+            continue;
+        }
+
+        let context = TranslationContext {
+            source_lang: source_lang.clone(),
+            target_lang: target_lang.clone(),
+            terminology_hints: vec![],
+            engine: project_engine.clone(),
+            batch_size: config.effective_batch_size(),
+            batch_delay_ms: config.batch_delay_ms(),
+            prompt_context_policy: PromptContextPolicy::EngineOwned,
+            segment_contexts: vec![],
+        };
+
+        let translation_start = std::time::Instant::now();
+        let pair_count = pairs.len();
+
+        let outcome = pipeline::run(
+            pairs,
+            &provider,
+            context,
+            db,
+            events,
+            Some(&mut cooldown),
+            Some((done_offset, run.total)),
+            cancel,
+        )
+        .await;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                manifest::refresh_stats(db, &run.project_id).await;
+                return Err(error);
+            }
+        };
+        summary.add(&outcome.results);
+        summary.repaired += outcome.repaired;
+        if outcome.cancelled {
+            summary.cancelled = true;
+            break;
+        }
+        done_offset += pair_count;
+        remaining = remaining.map(|left| left - pair_count);
+        if !partial {
+            // Update per-file translation duration
+            let elapsed = translation_start.elapsed().as_secs() as i64;
+            let _ = sqlx::query("UPDATE source_files SET translation_secs = ? WHERE id = ?")
+                .bind(elapsed)
+                .bind(&file.id)
+                .execute(db)
+                .await;
+        }
+    }
+
+    // Update manifest stats once at the end
+    manifest::refresh_stats(db, &run.project_id).await;
+    Ok(summary)
+}
+
+/// Translate everything left in a project, or only `limit` segments, and
+/// wait for the end. Works without Tauri.
+///
+/// The run is reported to `events` as it goes. An error before `Started` (the
+/// project could not be read) is only returned; later ones are also emitted.
+/// `translation_cancel` stops it before the next batch: that is a normal end,
+/// with `cancelled` set.
+pub async fn translate_all_core(
+    state: &AppState,
+    project_id: &str,
+    config: &ProviderConfig,
+    cooldown: CooldownSettings,
+    limit: Option<usize>,
+    events: &dyn RunEvents,
+) -> Result<RunSummary, PipelineError> {
+    match start_project_run(state, project_id, limit, events)
+        .await
+        .map_err(|error| PipelineError::Database(error.to_string()))?
+    {
+        Some(run) => finish_project_run(state, run, config, cooldown, events).await,
+        None => Ok(RunSummary::default()),
+    }
+}
+
 /// Translate all untranslated segments across all files in a project, sequentially.
 ///
-/// After each file, if `cooldown_threshold_secs` have elapsed since the last
+/// After each batch, if `cooldown_threshold_secs` have elapsed since the last
 /// cooldown (or since start), the task sleeps for `cooldown_duration_secs` and
 /// emits one `h2s://llm/cooling { remainingSecs }` event per second so the
 /// frontend can display a countdown.
+///
+/// Returns once the run is announced; it goes on in a background task.
 #[tauri::command]
 pub async fn translate_all_segments(
     project_id: String,
@@ -188,167 +425,22 @@ pub async fn translate_all_segments(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    let files = sqlx::query_as::<_, SourceFile>(
-        "SELECT id, project_id, file_name, file_path, file_type, translation_secs \
-         FROM source_files WHERE project_id = ? ORDER BY file_name",
-    )
-    .bind(&project_id)
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let total_untranslated: i64 = sqlx::query_scalar(&format!(
-        "SELECT COUNT(*) FROM segments \
-         WHERE source_file_id IN (SELECT id FROM source_files WHERE project_id = ?) \
-           AND {RESUMABLE_SEGMENT}"
-    ))
-    .bind(&project_id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    if total_untranslated == 0 {
-        AppRunEvents(app).emit(RunEvent::Completed(RunSummary::default()));
+    let events = AppRunEvents(app.clone());
+    let Some(run) = start_project_run(&state, &project_id, None, &events)
+        .await
+        .map_err(|error| error.to_string())?
+    else {
         return Ok(());
-    }
-
-    let global_total = total_untranslated as usize;
-    let events = AppRunEvents(app);
-    events.emit(RunEvent::Started {
-        count: global_total,
-    });
-
-    let db = state.db.clone();
-    let cancel = state.translation_cancel.clone();
-    cancel.store(false, Ordering::SeqCst);
+    };
+    let cooldown = CooldownSettings {
+        threshold_secs: cooldown_threshold_secs,
+        duration_secs: cooldown_duration_secs,
+    };
 
     tokio::spawn(async move {
-        let provider = OpenAiCompatibleProvider::new_for_preset(
-            &provider_config.provider_id,
-            &provider_config.url,
-            &provider_config.model,
-            provider_config.api_key.as_deref(),
-            std::time::Duration::from_secs(180),
-        );
-
-        if let Err(e) = provider.health_check().await {
-            let error = PipelineError::ProviderUnavailable {
-                message: format!("{} : {e}", provider_config.url),
-                processed: 0,
-            };
-            events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
-                &error,
-                global_total,
-            )));
-            return;
-        }
-
-        let mut cooldown =
-            pipeline::CooldownState::new(cooldown_threshold_secs, cooldown_duration_secs);
-
-        let project_context = ProjectContext::load(&db, &project_id)
-            .await
-            .ok()
-            .map(|project| {
-                (
-                    project.engine_name,
-                    project.source_language,
-                    project.target_language,
-                )
-            });
-        let (project_engine, source_lang, target_lang) = project_context
-            .unwrap_or_else(|| ("mv_mz".to_string(), "ja".to_string(), "fr".to_string()));
-
-        let mut done_offset: usize = 0;
-        let mut summary = RunSummary::default();
-
-        for file in &files {
-            if cancel.load(Ordering::SeqCst) {
-                summary.cancelled = true;
-                break;
-            }
-            let pairs: Vec<(String, String)> =
-                match sqlx::query_as::<_, (String, String)>(&format!(
-                    "SELECT id, source_text FROM segments \
-                     WHERE source_file_id = ? AND {RESUMABLE_SEGMENT} ORDER BY rowid"
-                ))
-                .bind(&file.id)
-                .fetch_all(&db)
-                .await
-                {
-                    Ok(p) => p,
-                    Err(e) => {
-                        let error = PipelineError::Database(e.to_string());
-                        events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
-                            &error,
-                            global_total,
-                        )));
-                        return;
-                    }
-                };
-
-            if pairs.is_empty() {
-                continue;
-            }
-
-            let context = TranslationContext {
-                source_lang: source_lang.clone(),
-                target_lang: target_lang.clone(),
-                terminology_hints: vec![],
-                engine: project_engine.clone(),
-                batch_size: provider_config.effective_batch_size(),
-                batch_delay_ms: provider_config.batch_delay_ms(),
-                prompt_context_policy: PromptContextPolicy::EngineOwned,
-                segment_contexts: vec![],
-            };
-
-            let translation_start = std::time::Instant::now();
-            let pair_count = pairs.len();
-
-            match pipeline::run(
-                pairs,
-                &provider,
-                context,
-                &db,
-                &events,
-                Some(&mut cooldown),
-                Some((done_offset, global_total)),
-                &cancel,
-            )
-            .await
-            {
-                Ok(outcome) => {
-                    summary.add(&outcome.results);
-                    summary.repaired += outcome.repaired;
-                    if outcome.cancelled {
-                        summary.cancelled = true;
-                        break;
-                    }
-                    done_offset += pair_count;
-                    // Update per-file translation duration
-                    let elapsed = translation_start.elapsed().as_secs() as i64;
-                    let _ =
-                        sqlx::query("UPDATE source_files SET translation_secs = ? WHERE id = ?")
-                            .bind(elapsed)
-                            .bind(&file.id)
-                            .execute(&db)
-                            .await;
-                }
-                Err(error) => {
-                    manifest::refresh_stats(&db, &project_id).await;
-                    events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
-                        &error,
-                        global_total,
-                    )));
-                    return;
-                }
-            }
-        }
-
-        // Update manifest stats once at the end
-        manifest::refresh_stats(&db, &project_id).await;
-
-        events.emit(RunEvent::Completed(summary));
+        let state = app.state::<AppState>();
+        // The outcome was emitted: nobody waits for it here.
+        let _ = finish_project_run(&state, run, &provider_config, cooldown, &events).await;
     });
 
     Ok(())
@@ -372,7 +464,264 @@ pub async fn get_provider_models(provider_config: ProviderConfig) -> Result<Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::RESUMABLE_SEGMENT;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    use httpmock::prelude::*;
+    use serde_json::json;
+
+    use super::*;
+    use crate::domain::types::ResourceProfile;
+
+    /// Echoes a translation per source line and counts the requests.
+    fn fake_provider(server: &MockServer) -> httpmock::Mock<'_> {
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/models");
+            then.status(200)
+                .json_body(json!({ "data": [{ "id": "test-model" }] }));
+        });
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.status(200).json_body(json!({
+                "choices": [{ "message": { "content": "[1] Sword" } }]
+            }));
+        })
+    }
+
+    fn config(server: &MockServer) -> ProviderConfig {
+        ProviderConfig {
+            provider_id: "custom".into(),
+            url: server.base_url(),
+            model: "test-model".into(),
+            api_key: None,
+            batch_size: 1,
+            resource_profile: ResourceProfile::Fast,
+        }
+    }
+
+    const NO_REST: CooldownSettings = CooldownSettings {
+        threshold_secs: 3600,
+        duration_secs: 0,
+    };
+
+    const PROJECT: &str = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+
+    /// Two files, `Map001` with three lines and `Map002` with two.
+    async fn state_with_five_segments() -> (AppState, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::pool::init(dir.path().join("test.db").to_str().unwrap())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO projects (id, name, engine, game_path, source_language, target_language) \
+             VALUES (?, 'P', 'mv_mz', '/nonexistent', 'ja', 'en')",
+        )
+        .bind(PROJECT)
+        .execute(&db)
+        .await
+        .unwrap();
+        for (file, sources) in [("f1", &["剣", "盾", "槍"][..]), ("f2", &["弓", "斧"][..])] {
+            sqlx::query(
+                "INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
+                 VALUES (?, ?, ?, '/nonexistent', 'map')",
+            )
+            .bind(file)
+            .bind(PROJECT)
+            .bind(file)
+            .execute(&db)
+            .await
+            .unwrap();
+            for source in sources {
+                sqlx::query(
+                    "INSERT INTO segments (id, source_file_id, json_key, source_text) \
+                     VALUES (?, ?, ?, ?)",
+                )
+                .bind(source)
+                .bind(file)
+                .bind(format!("/{source}"))
+                .bind(source)
+                .execute(&db)
+                .await
+                .unwrap();
+            }
+        }
+        let state = AppState::new(db, dir.path().to_path_buf()).unwrap();
+        (state, dir)
+    }
+
+    async fn translated(state: &AppState) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM segments WHERE target_text != ''")
+            .fetch_one(&state.db)
+            .await
+            .unwrap()
+    }
+
+    /// Records the run and optionally cancels it after its first progress.
+    #[derive(Default)]
+    struct Recorder {
+        events: Mutex<Vec<RunEvent>>,
+        cancel_after_first_batch: Option<Arc<AtomicBool>>,
+    }
+
+    impl RunEvents for Recorder {
+        fn emit(&self, event: RunEvent) {
+            if let (RunEvent::Progress(_), Some(cancel)) = (&event, &self.cancel_after_first_batch)
+            {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    impl Recorder {
+        fn progress(&self) -> Vec<(usize, usize)> {
+            self.events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|event| match event {
+                    RunEvent::Progress(payload) => Some((payload.done, payload.total)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn first_and_last(&self) -> (&'static str, &'static str) {
+            let events = self.events.lock().unwrap();
+            (events[0].name(), events[events.len() - 1].name())
+        }
+    }
+
+    #[tokio::test]
+    async fn translate_all_core_returns_the_summary() {
+        let server = MockServer::start();
+        let chat = fake_provider(&server);
+        let (state, _dir) = state_with_five_segments().await;
+        let events = Recorder::default();
+
+        let summary = translate_all_core(&state, PROJECT, &config(&server), NO_REST, None, &events)
+            .await
+            .unwrap();
+
+        assert_eq!((summary.count, summary.failed), (5, 0));
+        assert!(!summary.cancelled);
+        chat.assert_hits(5);
+        assert_eq!(translated(&state).await, 5);
+        assert_eq!(
+            events.first_and_last(),
+            ("h2s://llm/started", "h2s://llm/completed")
+        );
+        assert_eq!(events.progress(), [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]);
+        let timed: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM source_files WHERE translation_secs IS NOT NULL",
+        )
+        .fetch_one(&state.db)
+        .await
+        .unwrap();
+        assert_eq!(timed, 2);
+    }
+
+    #[tokio::test]
+    async fn translate_all_core_with_nothing_left_completes_without_a_provider() {
+        let server = MockServer::start();
+        let (state, _dir) = state_with_five_segments().await;
+        sqlx::query("UPDATE segments SET target_text = 'x', status = 'translated'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let events = Recorder::default();
+
+        let summary = translate_all_core(&state, PROJECT, &config(&server), NO_REST, None, &events)
+            .await
+            .unwrap();
+
+        assert_eq!(summary.count, 0);
+        assert_eq!(events.events.lock().unwrap().len(), 1);
+        assert_eq!(events.first_and_last().0, "h2s://llm/completed");
+    }
+
+    #[tokio::test]
+    async fn limit_translates_only_n_segments() {
+        let server = MockServer::start();
+        let chat = fake_provider(&server);
+        let (state, _dir) = state_with_five_segments().await;
+        let events = Recorder::default();
+
+        let summary =
+            translate_all_core(&state, PROJECT, &config(&server), NO_REST, Some(4), &events)
+                .await
+                .unwrap();
+
+        assert_eq!(summary.count, 4);
+        assert!(!summary.cancelled);
+        chat.assert_hits(4);
+        assert_eq!(translated(&state).await, 4);
+        assert_eq!(events.progress(), [(1, 4), (2, 4), (3, 4), (4, 4)]);
+        // `f1` is complete, `f2` only half translated: no duration for it.
+        let timed: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM source_files WHERE translation_secs IS NOT NULL")
+                .fetch_all(&state.db)
+                .await
+                .unwrap();
+        assert_eq!(timed, ["f1"]);
+    }
+
+    #[tokio::test]
+    async fn cancelled_run_resumes_without_retranslating() {
+        let server = MockServer::start();
+        let chat = fake_provider(&server);
+        let (state, _dir) = state_with_five_segments().await;
+        let events = Recorder {
+            cancel_after_first_batch: Some(state.translation_cancel.clone()),
+            ..Recorder::default()
+        };
+
+        let first = translate_all_core(&state, PROJECT, &config(&server), NO_REST, None, &events)
+            .await
+            .unwrap();
+        assert!(first.cancelled);
+        assert_eq!(first.count, 1);
+        assert_eq!(events.first_and_last().1, "h2s://llm/completed");
+        assert_eq!(translated(&state).await, 1);
+
+        let second = translate_all_core(
+            &state,
+            PROJECT,
+            &config(&server),
+            NO_REST,
+            None,
+            &Recorder::default(),
+        )
+        .await
+        .unwrap();
+        assert!(!second.cancelled);
+        assert_eq!(second.count, 4);
+        assert_eq!(translated(&state).await, 5);
+        chat.assert_hits(5);
+    }
+
+    #[tokio::test]
+    async fn unreachable_provider_stops_the_run_before_the_first_segment() {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(GET).path("/v1/models");
+            then.status(500);
+        });
+        let (state, _dir) = state_with_five_segments().await;
+        let events = Recorder::default();
+
+        let error = translate_all_core(&state, PROJECT, &config(&server), NO_REST, None, &events)
+            .await
+            .unwrap_err();
+
+        let PipelineError::ProviderUnavailable { message, processed } = error else {
+            panic!("unexpected error: {error}");
+        };
+        assert!(message.starts_with(&format!("{} : ", server.base_url())));
+        assert_eq!(processed, 0);
+        assert_eq!(events.first_and_last().1, "h2s://llm/error");
+        assert_eq!(translated(&state).await, 0);
+    }
 
     #[tokio::test]
     async fn resume_picks_untranslated_and_legacy_source_fallbacks_only() {

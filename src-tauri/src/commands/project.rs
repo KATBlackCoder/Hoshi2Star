@@ -56,6 +56,16 @@ pub async fn open_project(
     target_lang: Option<String>,
     state: tauri::State<'_, AppState>,
 ) -> Result<OpenProjectResult, String> {
+    open_project_core(&state, path, source_lang, target_lang).await
+}
+
+/// [`open_project`] without Tauri.
+pub(crate) async fn open_project_core(
+    state: &AppState,
+    path: String,
+    source_lang: Option<String>,
+    target_lang: Option<String>,
+) -> Result<OpenProjectResult, String> {
     // 0. Smart restore: check manifest before doing any engine detection
     let mut preserved_project_id: Option<String> = None;
     match manifest::read_manifest(&path) {
@@ -352,6 +362,15 @@ pub async fn update_segment(
     target_text: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<Segment, String> {
+    update_segment_core(&state, id, target_text).await
+}
+
+/// [`update_segment`] without Tauri.
+pub(crate) async fn update_segment_core(
+    state: &AppState,
+    id: String,
+    target_text: String,
+) -> Result<Segment, String> {
     // Fetch source_text + project context for QA, TM and manifest refresh.
     let (
         source_text,
@@ -472,7 +491,7 @@ pub async fn get_project_stats(
 
 /// Project-wide counters. All four statuses are counted so that
 /// `untranslated + translated + needs_review + reviewed == total_segments`.
-async fn fetch_project_stats(
+pub(crate) async fn fetch_project_stats(
     pool: &sqlx::SqlitePool,
     project_id: &str,
 ) -> Result<ProjectStats, sqlx::Error> {
@@ -526,6 +545,11 @@ async fn fetch_project_stats(
 /// List all projects in the DB, ordered by most recently updated.
 #[tauri::command]
 pub async fn list_projects(state: tauri::State<'_, AppState>) -> Result<Vec<Project>, String> {
+    list_projects_core(&state).await
+}
+
+/// [`list_projects`] without Tauri.
+pub(crate) async fn list_projects_core(state: &AppState) -> Result<Vec<Project>, String> {
     sqlx::query_as::<_, Project>(
         "SELECT id, name, engine, game_path, \
                 COALESCE(source_language, 'ja') AS source_lang, \

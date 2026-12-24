@@ -124,6 +124,14 @@ pub async fn scan_text_coverage(
     project_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<CoverageView, String> {
+    scan_text_coverage_core(&state, project_id).await
+}
+
+/// [`scan_text_coverage`] without Tauri.
+pub(crate) async fn scan_text_coverage_core(
+    state: &AppState,
+    project_id: String,
+) -> Result<CoverageView, String> {
     let Some((report, store)) = scan_project(
         &state.db,
         &state.data_dir,
@@ -144,6 +152,15 @@ pub async fn set_text_categories(
     project_id: String,
     changes: Vec<CategoryChange>,
     state: tauri::State<'_, AppState>,
+) -> Result<CoverageView, String> {
+    set_text_categories_core(&state, project_id, changes).await
+}
+
+/// [`set_text_categories`] without Tauri.
+pub(crate) async fn set_text_categories_core(
+    state: &AppState,
+    project_id: String,
+    changes: Vec<CategoryChange>,
 ) -> Result<CoverageView, String> {
     let Some((report, store)) = scan_project(
         &state.db,

@@ -347,6 +347,14 @@ pub async fn get_text_fit(
     project_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<TextFitView, String> {
+    get_text_fit_core(&state, project_id).await
+}
+
+/// [`get_text_fit`] without Tauri.
+pub(crate) async fn get_text_fit_core(
+    state: &AppState,
+    project_id: String,
+) -> Result<TextFitView, String> {
     let (engine, fit_engine) = project_fit_engine(&state.db, &project_id).await?;
     let settings = requested_or_saved(&state.db, &project_id, &engine, None).await?;
     if fit_engine == FitEngine::Wolf {
@@ -365,7 +373,7 @@ pub async fn get_text_fit(
             wolf: Some(env.info),
         });
     }
-    Ok(match support(&state, &project_id).await? {
+    Ok(match support(state, &project_id).await? {
         Support::Ready(env) => TextFitView {
             supported: true,
             reason: None,
@@ -480,6 +488,15 @@ pub async fn set_text_fit(
     settings: TextFitSettings,
     state: tauri::State<'_, AppState>,
 ) -> Result<TextFitSettings, String> {
+    set_text_fit_core(&state, project_id, settings).await
+}
+
+/// [`set_text_fit`] without Tauri.
+pub(crate) async fn set_text_fit_core(
+    state: &AppState,
+    project_id: String,
+    settings: TextFitSettings,
+) -> Result<TextFitSettings, String> {
     settings.validate()?;
     if project_fit_engine(&state.db, &project_id).await?.1 == FitEngine::Wolf {
         settings.validate_wolf()?;
@@ -506,7 +523,7 @@ pub async fn set_text_fit(
     // Never on where export cannot fit: QA would hide "line too long" for
     // text that is then exported unfitted.
     if settings.enabled() {
-        if let Support::Unsupported(reason) = support(&state, &project_id).await? {
+        if let Support::Unsupported(reason) = support(state, &project_id).await? {
             return Err(reason);
         }
     }

@@ -298,6 +298,19 @@ pub async fn export_project(
     set_locale: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, String> {
+    export_project_core(&state, project_id, font_size, replace_existing, set_locale).await
+}
+
+/// [`export_project`] without Tauri. It only refuses critical QA errors: like
+/// the interface, a caller must itself refuse a project with untranslated
+/// segments (plan CL, CL-D4).
+pub(crate) async fn export_project_core(
+    state: &AppState,
+    project_id: String,
+    font_size: Option<u32>,
+    replace_existing: bool,
+    set_locale: Option<bool>,
+) -> Result<String, String> {
     let (qa_summary, _) = report::audit_project(&state.db, &project_id)
         .await
         .map_err(|error| error.to_string())?;
@@ -309,7 +322,7 @@ pub async fn export_project(
         ));
     }
     write_export(
-        &state,
+        state,
         &project_id,
         ExportOptions {
             scope: ExportScope::Release,
@@ -741,6 +754,14 @@ async fn wolf_preflight(
 pub async fn preflight_export(
     project_id: String,
     state: tauri::State<'_, AppState>,
+) -> Result<ExportPreflight, String> {
+    preflight_export_core(&state, project_id).await
+}
+
+/// [`preflight_export`] without Tauri.
+pub(crate) async fn preflight_export_core(
+    state: &AppState,
+    project_id: String,
 ) -> Result<ExportPreflight, String> {
     let project = ProjectContext::load(&state.db, &project_id).await?;
     let engine = project.engine;
