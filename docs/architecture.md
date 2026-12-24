@@ -1,7 +1,8 @@
 # Hoshi2Star — carte du code
 
 > Mise à jour : 2026-11-18, après la fusion du plan DD (`main` @ `e7fe775`) ; plan UWF (déchiffrement Wolf dans
-> l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`).
+> l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
+> (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -55,10 +56,15 @@ gardes d'intégrité de chaque moteur et la mise en page de `core/text_fit/`.
 
 Une commande valide ses arguments, charge le contexte et délègue ; elle rend `Result<T, String>`.
 
+Les commandes dont le futur CLI a besoin sont une enveloppe d'une ligne autour d'un cœur `<commande>_core(&AppState, …)`,
+sans type Tauri (plan CL) : ouvrir, lister, modifier un segment, traduire tout, exporter, pré-contrôle, couverture,
+mise en page.
+
 | Fichier | Domaine |
 |---|---|
 | `project.rs` | Ouvrir un jeu, fichiers, segments, édition, stats, suppression, dump de debug. |
-| `translate.rs` | Traduire une sélection ou tout le projet, annuler, lister les modèles du fournisseur. |
+| `translate.rs` | Traduire une sélection ou tout le projet (`translate_all_core`), annuler, lister les modèles du fournisseur. |
+| `run_events.rs` | `AppRunEvents` : envoie à la fenêtre les événements d'une traduction (implémentation de `llm::progress::RunEvents`). |
 | `qa.rs` | QA d'un segment, rapport QA du projet, suggestions TM. |
 | `export.rs` | Export du jeu (zip), pré-contrôle, export de debug, rapport QA, TM/TMX, JSON de debug, préfixes de police. |
 | `text_fit.rs` | Réglages, scan, aperçu et exceptions de mise en page ; aiguillage `FitEngine`. |
@@ -82,6 +88,7 @@ Une commande valide ses arguments, charge le contexte et délègue ; elle rend `
 | `text_fit/` | **Mise en page commune** (ADR-009) : trait `TextBox` et échelle unique `fit()` (`fit.rs`), réglages et choix de l'adaptateur `engine_fit()` (`settings.rs`), polices (`font.rs`), coupure des lignes (`wrap.rs`), jetons (`token.rs`), fenêtre mesurée (`measured.rs`), scan (`scan.rs`). Seul `engine_fit()` lit le moteur. |
 | `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). |
 | `originals.rs` | Instantané d'origine des fichiers MV/MZ (le format est dans `engines/mv_mz/originals.rs`). |
+| `project_lock.rs` | Verrou par projet entre opérations et entre programmes (`<data_dir>/locks/`, libéré par le système si le programme plante) : `ProjectLock::acquire` pour opérer, `for_edit` pour écrire une ligne ; `WolfUnpackLock` pour le déchiffrement Wolf. |
 | `manifest.rs` | `.hoshi2star.json` à la racine du jeu : réouverture sans réextraction. |
 | `h2s_pack.rs` | Format du pack `.h2s` (données seulement). |
 
@@ -93,7 +100,7 @@ Une commande valide ses arguments, charge le contexte et délègue ; elle rend `
 | `provider.rs` | Trait `LlmProvider` et `OpenAiCompatibleProvider` (Ollama et API compatibles). |
 | `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). |
 | `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai segment par segment si la QA sémantique refuse. |
-| `batch.rs`, `progress.rs`, `prompts.rs` | Lots et dédoublonnage ; charges des événements `h2s://llm/*` ; gabarits (`src-tauri/prompts/`). |
+| `batch.rs`, `progress.rs`, `prompts.rs` | Lots et dédoublonnage ; événements `h2s://llm/*` (`RunEvent`, trait `RunEvents` : le pipeline ne connaît pas Tauri) ; gabarits (`src-tauri/prompts/`). |
 | `context/` | Contexte envoyé au LLM, par moteur (`mv_mz.rs`, `wolf.rs`). |
 
 ### `engines/` — lecture et écriture par moteur
@@ -110,7 +117,7 @@ Une commande valide ses arguments, charge le contexte et délègue ; elle rend `
 
 | Chemin | Rôle |
 |---|---|
-| `pool.rs` | Pool SQLite, migrations embarquées (`src-tauri/migrations/`, dernière : `0013`), réparation `translation_secs`. |
+| `pool.rs` | Pool SQLite en WAL, `begin_write` (transaction qui lit puis écrit), migrations embarquées (`src-tauri/migrations/`, dernière : `0013`), réparation `translation_secs`. |
 | `project_context.rs` | `ProjectContext::load` : une lecture du projet, moteur typé, fichiers sources. |
 
 ---
@@ -121,7 +128,7 @@ Une commande valide ses arguments, charge le contexte et délègue ; elle rend `
 |---|---|
 | `main.tsx`, `App.tsx` | Entrée (i18n, `QueryClientProvider`) ; coquille et modes (`library`, `terminology`, `patch`). |
 | `lib/api/` | **Seul accès à Rust** avec `features/terminology/api.ts` : un objet typé par domaine (`project`, `export`, `textFit`, `coverage`, `resync`, `qa`, `tm`, `llm`, `pack`, `app`, `wolf`). |
-| `lib/` | `types.ts` (miroir des types Rust), `engine.ts` (capacités par moteur), `events.ts` (noms `h2s://`), `queryClient.ts` (clés et invalidations), `projectError.ts` (erreurs d'ouverture → clés i18n), `utils.ts` (`errorMessage`), `segmentUpdates.ts`, `constants.ts`. |
+| `lib/` | `types.ts` (miroir des types Rust), `engine.ts` (capacités par moteur), `events.ts` (noms `h2s://`), `queryClient.ts` (clés et invalidations), `projectError.ts` (erreurs d'ouverture → clés i18n), `utils.ts` (`errorMessage`, qui explique aussi un projet occupé), `segmentUpdates.ts`, `constants.ts`. |
 | `stores/` | Zustand : `project`, `llm`, `editor`, `search`, `settings`, `ui`, `updater`, `pilot`, et l'état des dialogues `textFit`, `coverage`, `resync`, `wolfUnpack` (ce dernier porte aussi `openGameFolder`, l'ouverture d'un dossier de jeu qui propose le déchiffrement Wolf). |
 | `hooks/` | `useAppHandlers` (traduction, export), `useProjectDataSync` (réaction unique aux écritures du back), `useCoalescedSegmentUpdates`, `useTauriEvent`, `useExportToFile`. |
 | `components/` | `shell/` (coquille, panneaux), `editor/` (liste des projets, grille, panneaux TM/QA/terminologie/aperçu), `settings/`, `pilot/`, `patch/`, dialogues d'export, de mise en page et de déchiffrement Wolf (`WolfUnpackDialog`), `ui/` (shadcn, ne pas éditer à la main). |
@@ -176,6 +183,8 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Capacité d'un moteur dans l'interface | Un prédicat dans `src/lib/engine.ts` (et son test), pas de `engine === "…"` dans les composants. |
 | Nouveau dialogue global | Composant dans `src/components/`, état dans un petit store (`stores/textFit` comme modèle), monté dans `AppDialogs.tsx`. |
 | Texte d'interface | Même clé dans `src/locales/fr.json` et `en.json`. |
+| Opération qui remplace ou traduit les segments d'un projet | Prendre `ProjectLock::acquire` au début, une seule fois par opération, et le relâcher avant d'annoncer la fin. |
+| Nouveau réglage | `AppSettings`, `DEFAULT_SETTINGS` et `STORE_KEYS` dans `src/stores/settings.ts` : lecture et enregistrement en découlent. |
 | Schéma de base | Nouvelle migration dans `src-tauri/migrations/` ; jamais modifier une migration publiée. |
 
 ---
@@ -193,6 +202,8 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Wolf lu et exporté depuis les fichiers libres de `Data/` ; archive de texte présente ⇒ refus | ADR-008 |
 | Mise en page : une échelle commune, un adaptateur par moteur, dispatch statique | ADR-009 |
 | La crate `unwolf` n'est importée que par `engines/wolf/unpack.rs` ; archives déplacées, jamais supprimées | ADR-010 |
+| Le pipeline LLM et les cœurs `*_core` ne dépendent pas de Tauri | Plan CL, `llm/progress.rs` |
+| Une transaction qui lit puis écrit s'ouvre par `begin_write` | `db/pool.rs` |
 | Un export ne sort jamais sans passer la garde d'intégrité du moteur | `engines/*/integrity.rs` |
 
 ---

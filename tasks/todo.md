@@ -1,6 +1,6 @@
 # Tasks — Hoshi2Star
 
-## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; aucun code écrit ; prêt à commencer : l'extraction Wolf est déjà fusionnée (plan UWF, v0.5.0)
+## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) écrite sur `feat/cl-phase-1`, à fusionner par l'utilisateur ; phase 2 (CLI) pas commencée
 
 **Objectif (utilisateur, 2026-12-24).** Le terminal devient l'outil principal : ouvrir un jeu, régler, préparer le
 glossaire, traduire, corriger, contrôler, exporter. Il est agréable à lire. Une IA (Claude Code, Codex) peut s'en servir
@@ -219,14 +219,14 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
   Référence avant tout changement : `cargo test` 827 réussis, 0 échec, 12 ignorés.
 
 **Phase 1 — Le moteur, sans changement visible, sauf les protections**
-- [ ] **CL-1 — Événements sans Tauri.**
+- [x] **CL-1 — Événements sans Tauri.** Fait le 2026-12-24 (`38c265d`). `AppRunEvents` est dans `commands/run_events.rs`.
   - `llm/progress.rs` : `enum RunEvent` (Started, Progress, SegmentsUpdated, Metrics, PipelineMetrics, Cooling,
     Completed, Error) et `trait RunEvents: Send + Sync { fn emit(&self, event: RunEvent); }`.
   - `Option<&tauri::AppHandle>` devient `Option<&dyn RunEvents>` : les appels `run_inner(…, None, …)` compilent sans
     changement. L'implémentation pour l'app vit dans `commands/`. Adapter aussi `emit_run_error` et `emit_health_error`.
   - Tests : `run_event_names_and_payloads_are_unchanged` (chaque `h2s://llm/*` comparé à son JSON actuel) ;
     `run_emits_events_in_order` ; `cooldown_runs_without_tauri`.
-- [ ] **CL-2 — Cœurs sans `State`.**
+- [x] **CL-2 — Cœurs sans `State`.** Fait le 2026-12-24 (`78df02c`).
   - `open_project_core`, `export_project_core`, `preflight_export_core`, `update_segment_core`, `list_projects_core`,
     `scan_text_coverage_core`, `set_text_categories_core`, `get_text_fit_core`, `set_text_fit_core`, tous avec `&AppState`.
     `fetch_project_stats` devient `pub(crate)`.
@@ -238,7 +238,14 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
   - Les tests e2e existants passent sans modification : c'est la preuve que l'app ne change pas.
   - Tests : `translate_all_core_returns_the_summary` ; `limit_translates_only_n_segments` ;
     `cancelled_run_resumes_without_retranslating` (serveur `httpmock`).
-- [ ] **CL-3 — Partager sans se gêner.** À livrer avant le CLI, car l'app actuelle et lui vivront côte à côte.
+- [x] **CL-3 — Partager sans se gêner.** À livrer avant le CLI, car l'app actuelle et lui vivront côte à côte.
+  Fait le 2026-12-24 (`b0f2a2c` base, `6027abd` verrous, `3f1c059` interface). À savoir pour la phase 2 :
+  - `export_project_core` ne prend **pas** le verrou : `export` du CLI doit le prendre lui-même (CL-D8) ;
+  - `translate_all_core` le prend lui-même : ne pas le prendre avant, le CLI se refuserait lui-même ;
+  - une transaction qui lit puis écrit s'ouvre par `db::pool::begin_write`, sinon elle échoue en WAL (code 517) ;
+  - un identifiant qui n'est pas un UUID donne un nom de verrou haché, au lieu d'un refus ;
+  - `core/settings.rs` devra garder les clés inconnues et écrire l'adresse, le modèle et le préréglage ensemble ;
+  - clés des pauses : `rest_every_mins` (20) et `rest_mins` (3, 0 = aucune pause).
   - `core/project_lock.rs` : `ProjectLock::acquire(data_dir, project_id) -> Result<ProjectLock, LockError>`, avec
     `std::fs::File::try_lock` sur `<data_dir>/locks/<project_id>.lock`. Le système le libère si le programme plante.
     Vérifier l'identifiant avec `originals::is_project_id` avant de construire le chemin.

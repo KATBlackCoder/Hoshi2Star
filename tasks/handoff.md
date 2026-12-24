@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session locale, plan CL validé ; prochain chantier).
+**Mis à jour :** 2026-12-24 — Claude (session cloud, plan CL phase 1 écrite, PR à fusionner).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -16,9 +16,19 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Validé, pas commencé (2026-12-24, Claude, session locale) — CL : terminal principal, app simple et facultative
+## Phase 1 écrite, à fusionner (2026-12-24, Claude, session cloud) — CL-0 à CL-3
 
-- Plan : `tasks/todo.md`, « Plan — CL ». Journal : `docs/journal/2026-12-24-plan-cli.md`. Aucun code, rien compilé.
+- Branche `feat/cl-phase-1`, partie de `main` @ `05873fd` . Journal : `docs/journal/2026-12-24-cl-phase-1.md`.
+- Commits : `9be8788` CL-0, `38c265d` CL-1, `78df02c` CL-2, `b0f2a2c`, `6027abd` et `3f1c059` CL-3.
+- Gate cloud : `cargo fmt --check` OK, `clippy --all-targets -D warnings` OK, `cargo test` 855 réussis, 0 échec, 12 ignorés, typecheck OK, lint 0 erreur (10 avertissements), Vitest 230 réussis. Aucun test existant de `src-tauri/tests/` modifié.
+- **Non vérifié :** l'app réelle (aucun lancement), Windows, et le verrou des quatre commandes liées à la fenêtre
+  (`translate_segments`, `translate_all_segments`, `translate_terminology_entries`, `apply_h2s_import`).
+- **Prochaine action :** l'utilisateur relit et fusionne, puis compile quand il le décide et essaie : modifier une ligne
+  pendant une traduction, fermer et rouvrir. Ensuite seulement, CL-4 (CLI), en session cloud, à sa demande.
+
+## Plan validé (2026-12-24, Claude, session locale) — CL : terminal principal, app simple et facultative
+
+- Plan : `tasks/todo.md`, « Plan — CL ». Journal : `docs/journal/2026-12-24-plan-cli.md`.
 - Révision v3 (2026-12-24), direction de l'utilisateur : le terminal devient l'outil principal, soigné et lisible (`--json` pour une IA) ;
   l'app garde textes, glossaire et réglages, et peut s'ouvrir pendant un run. Quatre phases : moteur, CLI, essai réel, app allégée.
 - À reconfirmer après l'essai réel : « Traduire tout » et l'export quittent l'écran principal de l'app (CL-D18).
@@ -27,7 +37,6 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   RunPod coupe à 100 s. `tauri-plugin-cli` écarté (lit les arguments dans l'app fenêtrée).
 - Copie locale remise à jour sur v0.5.0 le 2026-12-24 (elle avait 66 commits de retard). Un ancien plan d'extraction Wolf (UN),
   jamais commité et remplacé par UWF, reste dans le stash Git local « Avant sync v0.5.0 ».
-- **Prochaine action :** CL-0 (relire les constats du plan sur `origin/main`), puis CL-1, en session cloud.
 
 ## Implémentation UWF (2026-11-18, Claude, session cloud) — UWF-1 à UWF-6 faits et fusionnés
 

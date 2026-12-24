@@ -5,6 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 
 ## [Unreleased]
 
+### Added
+- Add a lock on the project while it is being translated, scanned for terms, realigned, imported into, deleted or changed as a whole (text categories, font prefixes). A second operation on the same project is refused with a clear message, even from another program. During an operation, a line still waiting for its translation cannot be edited; lines already translated can.
+- Remember the work and rest durations chosen in "Translate all".
+
+### Changed
+- Change the database to WAL mode, so that another program can read it while a translation writes to it. A manual copy of `hoshi2star.db` must now include the `-wal` and `-shm` files next to it, or be made with the app closed.
+- Change the settings to be read from disk again before each save, keeping what another program changed in the meantime.
+- Explain, in French and in English, that the app must be updated when the database comes from a newer, incompatible version.
+
+### Fixed
+- Fix 0 minutes of rest being replaced by 3 in "Translate all".
+- Fix a translation that could not start ending without any message.
+- Fix a failed removal of font size prefixes before an export ending without any message.
+
 ## [0.5.0] — 2026-11-19
 
 ### Added
