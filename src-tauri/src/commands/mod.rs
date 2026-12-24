@@ -10,6 +10,7 @@ pub mod pilot;
 pub mod project;
 pub mod qa;
 pub mod resync;
+pub(crate) mod run_events;
 pub mod search;
 pub mod terminology;
 pub mod text_fit;

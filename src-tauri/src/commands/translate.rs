@@ -4,11 +4,12 @@ use crate::db::project_context::ProjectContext;
 use std::sync::atomic::Ordering;
 
 use crate::{
+    commands::run_events::AppRunEvents,
     core::manifest,
     domain::types::{ProviderConfig, SourceFile},
     llm::{
         pipeline::{self, PipelineError},
-        progress::{LlmErrorPayload, RunSummary},
+        progress::{LlmErrorPayload, RunEvent, RunEvents, RunSummary},
         provider::{
             LlmProvider, OpenAiCompatibleProvider, PromptContextPolicy, TranslationContext,
         },
@@ -21,45 +22,6 @@ use crate::{
 /// target (provider failures used to be stored that way).
 pub(crate) const RESUMABLE_SEGMENT: &str = "(status = 'untranslated' OR target_text = '' \
      OR (status = 'needs_review' AND target_text = source_text))";
-
-/// Emit the single error notice of a run.
-fn emit_run_error(handle: &tauri::AppHandle, error: &PipelineError, total: usize) {
-    use tauri::Emitter;
-    let payload = match error {
-        PipelineError::ProviderUnavailable { message, processed } => LlmErrorPayload {
-            message: message.clone(),
-            provider_unavailable: true,
-            processed: *processed,
-            total,
-        },
-        other => LlmErrorPayload {
-            message: other.to_string(),
-            provider_unavailable: false,
-            processed: 0,
-            total,
-        },
-    };
-    let _ = handle.emit("h2s://llm/error", payload);
-}
-
-/// Emit the provider-unreachable notice raised by the start-up health check.
-fn emit_health_error(
-    handle: &tauri::AppHandle,
-    url: &str,
-    error: &crate::llm::provider::LlmError,
-    total: usize,
-) {
-    use tauri::Emitter;
-    let _ = handle.emit(
-        "h2s://llm/error",
-        LlmErrorPayload {
-            message: format!("{url} : {error}"),
-            provider_unavailable: true,
-            processed: 0,
-            total,
-        },
-    );
-}
 
 /// Ask the running translation to stop before its next batch.
 #[tauri::command]
@@ -84,8 +46,6 @@ pub async fn translate_segments(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    use tauri::Emitter;
-
     // Fetch (id, source_text) pairs — either from explicit ids or from file
     let pairs: Vec<(String, String)> = if !ids.is_empty() {
         let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
@@ -109,15 +69,15 @@ pub async fn translate_segments(
     };
 
     if pairs.is_empty() {
-        let _ = app.emit("h2s://llm/completed", RunSummary::default());
+        AppRunEvents(app).emit(RunEvent::Completed(RunSummary::default()));
         return Ok(());
     }
 
     let count = pairs.len();
-    let _ = app.emit("h2s://llm/started", serde_json::json!({ "count": count }));
+    let events = AppRunEvents(app);
+    events.emit(RunEvent::Started { count });
 
     let db = state.db.clone();
-    let handle = app.clone();
     let cancel = state.translation_cancel.clone();
     cancel.store(false, Ordering::SeqCst);
     let translation_start = std::time::Instant::now();
@@ -132,7 +92,13 @@ pub async fn translate_segments(
         );
 
         if let Err(e) = provider.health_check().await {
-            emit_health_error(&handle, &provider_config.url, &e, count);
+            let error = PipelineError::ProviderUnavailable {
+                message: format!("{} : {e}", provider_config.url),
+                processed: 0,
+            };
+            events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
+                &error, count,
+            )));
             return;
         }
 
@@ -176,7 +142,7 @@ pub async fn translate_segments(
         };
 
         let outcome =
-            pipeline::run(pairs, &provider, context, &db, &handle, None, None, &cancel).await;
+            pipeline::run(pairs, &provider, context, &db, &events, None, None, &cancel).await;
         if let Some(ref pid) = resolved_project_id {
             manifest::refresh_stats(&db, pid).await;
         }
@@ -196,9 +162,11 @@ pub async fn translate_segments(
                 summary.add(&outcome.results);
                 summary.repaired = outcome.repaired;
                 summary.cancelled = outcome.cancelled;
-                let _ = handle.emit("h2s://llm/completed", summary);
+                events.emit(RunEvent::Completed(summary));
             }
-            Err(error) => emit_run_error(&handle, &error, count),
+            Err(error) => events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
+                &error, count,
+            ))),
         }
     });
 
@@ -220,8 +188,6 @@ pub async fn translate_all_segments(
     state: tauri::State<'_, AppState>,
     app: tauri::AppHandle,
 ) -> Result<(), String> {
-    use tauri::Emitter;
-
     let files = sqlx::query_as::<_, SourceFile>(
         "SELECT id, project_id, file_name, file_path, file_type, translation_secs \
          FROM source_files WHERE project_id = ? ORDER BY file_name",
@@ -242,17 +208,17 @@ pub async fn translate_all_segments(
     .map_err(|e| e.to_string())?;
 
     if total_untranslated == 0 {
-        let _ = app.emit("h2s://llm/completed", RunSummary::default());
+        AppRunEvents(app).emit(RunEvent::Completed(RunSummary::default()));
         return Ok(());
     }
 
-    let _ = app.emit(
-        "h2s://llm/started",
-        serde_json::json!({ "count": total_untranslated }),
-    );
+    let global_total = total_untranslated as usize;
+    let events = AppRunEvents(app);
+    events.emit(RunEvent::Started {
+        count: global_total,
+    });
 
     let db = state.db.clone();
-    let handle = app.clone();
     let cancel = state.translation_cancel.clone();
     cancel.store(false, Ordering::SeqCst);
 
@@ -266,12 +232,14 @@ pub async fn translate_all_segments(
         );
 
         if let Err(e) = provider.health_check().await {
-            emit_health_error(
-                &handle,
-                &provider_config.url,
-                &e,
-                total_untranslated as usize,
-            );
+            let error = PipelineError::ProviderUnavailable {
+                message: format!("{} : {e}", provider_config.url),
+                processed: 0,
+            };
+            events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
+                &error,
+                global_total,
+            )));
             return;
         }
 
@@ -291,7 +259,6 @@ pub async fn translate_all_segments(
         let (project_engine, source_lang, target_lang) = project_context
             .unwrap_or_else(|| ("mv_mz".to_string(), "ja".to_string(), "fr".to_string()));
 
-        let global_total = total_untranslated as usize;
         let mut done_offset: usize = 0;
         let mut summary = RunSummary::default();
 
@@ -312,7 +279,10 @@ pub async fn translate_all_segments(
                     Ok(p) => p,
                     Err(e) => {
                         let error = PipelineError::Database(e.to_string());
-                        emit_run_error(&handle, &error, global_total);
+                        events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
+                            &error,
+                            global_total,
+                        )));
                         return;
                     }
                 };
@@ -340,7 +310,7 @@ pub async fn translate_all_segments(
                 &provider,
                 context,
                 &db,
-                &handle,
+                &events,
                 Some(&mut cooldown),
                 Some((done_offset, global_total)),
                 &cancel,
@@ -366,7 +336,10 @@ pub async fn translate_all_segments(
                 }
                 Err(error) => {
                     manifest::refresh_stats(&db, &project_id).await;
-                    emit_run_error(&handle, &error, global_total);
+                    events.emit(RunEvent::Error(LlmErrorPayload::from_run_error(
+                        &error,
+                        global_total,
+                    )));
                     return;
                 }
             }
@@ -375,7 +348,7 @@ pub async fn translate_all_segments(
         // Update manifest stats once at the end
         manifest::refresh_stats(&db, &project_id).await;
 
-        let _ = handle.emit("h2s://llm/completed", summary);
+        events.emit(RunEvent::Completed(summary));
     });
 
     Ok(())
