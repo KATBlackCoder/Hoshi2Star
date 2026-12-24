@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-11-19 — Claude (session locale, publication v0.5.0).
+**Mis à jour :** 2026-12-24 — Claude (session locale, plan CL validé ; prochain chantier).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -15,6 +15,19 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 **Restes notés :** accents français en jeu, au `BACKLOG.md` (priorité basse, décision utilisateur 2026-11-19) ; DD V2 à V6 jamais exécutés ; projets d'essai morts retirés de la
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
+
+## Validé, pas commencé (2026-12-24, Claude, session locale) — CL : terminal principal, app simple et facultative
+
+- Plan : `tasks/todo.md`, « Plan — CL ». Journal : `docs/journal/2026-12-24-plan-cli.md`. Aucun code, rien compilé.
+- Révision v3 (2026-12-24), direction de l'utilisateur : le terminal devient l'outil principal, soigné et lisible (`--json` pour une IA) ;
+  l'app garde textes, glossaire et réglages, et peut s'ouvrir pendant un run. Quatre phases : moteur, CLI, essai réel, app allégée.
+- À reconfirmer après l'essai réel : « Traduire tout » et l'export quittent l'écran principal de l'app (CL-D18).
+- But précisé par l'utilisateur : il donne le jeu, les langues et Ollama ou RunPod ; l'IA règle et lance (CL-D19) ; modèle en local, sur un pod RunPod ou par API.
+- Constats clés [F] : le refus d'exporter un projet incomplet n'existe que dans l'interface (`useAppHandlers.ts`) ; le proxy
+  RunPod coupe à 100 s. `tauri-plugin-cli` écarté (lit les arguments dans l'app fenêtrée).
+- Copie locale remise à jour sur v0.5.0 le 2026-12-24 (elle avait 66 commits de retard). Un ancien plan d'extraction Wolf (UN),
+  jamais commité et remplacé par UWF, reste dans le stash Git local « Avant sync v0.5.0 ».
+- **Prochaine action :** CL-0 (relire les constats du plan sur `origin/main`), puis CL-1, en session cloud.
 
 ## Implémentation UWF (2026-11-18, Claude, session cloud) — UWF-1 à UWF-6 faits et fusionnés
 
