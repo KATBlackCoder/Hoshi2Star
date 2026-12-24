@@ -7,9 +7,11 @@ const storeData = new Map<string, unknown>();
 let disk: Record<string, unknown> | null = null;
 // Reads in flight, and the most seen at once (sequential reads → 1).
 const reads = { pending: 0, maxPending: 0 };
+let unreadable = false;
 vi.mock("@tauri-apps/plugin-store", () => ({
   load: vi.fn(async () => ({
     get: async (key: string) => {
+      if (unreadable) throw new Error("store unavailable");
       reads.pending += 1;
       reads.maxPending = Math.max(reads.maxPending, reads.pending);
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -32,7 +34,11 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   })),
 }));
 
-import { DEFAULT_SETTINGS, useSettingsStore } from "@/stores/settings";
+import {
+  DEFAULT_SETTINGS,
+  freshProviderConfig,
+  useSettingsStore,
+} from "@/stores/settings";
 import { useLlmStore } from "@/stores/llm";
 import { DEFAULT_OLLAMA_MODEL } from "@/lib/constants";
 
@@ -42,6 +48,7 @@ const initialLlm = useLlmStore.getState();
 beforeEach(() => {
   storeData.clear();
   disk = null;
+  unreadable = false;
   reads.pending = 0;
   reads.maxPending = 0;
   useSettingsStore.setState(initialSettings, true);
@@ -241,6 +248,98 @@ describe("automatic rest", () => {
     expect(useSettingsStore.getState().settings).toMatchObject({
       restEveryMins: 45,
       restMins: 0,
+    });
+  });
+});
+
+describe("settings read again before a run", () => {
+  const POD = {
+    provider_id: "custom",
+    provider_url: "https://pod.example/v1",
+    provider_model: "pod-model",
+  };
+
+  it("returns the server written by another program", async () => {
+    await useSettingsStore.getState().saveSettings({ ...DEFAULT_SETTINGS });
+    disk = { ...disk, ...POD };
+    expect(await freshProviderConfig()).toMatchObject({
+      providerId: "custom",
+      url: "https://pod.example/v1",
+      model: "pod-model",
+    });
+  });
+
+  it("keeps the API key for the same server, forgets it for another", async () => {
+    await useSettingsStore
+      .getState()
+      .saveSettings({ ...DEFAULT_SETTINGS, apiKey: "secret" });
+
+    disk = { ...disk, provider_model: "other-model" };
+    expect(await freshProviderConfig()).toMatchObject({
+      model: "other-model",
+      apiKey: "secret",
+    });
+
+    disk = { ...disk, ...POD };
+    expect((await freshProviderConfig()).apiKey).toBeUndefined();
+    expect(useSettingsStore.getState().settings.apiKey).toBe("");
+  });
+
+  it("falls back to the settings in memory when the file is unreadable", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await useSettingsStore.getState().saveSettings({
+      ...DEFAULT_SETTINGS,
+      ollamaModel: "mine",
+      apiKey: "secret",
+    });
+    unreadable = true;
+    expect(await freshProviderConfig()).toMatchObject({
+      model: "mine",
+      apiKey: "secret",
+    });
+    warn.mockRestore();
+  });
+
+  it("does not lose the pauses being saved at the same time", async () => {
+    await useSettingsStore.getState().saveSettings({ ...DEFAULT_SETTINGS });
+    await Promise.all([
+      useSettingsStore.getState().saveRestPauses(45, 0),
+      freshProviderConfig(),
+    ]);
+    expect(disk).toMatchObject({ rest_every_mins: 45, rest_mins: 0 });
+    expect(useSettingsStore.getState().settings).toMatchObject({
+      restEveryMins: 45,
+      restMins: 0,
+    });
+  });
+});
+
+describe("model picked automatically", () => {
+  it("is saved, but never over a server changed by another program", async () => {
+    await useSettingsStore.getState().saveSettings({ ...DEFAULT_SETTINGS });
+    const before = useSettingsStore.getState().settings;
+    const draft = { ...before, ollamaModel: "first-of-the-list" };
+
+    await useSettingsStore
+      .getState()
+      .saveSettings(draft, { before, automaticModel: true });
+    expect(disk).toMatchObject({ provider_model: "first-of-the-list" });
+
+    disk = {
+      ...disk,
+      provider_url: "https://pod.example/v1",
+      provider_model: "pod-model",
+    };
+    const next = useSettingsStore.getState().settings;
+    await useSettingsStore
+      .getState()
+      .saveSettings(
+        { ...next, ollamaModel: "again" },
+        { before: next, automaticModel: true },
+      );
+    expect(disk).toMatchObject({
+      provider_url: "https://pod.example/v1",
+      provider_model: "pod-model",
     });
   });
 });

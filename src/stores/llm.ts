@@ -11,6 +11,8 @@ import {
 import { errorMessage } from "@/lib/utils";
 import { EVENTS } from "@/lib/events";
 import { llmApi } from "@/lib/api/llm";
+// Circular with this module, on purpose: both only use the other in functions.
+import { freshProviderConfig } from "@/stores/settings";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -264,6 +266,8 @@ export const useLlmStore = create<LlmState>()((set, get) => {
     });
     get().startTimer();
 
+    const providerConfig = await freshProviderConfig();
+
     activeTeardown?.();
 
     activeTeardown = await setupTranslationListeners({
@@ -295,7 +299,7 @@ export const useLlmStore = create<LlmState>()((set, get) => {
     try {
       await llmApi.run(command, {
         ...args,
-        providerConfig: get().providerConfig,
+        providerConfig,
       });
     } catch (err) {
       const message = errorMessage(err);

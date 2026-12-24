@@ -8,7 +8,7 @@ import {
   DEFAULT_OLLAMA_URL,
   type ProviderId,
 } from "@/lib/constants";
-import type { ResourceProfile } from "@/lib/types";
+import type { ProviderConfig, ResourceProfile } from "@/lib/types";
 
 // ---------------------------------------------------------------------------
 // Types & constants
@@ -127,26 +127,43 @@ async function readSettings(store: Store): Promise<AppSettings> {
   };
 }
 
-/** `draft` where the user changed something, `onDisk` everywhere else. */
-function mergeSettings(
-  before: AppSettings,
+/** Same server: the one an API key was typed for. */
+function sameServer(a: AppSettings, b: AppSettings): boolean {
+  return a.providerId === b.providerId && a.ollamaUrl === b.ollamaUrl;
+}
+
+/** What a draft of the settings started from. */
+export interface DraftOrigin {
+  /** The settings the draft was copied from. */
+  before: AppSettings;
+  /** The model of the draft was picked by the app, not by the user. */
+  automaticModel?: boolean;
+}
+
+/**
+ * `draft` where the user changed something since `before`, `onDisk`
+ * everywhere else. A model picked by the app is no choice of the user: it is
+ * kept only while the server on disk is still the one it was picked for.
+ */
+export function mergeSettings(
   draft: AppSettings,
   onDisk: AppSettings,
+  { before, automaticModel = false }: DraftOrigin,
 ): AppSettings {
   const changed = (field: StoredField) => draft[field] !== before[field];
-  const serverChanged = SERVER_FIELDS.some(changed);
+  const serverKept =
+    SERVER_FIELDS.some(
+      (field) => changed(field) && !(automaticModel && field === "ollamaModel"),
+    ) || SERVER_FIELDS.every((field) => onDisk[field] === before[field]);
   const kept = STORED_FIELDS.filter((field) =>
-    SERVER_FIELDS.includes(field) ? serverChanged : changed(field),
+    SERVER_FIELDS.includes(field) ? serverKept : changed(field),
   );
   const merged: AppSettings = {
     ...onDisk,
     ...Object.fromEntries(kept.map((field) => [field, draft[field]])),
   };
   // The key was typed for the server of the draft: never send it to another.
-  const sameServer =
-    merged.providerId === draft.providerId &&
-    merged.ollamaUrl === draft.ollamaUrl;
-  return { ...merged, apiKey: sameServer ? draft.apiKey : "" };
+  return { ...merged, apiKey: sameServer(merged, draft) ? draft.apiKey : "" };
 }
 
 /** Make `settings` effective: theme, language and LLM provider. */
@@ -163,11 +180,28 @@ function applySettings(settings: AppSettings) {
   });
 }
 
+let storeQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Run `task` once the previous one is over. All of them share the plugin's
+ * copy of the file: a `reload` between the `set` and the `save` of another
+ * task would drop what it is writing.
+ */
+function inStoreOrder<T>(task: () => Promise<T>): Promise<T> {
+  const run = storeQueue.then(task);
+  storeQueue = run.catch(() => undefined);
+  return run;
+}
+
 interface SettingsState {
   settings: AppSettings;
+  /** Read the file again. The API key in memory stays with its server. */
   loadSettings: () => Promise<void>;
-  /** Save what `draft` changes; keep what another program changed. */
-  saveSettings: (draft: AppSettings) => Promise<void>;
+  /**
+   * Save what `draft` changes; keep what another program changed. Without
+   * `origin`, the draft is taken as a copy of the current settings.
+   */
+  saveSettings: (draft: AppSettings, origin?: DraftOrigin) => Promise<void>;
   /** Remember the pauses chosen in "Translate all". */
   saveRestPauses: (restEveryMins: number, restMins: number) => Promise<void>;
 }
@@ -175,38 +209,62 @@ interface SettingsState {
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
 
-  loadSettings: async () => {
-    const settings = await readSettings(await openStore());
-    set({ settings });
-    applySettings(settings);
-  },
+  loadSettings: () =>
+    inStoreOrder(async () => {
+      const onDisk = await readSettings(await openStore());
+      const current = get().settings;
+      const settings = {
+        ...onDisk,
+        apiKey: sameServer(onDisk, current) ? current.apiKey : "",
+      };
+      set({ settings });
+      applySettings(settings);
+    }),
 
-  saveSettings: async (draft: AppSettings) => {
-    const store = await openStore();
-    const settings = mergeSettings(
-      get().settings,
-      draft,
-      await readSettings(store),
-    );
-    for (const field of STORED_FIELDS) {
-      await store.set(STORE_KEYS[field], settings[field]);
-    }
-    await store.save();
+  saveSettings: (draft, origin = { before: get().settings }) =>
+    inStoreOrder(async () => {
+      const store = await openStore();
+      const settings = mergeSettings(draft, await readSettings(store), origin);
+      for (const field of STORED_FIELDS) {
+        await store.set(STORE_KEYS[field], settings[field]);
+      }
+      await store.save();
 
-    set({ settings });
-    applySettings(settings);
-  },
+      set({ settings });
+      applySettings(settings);
+    }),
 
-  saveRestPauses: async (restEveryMins, restMins) => {
+  saveRestPauses: (restEveryMins, restMins) => {
     set((state) => ({
       settings: { ...state.settings, restEveryMins, restMins },
     }));
-    const store = await openStore();
-    await store.set(STORE_KEYS.restEveryMins, restEveryMins);
-    await store.set(STORE_KEYS.restMins, restMins);
-    await store.save();
+    return inStoreOrder(async () => {
+      const store = await openStore();
+      await store.set(STORE_KEYS.restEveryMins, restEveryMins);
+      await store.set(STORE_KEYS.restMins, restMins);
+      await store.save();
+    });
   },
 }));
+
+/**
+ * Read the settings again, as another program may have changed them. Never
+ * fails: the settings in memory remain valid when the file cannot be read.
+ */
+export async function refreshSettings(): Promise<AppSettings> {
+  try {
+    await useSettingsStore.getState().loadSettings();
+  } catch (error) {
+    console.warn("[h2s] settings not read again:", error);
+  }
+  return useSettingsStore.getState().settings;
+}
+
+/** The LLM server to use now: call it right before starting a job. */
+export async function freshProviderConfig(): Promise<ProviderConfig> {
+  await refreshSettings();
+  return useLlmStore.getState().providerConfig;
+}
 
 // Selector
 export const useSettings = () => useSettingsStore((s) => s.settings);

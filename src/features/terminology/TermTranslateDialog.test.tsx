@@ -8,6 +8,14 @@ import i18n from "@/lib/i18n";
 import fr from "@/locales/fr.json";
 import type { ProviderConfig, TerminologyEntry } from "@/lib/types";
 
+const disk = vi.hoisted(() => ({}) as Record<string, unknown>);
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: async () => ({
+    reload: async () => {},
+    get: async (key: string) => disk[key],
+  }),
+}));
+
 const provider: ProviderConfig = {
   providerId: "ollama",
   url: "http://localhost:11434/v1",
@@ -177,4 +185,32 @@ it("explains that the project is busy", async () => {
   await waitFor(() => expect(doneHandler).toBeDefined());
   doneHandler?.({ jobId: "job", summary: null, error: "project_busy: x" });
   expect(error).toHaveBeenCalledWith(fr.lockErrors.projectBusy);
+});
+
+it("translates with the server written by another program", async () => {
+  disk.provider_url = "https://pod.example/v1";
+  vi.spyOn(terminologyApi, "onTranslateProgress").mockResolvedValue(() => {});
+  vi.spyOn(terminologyApi, "onTranslateDone").mockResolvedValue(() => {});
+  const translate = vi
+    .spyOn(terminologyApi, "translate")
+    .mockResolvedValue({ jobId: "job" });
+  translate.mockClear();
+  render(
+    <TermTranslateDialog
+      open
+      entries={entries}
+      selectedIds={[]}
+      targetLanguage="en"
+      projectId="p1"
+      providerConfig={provider}
+      onOpenChange={vi.fn()}
+      onDone={vi.fn()}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Traduire" }));
+  await waitFor(() => expect(translate).toHaveBeenCalled());
+  expect(translate.mock.calls[0][0].providerConfig.url).toBe(
+    "https://pod.example/v1",
+  );
+  delete disk.provider_url;
 });

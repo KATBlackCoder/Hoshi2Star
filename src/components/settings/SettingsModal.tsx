@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BrainCircuit, Languages, Palette, Wrench } from "lucide-react";
 import { toast } from "sonner";
@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 import {
   DEFAULT_SETTINGS,
   applyThemeToDom,
+  mergeSettings,
+  refreshSettings,
   type AppSettings,
   type Language,
   type Theme,
@@ -45,6 +47,10 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const currentSettings = useSettings();
   const saveSettings = useSettingsStore((state) => state.saveSettings);
   const [draft, setDraft] = useState<AppSettings>(currentSettings);
+  // The draft as it is now, for what ends after an await.
+  const latestDraft = useRef(draft);
+  // The model of the draft comes from the server's list, not from the user.
+  const automaticModel = useRef(false);
   const [originalSettings, setOriginalSettings] =
     useState<AppSettings>(currentSettings);
   const [activeSection, setActiveSection] =
@@ -54,14 +60,37 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   const [modelsError, setModelsError] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
-    setDraft(currentSettings);
+    let closed = false;
+    changeDraft(currentSettings);
+    automaticModel.current = false;
     setOriginalSettings(currentSettings);
     setActiveSection("provider");
-    void fetchModels(currentSettings, { silent: true });
+    // Another program may have changed the file since. What the user typed in
+    // the meantime stays.
+    void refreshSettings().then((fresh) => {
+      if (closed) return;
+      const merged = mergeSettings(latestDraft.current, fresh, {
+        before: currentSettings,
+        automaticModel: automaticModel.current,
+      });
+      changeDraft(merged);
+      setOriginalSettings(fresh);
+      applyThemeToDom(merged.theme);
+      void i18n.changeLanguage(merged.language);
+      void fetchModels(merged, { silent: true });
+    });
+    return () => {
+      closed = true;
+    };
     // Re-synchronise only when the modal opens. Changes while editing belong
     // to the local draft until Save or Cancel is selected.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  function changeDraft(next: AppSettings) {
+    latestDraft.current = next;
+    setDraft(next);
+  }
 
   async function fetchModels(settings: AppSettings, { silent = false } = {}) {
     setModelsLoading(true);
@@ -76,8 +105,19 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
         resourceProfile: settings.resourceProfile,
       });
       setModels(list);
-      if (list.length > 0 && !list.includes(settings.ollamaModel)) {
-        setDraft((current) => ({ ...current, ollamaModel: list[0] }));
+      const current = latestDraft.current;
+      // Only for the server and model asked about: they may have changed since.
+      const stillAsked =
+        current.providerId === settings.providerId &&
+        current.ollamaUrl === settings.ollamaUrl &&
+        current.ollamaModel === settings.ollamaModel;
+      if (
+        stillAsked &&
+        list.length > 0 &&
+        !list.includes(settings.ollamaModel)
+      ) {
+        changeDraft({ ...current, ollamaModel: list[0] });
+        automaticModel.current = true;
       }
       if (!silent) {
         toast.success(t("settings.llm.testSuccess", { count: list.length }));
@@ -92,7 +132,8 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   }
 
   function updateDraft(patch: Partial<AppSettings>) {
-    setDraft((current) => ({ ...current, ...patch }));
+    changeDraft({ ...latestDraft.current, ...patch });
+    if (patch.ollamaModel !== undefined) automaticModel.current = false;
   }
 
   function handleProviderChange(providerId: ProviderId) {
@@ -127,12 +168,16 @@ export function SettingsModal({ open, onClose }: SettingsModalProps) {
   }
 
   async function handleSave() {
-    await saveSettings(draft);
+    await saveSettings(draft, {
+      before: originalSettings,
+      automaticModel: automaticModel.current,
+    });
     onClose();
   }
 
   function handleReset() {
-    setDraft({ ...DEFAULT_SETTINGS });
+    changeDraft({ ...DEFAULT_SETTINGS });
+    automaticModel.current = false;
     applyThemeToDom(DEFAULT_SETTINGS.theme);
     void i18n.changeLanguage(DEFAULT_SETTINGS.language);
   }

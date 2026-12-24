@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -19,6 +19,14 @@ vi.mock("@/components/ui/badge", async (importOriginal) => {
 
 vi.mock("@/components/ui/scroll-area", () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+
+const disk = vi.hoisted(() => ({}) as Record<string, unknown>);
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: async () => ({
+    reload: async () => {},
+    get: async (key: string) => disk[key],
+  }),
 }));
 
 import { PilotComparisonWorkspace } from "@/components/pilot/PilotComparisonWorkspace";
@@ -140,6 +148,25 @@ describe("PilotComparisonWorkspace", () => {
     expect(
       screen.getByRole("button", { name: i18n.t("pilot.start") }),
     ).toBeInTheDocument();
+  });
+
+  it("compares with the server written by another program", async () => {
+    disk.provider_url = "https://pod.example/v1";
+    const { runPilot } = usePilotStore.getState();
+    const run = vi.fn(async () => {});
+    usePilotStore.setState({ runPilot: run });
+    render(<PilotComparisonWorkspace />);
+    await userEvent.click(
+      screen.getByRole("button", { name: i18n.t("pilot.start") }),
+    );
+    await waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        PROJECT,
+        expect.objectContaining({ url: "https://pod.example/v1" }),
+      ),
+    );
+    usePilotStore.setState({ runPilot });
+    delete disk.provider_url;
   });
 
   it("shows both variants and keeps the human decision local", async () => {
