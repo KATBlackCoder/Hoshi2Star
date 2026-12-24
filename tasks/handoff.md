@@ -1,11 +1,11 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session locale, plan CL phase 1 relue et fusionnée, PR #45 ; essai dans l'app à faire).
+**Mis à jour :** 2026-12-24 — Claude (session cloud, plan CL phase 2 : `hoshi2star-cli`, CL-4 à CL-9 faits, PR à relire).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
 **Objectif utilisateur :** plan CL, le terminal comme outil principal et l'app comme écran simple (en tête de `tasks/todo.md`).
-**Statut :** plan CL, phase 1 sur 4 fusionnée le 2026-12-24 (section suivante). **Plan UWF terminé le 2026-11-19.** UWF-1 à UWF-6 fusionnés (PR #41) ; UWF-V validé en jeu sur les deux
+**Statut :** plan CL, phase 1 sur 4 fusionnée et essayée ; phase 2 faite, à relire et fusionner (section suivante). **Plan UWF terminé le 2026-11-19.** UWF-1 à UWF-6 fusionnés (PR #41) ; UWF-V validé en jeu sur les deux
 jeux, en anglais (`docs/journal/2026-11-18-uwf-v.md`) ; UWF-7 (retrait de `engines/wolf/decrypt/`, −3 586 lignes)
 fusionné (PR #43, `a8c50fb`, gate cloud 827 / 0 / 12, Vitest 210 ; `docs/journal/2026-11-18-uwf-7.md`). Branches
 supprimées.
@@ -16,7 +16,21 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Phase 1 fusionnée, essai réel à faire (2026-12-24, Claude) — CL-0 à CL-3
+## Phase 2 faite, à relire (2026-12-24, Claude, session cloud) — CL-4 à CL-9, `hoshi2star-cli`
+
+- Branche `feat/cl-phase-2`, partie de `origin/main` @ `6a3ea94`. PR ouverte : [KATBlackCoder/Hoshi2Star#46](https://github.com/KATBlackCoder/Hoshi2Star/pull/46).
+  Journal : `docs/journal/2026-12-24-cl-phase-2.md` (commits, tests, écarts au plan, limites).
+- Livré : programme `src-tauri/src/cli/` (`--features cli`), erreur 524 (`llm/gateway.rs`), workflow manuel `cli.yml`, `docs/cli.md`,
+  `docs/cli-ia.md`, ADR-011.
+- **Après relecture (2026-12-24)**, deux corrections demandées par l'utilisateur, journal `docs/journal/2026-12-24-cl-phase-2-corrections.md` :
+  `8abf2fa` Ctrl+C arrête toute commande du menu et la fin d'`open --unpack` ; `0f87a44` `glossary translate` coupe ses demandes en 524
+  et suit `batch_size`.
+- Contrôles cloud sur `0f87a44` : `cargo test` 881 réussis / 0 échec / 12 ignorés, 947 avec `--features cli` ; Vitest 243 ; détail au journal
+- **Non vérifié :** vrai modèle, vrai jeu, pod, Windows, workflow sur GitHub, app relancée après cette phase.
+- **Prochaine action :** l'utilisateur relit et fusionne. Ensuite CL-10, essai réel en local : base sauvegardée d'abord, app et CLI
+  compilés depuis le même commit.
+
+## Phase 1 fusionnée et essayée (2026-12-24, Claude) — CL-0 à CL-3
 
 - **PR fusionnée le 2026-12-24** (`cb8759f`) : [KATBlackCoder/Hoshi2Star#45](https://github.com/KATBlackCoder/Hoshi2Star/pull/45). Aucune version publiée.
 - Branche `feat/cl-phase-1` (encore sur `origin`), partie de `main` @ `05873fd`. Journaux : `docs/journal/2026-12-24-cl-phase-1.md` (écriture),
@@ -24,13 +38,12 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - Commits : `9be8788` CL-0, `38c265d` CL-1, `78df02c` CL-2, `b0f2a2c`, `6027abd` et `3f1c059` CL-3 ; après relecture, `de4c16f`
   (attente de 60 s si la base est occupée) et `71d91b1` (réglages relus à leur ouverture et avant chaque traduction).
 - Gate cloud : `cargo fmt --check` OK, `clippy --all-targets -D warnings` OK, `cargo test` 856 réussis, 0 échec, 12 ignorés, typecheck OK, lint 0 erreur (10 avertissements), Vitest 243 réussis. Aucun test existant de `src-tauri/tests/` modifié.
-- **Non vérifié :** l'app réelle (aucun lancement), Windows, et le verrou des quatre commandes liées à la fenêtre
+- **Essai réel (2026-12-24) :** l'utilisateur a compilé et lancé l'app sous Linux et rapporte « Tout marche ». Base vérifiée avant et
+  après le premier démarrage en WAL : 3 projets, 89 fichiers, 49 926 segments.
+- **Non vérifié :** Windows, et par un test automatique le verrou des quatre commandes liées à la fenêtre
   (`translate_segments`, `translate_all_segments`, `translate_terminology_entries`, `apply_h2s_import`).
 - **Limite connue :** ouvrir un jeu garde la base bloquée pendant toute l'extraction ; au-delà de 60 s, une traduction en cours
   peut encore s'arrêter. Vraie solution, pas planifiée : extraire avant d'ouvrir la transaction (`open_project_core`).
-- **Prochaine action :** l'utilisateur compile quand il le décide, app fermée et `hoshi2star.db` copiée avant (passage en WAL),
-  puis essaie : pendant « Traduire tout », modifier une ligne traduite (accepté), une ligne en attente (refusé avec message),
-  supprimer le projet (refusé) ; fermer et rouvrir. Ensuite seulement, CL-4 (CLI), en session cloud, à sa demande.
 
 ## Plan validé (2026-12-24, Claude, session locale) — CL : terminal principal, app simple et facultative
 

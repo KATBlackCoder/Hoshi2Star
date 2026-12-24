@@ -36,6 +36,7 @@ les tests concernés, puis corriger le suivi dans le périmètre de la tâche.
 | Historique daté des changements, corrections et vérifications | `docs/journal/` |
 | Erreurs à éviter, approches abandonnées et raison | `tasks/lessons.md` |
 | Carte du code (rôle des dossiers, parcours, où changer quoi) | `docs/architecture.md` |
+| Terminal `hoshi2star-cli` : utilisation, mode d'emploi pour une IA | `docs/cli.md`, `docs/cli-ia.md` |
 | Conventions techniques et références d'architecture | `CONTEXT.md`, `docs/adr/` |
 | Tâches détaillées et plans | `tasks/todo.md`, `docs/plans/`, `docs/superpowers/plans/` |
 | Orientation et idées futures | `ROADMAP.md`, `BACKLOG.md` |
@@ -63,6 +64,8 @@ Une idée de backlog ou une recommandation d'audit n'autorise pas son implément
 
 ## Règles de travail communes
 
+- Si l'utilisateur demande de traduire un jeu, suivre `docs/cli-ia.md` : `hoshi2star-cli` fait tout le parcours, avec les
+  points où son accord est nécessaire.
 - Lire les conventions de `CONTEXT.md` avant toute modification applicative.
   Utiliser pnpm pour JavaScript. Respecter Tauri v2 et les identifiants de
   compatibilité existants : un changement de nom affiché n'est pas une migration.

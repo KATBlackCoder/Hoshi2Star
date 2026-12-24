@@ -1,0 +1,52 @@
+name: CLI
+
+# Builds hoshi2star-cli for Linux, by hand only. It is not part of a release
+# nor of the installers (docs/adr/ADR-011.md).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      # No frontend build: the interface is embedded by `tauri build` only.
+      - name: Build
+        working-directory: src-tauri
+        run: cargo build --release --locked --features cli --bin hoshi2star-cli
+
+      - name: Check
+        working-directory: src-tauri/target/release
+        run: |
+          ./hoshi2star-cli --version
+          ldd ./hoshi2star-cli
+          # Notices of the dictionary and libraries inside the program.
+          cp -r ../../resources/licenses .
+          # A zip artifact loses the permission to run; tar keeps it.
+          tar -czf hoshi2star-cli-linux-x64.tar.gz hoshi2star-cli licenses
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hoshi2star-cli-linux-x64
+          path: src-tauri/target/release/hoshi2star-cli-linux-x64.tar.gz
+          if-no-files-found: error

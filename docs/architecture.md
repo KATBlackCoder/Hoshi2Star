@@ -2,7 +2,8 @@
 
 > Mise à jour : 2026-11-18, après la fusion du plan DD (`main` @ `e7fe775`) ; plan UWF (déchiffrement Wolf dans
 > l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
-> (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL).
+> (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL), puis phase 2 (programme
+> `hoshi2star-cli`, `cli/`, ADR-011).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -11,7 +12,8 @@
 > cette carte à jour dans la même PR.
 
 Documents liés : [terminologie](architecture/terminology.md) (architecture détaillée), [guide terminologie](terminology.md),
-[Wolf RPG](engines/wolf-uberwolf.md) (ouvrir et déchiffrer un jeu).
+[Wolf RPG](engines/wolf-uberwolf.md) (ouvrir et déchiffrer un jeu), [terminal](cli.md) et
+[mode d'emploi pour une IA](cli-ia.md).
 
 ---
 
@@ -35,6 +37,9 @@ Documents liés : [terminologie](architecture/terminology.md) (architecture dét
 └──────────────────────────────────────────────────────────────────┘
 ```
 
+Le programme `hoshi2star-cli` (`cli/`, ADR-011) remplace les deux premières couches : il appelle directement les cœurs
+`*_core` de `commands/`, `core/` et `llm/`.
+
 L'export n'est pas une couche à part : il est orchestré par `commands/export.rs`, qui appelle les injecteurs et les
 gardes d'intégrité de chaque moteur et la mise en page de `core/text_fit/`.
 
@@ -48,15 +53,30 @@ gardes d'intégrité de chaque moteur et la mise en page de `core/text_fit/`.
 |---|---|
 | `lib.rs` | Entrée de l'app (ADR-005) : plugins, pool SQLite, `AppState`, l'unique `generate_handler!`. Pont MCP en debug seulement. |
 | `main.rs` | Garde console Windows, appelle `run()`. |
+| `bin/hoshi2star-cli.rs` | Entrée du terminal, appelle `cli::main()`. Compilée avec `--features cli` seulement. |
 | `state.rs` | `AppState` : base, drapeau d'annulation de traduction, service terminologique, `data_dir`, profils, cache de police, drapeaux du déchiffrement Wolf (annulation, en cours). |
 | `domain/types.rs` | Types échangés avec le front (miroir TS : `src/lib/types.ts`). |
-| `utils/` | `text.rs` (échappement XML/HTML), `time.rs` (dates sans dépendance). |
+| `utils/` | `text.rs` (échappement XML/HTML), `time.rs` (dates sans dépendance), `atomic.rs` (fichier remplacé d'un coup), `language.rs` (codes de langue). |
+
+### `cli/` — le terminal (ADR-011)
+
+Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, codes) est dans `docs/cli.md`.
+
+| Chemin | Rôle |
+|---|---|
+| `mod.rs` | `Context` (dossier de données, langue, base), aiguillage des commandes, codes de sortie. |
+| `args.rs` | Commandes et options (`clap`) ; aide en français et table anglaise. |
+| `output.rs`, `progress.rs` | `Outcome` et `CliError`, affichés en texte ou en JSON ; couleurs, tableaux, clé masquée ; barre d'un run. |
+| `projects.rs`, `segments.rs`, `options.rs`, `glossary.rs`, `server.rs`, `quality.rs` | Une famille de commandes chacun. |
+| `run.rs` | `translate` : reçoit les `RunEvents`, tient l'état du run et l'affichage. |
+| `menu.rs` | Menu sans argument, dans un terminal : il ne fait que construire des lignes de commande. |
+| `signals.rs` | Ctrl+C, SIGTERM, terminal fermé : arrêt propre pour la commande qui écoute, arrêt immédiat pour les autres. |
 
 ### `commands/` — couche IPC
 
 Une commande valide ses arguments, charge le contexte et délègue ; elle rend `Result<T, String>`.
 
-Les commandes dont le futur CLI a besoin sont une enveloppe d'une ligne autour d'un cœur `<commande>_core(&AppState, …)`,
+Les commandes utilisées aussi par `cli/` sont une enveloppe d'une ligne autour d'un cœur `<commande>_core(&AppState, …)`,
 sans type Tauri (plan CL) : ouvrir, lister, modifier un segment, traduire tout, exporter, pré-contrôle, couverture,
 mise en page.
 
@@ -89,6 +109,8 @@ mise en page.
 | `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). |
 | `originals.rs` | Instantané d'origine des fichiers MV/MZ (le format est dans `engines/mv_mz/originals.rs`). |
 | `project_lock.rs` | Verrou par projet entre opérations et entre programmes (`<data_dir>/locks/`, libéré par le système si le programme plante) : `ProjectLock::acquire` pour opérer, `for_edit` pour écrire une ligne ; `WolfUnpackLock` pour le déchiffrement Wolf. |
+| `run_status.rs` | État du dernier run d'un projet, dans un fichier que tout programme peut lire. |
+| `settings.rs` | `settings.json` côté Rust, pour le terminal : lecture, contrôle et écriture sans perdre les clés inconnues. |
 | `manifest.rs` | `.hoshi2star.json` à la racine du jeu : réouverture sans réextraction. |
 | `h2s_pack.rs` | Format du pack `.h2s` (données seulement). |
 
@@ -99,6 +121,7 @@ mise en page.
 | `pipeline.rs` | Orchestration par lots : dédoublonnage, TM, jetons, contexte, appel, restauration, QA, écriture, événements, pauses. |
 | `provider.rs` | Trait `LlmProvider` et `OpenAiCompatibleProvider` (Ollama et API compatibles). |
 | `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). |
+| `gateway.rs` | Délais dépassés (HTTP 524) : taille de lot qui passe, panne après trois lignes ou termes seuls. |
 | `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai segment par segment si la QA sémantique refuse. |
 | `batch.rs`, `progress.rs`, `prompts.rs` | Lots et dédoublonnage ; événements `h2s://llm/*` (`RunEvent`, trait `RunEvents` : le pipeline ne connaît pas Tauri) ; gabarits (`src-tauri/prompts/`). |
 | `context/` | Contexte envoyé au LLM, par moteur (`mv_mz.rs`, `wolf.rs`). |
@@ -186,6 +209,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Opération qui remplace ou traduit les segments d'un projet | Prendre `ProjectLock::acquire` au début, une seule fois par opération, et le relâcher avant d'annoncer la fin. |
 | Nouveau réglage | `AppSettings`, `DEFAULT_SETTINGS` et `STORE_KEYS` dans `src/stores/settings.ts` : lecture et enregistrement en découlent. |
 | Nouvelle tâche qui appelle le LLM depuis l'interface | Prendre le serveur par `freshProviderConfig()` (`src/stores/settings.ts`) juste avant de lancer : un autre programme a pu le changer. |
+| Commande ou option du terminal | `cli/args.rs` (avec son texte anglais) → la famille de commandes dans `cli/`, qui appelle un cœur `*_core` → test dans `tests/cli/` → `docs/cli.md`, et `docs/cli-ia.md` si le parcours change. |
 | Schéma de base | Nouvelle migration dans `src-tauri/migrations/` ; jamais modifier une migration publiée. |
 
 ---
@@ -205,6 +229,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | La crate `unwolf` n'est importée que par `engines/wolf/unpack.rs` ; archives déplacées, jamais supprimées | ADR-010 |
 | Le pipeline LLM et les cœurs `*_core` ne dépendent pas de Tauri | Plan CL, `llm/progress.rs` |
 | Une transaction qui lit puis écrit s'ouvre par `begin_write` | `db/pool.rs` |
+| `cli/` ne contient aucune règle métier ; ses codes de sortie et `error.code` ne changent pas de sens | ADR-011 |
 | Un export ne sort jamais sans passer la garde d'intégrité du moteur | `engines/*/integrity.rs` |
 
 ---
@@ -214,10 +239,11 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Niveau | Où |
 |---|---|
 | Unitaires Rust | `#[cfg(test)] mod tests` dans chaque module ; tests sur vrais jeux en `#[ignore]` (variables `H2S_*`). |
-| Intégration Rust | `src-tauri/tests/` : parcours complet (`e2e_project_flow.rs`), export, mise en page (dont le corpus figé `text_fit_corpus.rs`), couverture, terminologie, migrations. |
+| Intégration Rust | `src-tauri/tests/` : parcours complet (`e2e_project_flow.rs`), export, mise en page (dont le corpus figé `text_fit_corpus.rs`), couverture, terminologie, migrations. `tests/cli/` lance le vrai programme sur une base temporaire et un serveur simulé (`--features cli`). |
 | Front | `src/**/*.test.{ts,tsx}` (Vitest, jsdom) ; IPC simulé par `mockIPC` ; `src/test/setup.ts`, `src/test/renderWithQuery.tsx`. |
 
-Gate : `pnpm typecheck && pnpm test && cargo clippy -- -D warnings && cargo test` (en session cloud : la compilation
+Gate : `pnpm typecheck && pnpm test && cargo clippy -- -D warnings && cargo test`, puis Clippy et les tests avec
+`--features cli` si le terminal ou un cœur `*_core` change (en session cloud : la compilation
 gèle le poste de développement).
 
 ---

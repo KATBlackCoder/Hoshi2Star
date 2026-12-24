@@ -3,24 +3,32 @@
 //! Commands validate transport inputs and delegate all persistence and scan
 //! behavior to the repository/service. SQL semantics stay out of this layer.
 
+use std::path::Path;
+
 use serde::{Deserialize, Serialize};
+use sqlx::SqlitePool;
 use tauri::{AppHandle, Emitter, Runtime, State};
 
-use crate::core::project_lock::ProjectLock;
+use crate::core::project_lock::{LockError, ProjectLock};
 use crate::core::terminology::normalize::normalize_term;
-use crate::core::terminology::repository;
 use crate::core::terminology::resolver::{self, QaTerminologyRule};
-use crate::core::terminology::scanner::{ScanEvent, ScanEventSink};
-use crate::core::terminology::translator::{self, TranslationProgressSink};
-use crate::core::terminology::types::{
-    CreateTermInput, GlobalizeTranslationsInput, GlobalizeTranslationsSummary,
-    PaginatedTerminology, TerminologyEntryView, TerminologyQuery, TerminologyStats,
-    TerminologyTranslationView, TranslationScope, UpdateTermInput, UpsertTranslationInput,
+use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
+use crate::core::terminology::service::TerminologyService;
+use crate::core::terminology::translator::{
+    self, OnGatewayTimeout, TranslateTerminologySummary, TranslationProgressSink,
 };
+use crate::core::terminology::types::{
+    CreateTermInput, Enforcement, EntryStatus, GlobalizeTranslationsInput,
+    GlobalizeTranslationsSummary, PaginatedTerminology, PartOfSpeech, TerminologyEntryView,
+    TerminologyQuery, TerminologyStats, TerminologyTranslationView, TranslationScope,
+    UpdateTermInput, UpsertTranslationInput,
+};
+use crate::core::terminology::{manual, repository, TerminologyError};
 use crate::db::pool::begin_write;
-use crate::domain::types::ProviderConfig;
+use crate::domain::types::{Project, ProviderConfig};
+use crate::engines::detector::Engine;
 use crate::engines::wolf::extractor::extract_wolf_speaker_names;
-use crate::llm::provider::{LlmProvider, OpenAiCompatibleProvider};
+use crate::llm::provider::{LlmError, LlmProvider, OpenAiCompatibleProvider, ProviderCallMetrics};
 use crate::state::AppState;
 
 pub const SCAN_PROGRESS_EVENT: &str = "h2s://terminology/scan-progress";
@@ -361,6 +369,208 @@ pub async fn cancel_terminology_scan(
     Ok(state.terminology.cancel_scan(&scan_id).await)
 }
 
+/// Look for the terms of a project until the end or a cancellation, holding
+/// it: names and vocabulary of an RPG Maker game, speakers of a Wolf RPG game.
+/// Terms added by hand are attached to the lines that hold them.
+pub async fn scan_terminology_core(
+    state: &AppState,
+    project_id: &str,
+    sink: Option<ScanEventSink>,
+) -> Result<ScanStatus, TranslateTermsError> {
+    let _lock = ProjectLock::acquire(&state.data_dir, project_id).await?;
+    let project: Option<(String, String)> =
+        sqlx::query_as("SELECT engine, source_language FROM projects WHERE id = ?")
+            .bind(project_id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(TerminologyError::from)?;
+    let status = match project {
+        Some((engine, language)) if Engine::from_db_str(&engine) == Some(Engine::Wolf) => {
+            extract_wolf_speakers_into_terminology(&state.db, project_id, &language).await?;
+            sqlx::query(
+                "INSERT INTO terminology_scans \
+                 (id, project_id, source_language, status, analyzer_version, finished_at) \
+                 VALUES (?, ?, ?, 'completed', 'wolf-speakers', datetime('now'))",
+            )
+            .bind(uuid::Uuid::new_v4().to_string())
+            .bind(project_id)
+            .bind(&language)
+            .execute(&state.db)
+            .await
+            .map_err(TerminologyError::from)?;
+            ScanStatus::Completed
+        }
+        _ => {
+            let service = &state.terminology;
+            service
+                .scan_project(&state.db, project_id, sink)
+                .await?
+                .status
+        }
+    };
+    manual::index_entries(&state.db, project_id, None).await?;
+    Ok(status)
+}
+
+/// A term as a person gives it, for [`save_term_core`].
+#[derive(Debug, Default)]
+pub struct TermChange {
+    pub target: Option<String>,
+    pub semantic_type: Option<String>,
+    pub enforcement: Option<Enforcement>,
+    /// For every project, and not only this one.
+    pub global: bool,
+}
+
+/// Create the term `source` or change the one that exists, bring it back if it
+/// was archived, and attach it to the lines that hold it.
+pub async fn save_term_core(
+    state: &AppState,
+    project: &Project,
+    source: &str,
+    change: TermChange,
+) -> Result<TerminologyEntryView, TerminologyError> {
+    let db = &state.db;
+    let known = repository::find_entry_id(db, &project.source_lang, source).await?;
+    let id = match known {
+        Some(id) => {
+            let entry = repository::view_entry(db, &id, &project.target_lang, &project.id).await?;
+            repository::update_entry(
+                db,
+                &UpdateTermInput {
+                    id: id.clone(),
+                    canonical_text: entry.canonical_text,
+                    reading: entry.reading,
+                    part_of_speech: entry.part_of_speech,
+                    semantic_type: change.semantic_type.unwrap_or(entry.semantic_type),
+                    sense_key: entry.sense_key,
+                    status: EntryStatus::Active,
+                },
+            )
+            .await?;
+            id
+        }
+        None => {
+            let semantic_type = change.semantic_type.unwrap_or_else(|| "general".into());
+            let input = CreateTermInput {
+                source_language: project.source_lang.clone(),
+                canonical_text: source.to_string(),
+                reading: None,
+                part_of_speech: PartOfSpeech::ProperNoun,
+                semantic_type,
+                sense_key: String::new(),
+            };
+            repository::create_entry(db, &input).await?.id
+        }
+    };
+    let entry = repository::view_entry(db, &id, &project.target_lang, &project.id).await?;
+    let current = entry.translation;
+    let target = change
+        .target
+        .or_else(|| current.as_ref().map(|known| known.target_text.clone()));
+    if let Some(target_text) = target {
+        let enforcement = change
+            .enforcement
+            .or(current.as_ref().map(|known| known.enforcement))
+            .unwrap_or(Enforcement::Preferred);
+        let scopes = if change.global {
+            vec![None, Some(project.id.clone())]
+        } else {
+            vec![Some(project.id.clone())]
+        };
+        for project_id in scopes {
+            repository::upsert_translation(
+                db,
+                &UpsertTranslationInput {
+                    entry_id: id.clone(),
+                    target_language: project.target_lang.clone(),
+                    project_id,
+                    target_text: target_text.clone(),
+                    enforcement,
+                    confidence: 1.0,
+                    provider_id: None,
+                    model: None,
+                    accepted_variants: current
+                        .as_ref()
+                        .map(|known| known.accepted_variants.clone())
+                        .unwrap_or_default(),
+                },
+            )
+            .await?;
+        }
+    }
+    manual::index_entries(db, &project.id, Some(&id)).await?;
+    repository::view_entry(db, &id, &project.target_lang, &project.id).await
+}
+
+/// Why a request to translate terms failed.
+#[derive(Debug, thiserror::Error)]
+pub enum TranslateTermsError {
+    #[error("terminology: {0}")]
+    Terminology(#[from] TerminologyError),
+    #[error(transparent)]
+    Lock(#[from] LockError),
+    #[error(transparent)]
+    Provider(#[from] LlmError),
+}
+
+/// The model server that translates terms. It remembers the gateway timeouts:
+/// keep the same one for requests that follow each other.
+pub fn terminology_provider(config: &ProviderConfig) -> OpenAiCompatibleProvider {
+    OpenAiCompatibleProvider::new_for_preset(
+        &config.provider_id,
+        &config.url,
+        &config.model,
+        config.api_key.as_deref(),
+        std::time::Duration::from_secs(180),
+    )
+}
+
+/// Translate the chosen terms, holding their project. The metrics of the calls
+/// are handed over once the project is released, whatever the result.
+#[allow(clippy::too_many_arguments)]
+pub async fn translate_terminology_core(
+    db: &SqlitePool,
+    service: &TerminologyService,
+    provider: &OpenAiCompatibleProvider,
+    data_dir: &Path,
+    input: &TranslateTerminologyCommandInput,
+    on_timeout: OnGatewayTimeout,
+    on_progress: TranslationProgressSink,
+    on_metrics: impl FnOnce(Vec<ProviderCallMetrics>),
+) -> Result<TranslateTerminologySummary, TranslateTermsError> {
+    let _permit = service.translation_permit().await?;
+    // After the permit: jobs of this process queue instead of refusing
+    // each other.
+    let lock = match input.project_id.as_deref() {
+        Some(project_id) => Some(ProjectLock::acquire(data_dir, project_id).await?),
+        None => None,
+    };
+    provider.health_check().await?;
+    let (translation_project_id, also_global) = match input.scope {
+        TranslationScope::Project => (input.project_id.as_deref(), false),
+        TranslationScope::Global => (None, false),
+        TranslationScope::Both => (input.project_id.as_deref(), true),
+    };
+    let result = translator::translate_selected_with(
+        db,
+        provider,
+        &input.entry_ids,
+        &input.target_language,
+        translation_project_id,
+        also_global,
+        input.provider_config.resource_profile,
+        &input.provider_config.provider_id,
+        &input.provider_config.model,
+        Some(on_progress),
+        on_timeout,
+    )
+    .await;
+    drop(lock);
+    on_metrics(provider.drain_metrics());
+    Ok(result?)
+}
+
 #[tauri::command]
 pub async fn translate_terminology_entries(
     input: TranslateTerminologyCommandInput,
@@ -392,52 +602,6 @@ pub async fn translate_terminology_entries(
     let service = state.terminology.clone();
     let data_dir = state.data_dir.clone();
     tokio::spawn(async move {
-        let _permit = match service.translation_permit().await {
-            Ok(permit) => permit,
-            Err(error) => {
-                let _ = app.emit(
-                    TRANSLATE_DONE_EVENT,
-                    serde_json::json!({
-                        "jobId": job_id, "summary": null, "error": stable_error(error)
-                    }),
-                );
-                return;
-            }
-        };
-        // After the permit: jobs of this process queue instead of refusing
-        // each other.
-        let lock = match input.project_id.as_deref() {
-            Some(project_id) => match ProjectLock::acquire(&data_dir, project_id).await {
-                Ok(lock) => Some(lock),
-                Err(error) => {
-                    let _ = app.emit(
-                        TRANSLATE_DONE_EVENT,
-                        serde_json::json!({
-                            "jobId": job_id, "summary": null, "error": error.to_string()
-                        }),
-                    );
-                    return;
-                }
-            },
-            None => None,
-        };
-        let provider = OpenAiCompatibleProvider::new_for_preset(
-            &input.provider_config.provider_id,
-            &input.provider_config.url,
-            &input.provider_config.model,
-            input.provider_config.api_key.as_deref(),
-            std::time::Duration::from_secs(180),
-        );
-        if let Err(error) = provider.health_check().await {
-            drop(lock);
-            let _ = app.emit(
-                TRANSLATE_DONE_EVENT,
-                serde_json::json!({
-                    "jobId": job_id, "summary": null, "error": error.to_string()
-                }),
-            );
-            return;
-        }
         let progress_app = app.clone();
         let progress_job_id = job_id.clone();
         let progress: TranslationProgressSink = std::sync::Arc::new(move |progress| {
@@ -450,47 +614,30 @@ pub async fn translate_terminology_entries(
                 }),
             );
         });
-        let (translation_project_id, also_global) = match input.scope {
-            TranslationScope::Project => (input.project_id.as_deref(), false),
-            TranslationScope::Global => (None, false),
-            TranslationScope::Both => (input.project_id.as_deref(), true),
-        };
-        let result = translator::translate_selected(
+        let provider = terminology_provider(&input.provider_config);
+        let result = translate_terminology_core(
             &pool,
+            &service,
             &provider,
-            &input.entry_ids,
-            &input.target_language,
-            translation_project_id,
-            also_global,
-            input.provider_config.resource_profile,
-            &input.provider_config.provider_id,
-            &input.provider_config.model,
-            Some(progress),
+            &data_dir,
+            &input,
+            OnGatewayTimeout::Split,
+            progress,
+            |metrics| {
+                if !metrics.is_empty() {
+                    let _ = app.emit("h2s://llm/metrics", metrics);
+                }
+            },
         )
         .await;
-        drop(lock);
-        let metrics = provider.drain_metrics();
-        if !metrics.is_empty() {
-            let _ = app.emit("h2s://llm/metrics", metrics);
-        }
-        match result {
-            Ok(summary) => {
-                let _ = app.emit(
-                    TRANSLATE_DONE_EVENT,
-                    serde_json::json!({
-                        "jobId": job_id, "summary": summary, "error": null
-                    }),
-                );
-            }
-            Err(error) => {
-                let _ = app.emit(
-                    TRANSLATE_DONE_EVENT,
-                    serde_json::json!({
-                        "jobId": job_id, "summary": null, "error": stable_error(error)
-                    }),
-                );
-            }
-        }
+        let (summary, error) = match result {
+            Ok(summary) => (Some(summary), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let _ = app.emit(
+            TRANSLATE_DONE_EVENT,
+            serde_json::json!({ "jobId": job_id, "summary": summary, "error": error }),
+        );
     });
     Ok(response)
 }

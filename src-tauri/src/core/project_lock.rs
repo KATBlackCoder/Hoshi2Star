@@ -70,6 +70,11 @@ impl ProjectLock {
         outcome(file.try_lock_shared(), &path)?;
         Ok(Self { _file: file })
     }
+
+    /// Whether an operation holds `project_id` right now.
+    pub fn is_busy(data_dir: &Path, project_id: &str) -> bool {
+        matches!(Self::for_edit(data_dir, project_id), Err(LockError::Busy))
+    }
 }
 
 /// The Wolf RPG decryption, one at a time per installation: it works on a game
@@ -90,7 +95,7 @@ impl WolfUnpackLock {
 
 /// Lock file name of a project. An id that is not one of ours (it may come
 /// from a file in the game folder) is hashed: it can never leave `locks/`.
-fn file_stem(project_id: &str) -> String {
+pub(crate) fn file_stem(project_id: &str) -> String {
     if originals::is_project_id(project_id) {
         project_id.to_string()
     } else {

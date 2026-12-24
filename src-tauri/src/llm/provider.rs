@@ -15,12 +15,13 @@
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use thiserror::Error;
 
 use crate::core::terminology::types::{Enforcement, PartOfSpeech};
 use crate::llm::context::SegmentPromptContext;
+use crate::llm::gateway::GatewayTimeouts;
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -139,6 +140,10 @@ pub enum LlmError {
     Unavailable { message: String },
     #[error("Translation failed after {attempts} attempt(s): {reason}")]
     TranslationFailed { attempts: u32, reason: String },
+    /// HTTP 524: the gateway cut a request that took too long. Worth trying
+    /// again only with fewer lines.
+    #[error("The gateway cut the request after its time limit (HTTP 524)")]
+    GatewayTimeout,
     #[error("Response format error: {0}")]
     ResponseFormat(String),
 }
@@ -170,10 +175,27 @@ pub trait LlmProvider: Send + Sync {
         user: &str,
     ) -> impl std::future::Future<Output = Result<String, LlmError>> + Send;
 
+    /// `chat` about `units` separate items, that can also be asked in several
+    /// requests. A gateway timeout is then `GatewayTimeout`, without sending
+    /// the same request again: ask for fewer items.
+    fn chat_batch(
+        &self,
+        system: &str,
+        user: &str,
+        _units: usize,
+    ) -> impl std::future::Future<Output = Result<String, LlmError>> + Send {
+        self.chat(system, user)
+    }
+
     /// Drain metrics recorded since the previous call. Providers without
     /// instrumentation keep the empty default, which also simplifies mocks.
     fn drain_metrics(&self) -> Vec<ProviderCallMetrics> {
         Vec::new()
+    }
+
+    /// Largest batch worth sending, from what earlier requests showed.
+    fn max_batch_hint(&self) -> usize {
+        usize::MAX
     }
 }
 
@@ -210,6 +232,9 @@ enum FailureClass {
     /// may still succeed.
     RequestLocal,
 }
+
+/// Cloudflare: no answer from the server within 100 s.
+const GATEWAY_TIMEOUT_STATUS: u16 = 524;
 
 fn classify_status(status: reqwest::StatusCode) -> FailureClass {
     match status.as_u16() {
@@ -248,6 +273,7 @@ pub struct OpenAiCompatibleProvider {
     metrics: Mutex<Vec<ProviderCallMetrics>>,
     client: Client,
     retry_base_delay: Duration,
+    gateway: Mutex<GatewayTimeouts>,
     /// Refuse a model missing from `/models` at start-up. Only for Ollama,
     /// whose listing is exhaustive; routers such as Hugging Face accept ids
     /// (`model:provider`, `:fastest`) that their listing does not contain.
@@ -278,6 +304,7 @@ impl OpenAiCompatibleProvider {
             metrics: Mutex::new(Vec::new()),
             client,
             retry_base_delay: RETRY_BASE_DELAY,
+            gateway: Mutex::default(),
             require_listed_model: false,
         }
     }
@@ -333,6 +360,133 @@ impl OpenAiCompatibleProvider {
             Ok(mut recorded) => recorded.push(metrics),
             Err(error) => log::warn!("provider metrics lock poisoned: {error}"),
         }
+    }
+
+    fn gateway(&self) -> MutexGuard<'_, GatewayTimeouts> {
+        self.gateway.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The error for `units` items cut by the gateway.
+    fn gateway_timeout(&self, units: usize, message: String) -> LlmError {
+        if self.gateway().timed_out(units) {
+            LlmError::Unavailable { message }
+        } else {
+            LlmError::GatewayTimeout
+        }
+    }
+
+    /// `units` is the number of items of a request that can be split.
+    async fn send_chat(
+        &self,
+        system: &str,
+        user: &str,
+        units: Option<usize>,
+    ) -> Result<String, LlmError> {
+        let started = Instant::now();
+        let prompt_chars = system.chars().count() + user.chars().count();
+        let request = OpenAiChatRequest {
+            model: self.model.clone(),
+            messages: vec![
+                OpenAiMessage {
+                    role: "system",
+                    content: system.to_string(),
+                },
+                OpenAiMessage {
+                    role: "user",
+                    content: user.to_string(),
+                },
+            ],
+            stream: false,
+            reasoning_effort: self.reasoning_effort,
+            response_format: None,
+        };
+
+        let mut last_err: Option<LlmError> = None;
+        let mut attempts = 0_u32;
+        let outcome: Result<(String, Option<OpenAiUsage>), LlmError> = async {
+            for attempt in 0..2 {
+                attempts = attempt + 1;
+                if attempt > 0 {
+                    tokio::time::sleep(retry_delay(1, self.retry_base_delay, None)).await;
+                }
+                match self
+                    .request(reqwest::Method::POST, "chat/completions")
+                    .json(&request)
+                    .send()
+                    .await
+                {
+                    Err(error) => {
+                        last_err = Some(LlmError::Unavailable {
+                            message: error.to_string(),
+                        });
+                    }
+                    Ok(response) if !response.status().is_success() => {
+                        let status = response.status();
+                        let message = format!("HTTP {status}");
+                        if let Some(units) =
+                            units.filter(|_| status.as_u16() == GATEWAY_TIMEOUT_STATUS)
+                        {
+                            return Err(self.gateway_timeout(units, message));
+                        }
+                        match classify_status(status) {
+                            FailureClass::Fatal => return Err(LlmError::Unavailable { message }),
+                            FailureClass::RequestLocal => {
+                                return Err(LlmError::TranslationFailed {
+                                    attempts,
+                                    reason: message,
+                                });
+                            }
+                            FailureClass::Transient => {
+                                last_err = Some(LlmError::Unavailable { message });
+                            }
+                        }
+                    }
+                    Ok(response) => {
+                        if let Some(units) = units {
+                            self.gateway().answered(units);
+                        }
+                        let parsed = response
+                            .json::<OpenAiChatResponse>()
+                            .await
+                            .map_err(|error| LlmError::ResponseFormat(error.to_string()))?;
+                        let content = parsed
+                            .choices
+                            .first()
+                            .map(|choice| choice.message.content.clone())
+                            .ok_or_else(|| {
+                                LlmError::ResponseFormat("missing choice".to_string())
+                            })?;
+                        return Ok((content, parsed.usage));
+                    }
+                }
+            }
+
+            Err(last_err.unwrap_or_else(|| LlmError::Unavailable {
+                message: "chat request failed without provider response".to_string(),
+            }))
+        }
+        .await;
+
+        let usage = outcome
+            .as_ref()
+            .ok()
+            .and_then(|(_, usage)| usage.as_ref())
+            .copied();
+        self.record_metrics(ProviderCallMetrics {
+            task: ProviderTask::Chat,
+            model: self.model.clone(),
+            input_units: 1,
+            prompt_chars,
+            prompt_tokens: usage.and_then(|value| value.prompt_tokens),
+            completion_tokens: usage.and_then(|value| value.completion_tokens),
+            total_tokens: usage.and_then(|value| value.total_tokens),
+            duration_ms: elapsed_millis(started),
+            attempts,
+            success: outcome.is_ok(),
+            terminology_hints: 0,
+        });
+
+        outcome.map(|(content, _)| content)
     }
 
     pub async fn list_models(&self) -> Result<Vec<String>, LlmError> {
@@ -514,6 +668,9 @@ impl LlmProvider for OpenAiCompatibleProvider {
                     Ok(response) if !response.status().is_success() => {
                         let status = response.status();
                         last_err = format!("HTTP {status}");
+                        if status.as_u16() == GATEWAY_TIMEOUT_STATUS {
+                            return Err(self.gateway_timeout(input_units, last_err));
+                        }
                         match classify_status(status) {
                             FailureClass::Fatal => {
                                 return Err(LlmError::Unavailable { message: last_err });
@@ -528,6 +685,7 @@ impl LlmProvider for OpenAiCompatibleProvider {
                         }
                     }
                     Ok(response) => {
+                        self.gateway().answered(input_units);
                         let parsed: OpenAiChatResponse = response
                             .json()
                             .await
@@ -587,6 +745,10 @@ impl LlmProvider for OpenAiCompatibleProvider {
         outcome.map(|(translations, _)| translations)
     }
 
+    fn max_batch_hint(&self) -> usize {
+        self.gateway().limit()
+    }
+
     /// Reachable provider, and — for Ollama, when it lists models — the
     /// configured model is among them, so a typo fails before the first batch.
     async fn health_check(&self) -> Result<(), LlmError> {
@@ -604,103 +766,11 @@ impl LlmProvider for OpenAiCompatibleProvider {
     }
 
     async fn chat(&self, system: &str, user: &str) -> Result<String, LlmError> {
-        let started = Instant::now();
-        let prompt_chars = system.chars().count() + user.chars().count();
-        let request = OpenAiChatRequest {
-            model: self.model.clone(),
-            messages: vec![
-                OpenAiMessage {
-                    role: "system",
-                    content: system.to_string(),
-                },
-                OpenAiMessage {
-                    role: "user",
-                    content: user.to_string(),
-                },
-            ],
-            stream: false,
-            reasoning_effort: self.reasoning_effort,
-            response_format: None,
-        };
+        self.send_chat(system, user, None).await
+    }
 
-        let mut last_err: Option<LlmError> = None;
-        let mut attempts = 0_u32;
-        let outcome: Result<(String, Option<OpenAiUsage>), LlmError> = async {
-            for attempt in 0..2 {
-                attempts = attempt + 1;
-                if attempt > 0 {
-                    tokio::time::sleep(retry_delay(1, self.retry_base_delay, None)).await;
-                }
-                match self
-                    .request(reqwest::Method::POST, "chat/completions")
-                    .json(&request)
-                    .send()
-                    .await
-                {
-                    Err(error) => {
-                        last_err = Some(LlmError::Unavailable {
-                            message: error.to_string(),
-                        });
-                    }
-                    Ok(response) if !response.status().is_success() => {
-                        let status = response.status();
-                        let message = format!("HTTP {status}");
-                        match classify_status(status) {
-                            FailureClass::Fatal => return Err(LlmError::Unavailable { message }),
-                            FailureClass::RequestLocal => {
-                                return Err(LlmError::TranslationFailed {
-                                    attempts,
-                                    reason: message,
-                                });
-                            }
-                            FailureClass::Transient => {
-                                last_err = Some(LlmError::Unavailable { message });
-                            }
-                        }
-                    }
-                    Ok(response) => {
-                        let parsed = response
-                            .json::<OpenAiChatResponse>()
-                            .await
-                            .map_err(|error| LlmError::ResponseFormat(error.to_string()))?;
-                        let content = parsed
-                            .choices
-                            .first()
-                            .map(|choice| choice.message.content.clone())
-                            .ok_or_else(|| {
-                                LlmError::ResponseFormat("missing choice".to_string())
-                            })?;
-                        return Ok((content, parsed.usage));
-                    }
-                }
-            }
-
-            Err(last_err.unwrap_or_else(|| LlmError::Unavailable {
-                message: "chat request failed without provider response".to_string(),
-            }))
-        }
-        .await;
-
-        let usage = outcome
-            .as_ref()
-            .ok()
-            .and_then(|(_, usage)| usage.as_ref())
-            .copied();
-        self.record_metrics(ProviderCallMetrics {
-            task: ProviderTask::Chat,
-            model: self.model.clone(),
-            input_units: 1,
-            prompt_chars,
-            prompt_tokens: usage.and_then(|value| value.prompt_tokens),
-            completion_tokens: usage.and_then(|value| value.completion_tokens),
-            total_tokens: usage.and_then(|value| value.total_tokens),
-            duration_ms: elapsed_millis(started),
-            attempts,
-            success: outcome.is_ok(),
-            terminology_hints: 0,
-        });
-
-        outcome.map(|(content, _)| content)
+    async fn chat_batch(&self, system: &str, user: &str, units: usize) -> Result<String, LlmError> {
+        self.send_chat(system, user, Some(units)).await
     }
 
     fn drain_metrics(&self) -> Vec<ProviderCallMetrics> {
@@ -947,6 +1017,117 @@ mod tests {
             "{result:?}"
         );
         mock.assert_hits(1);
+    }
+
+    fn server_answering(status: u16) -> MockServer {
+        let server = MockServer::start();
+        server.mock(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.status(status)
+                .json_body(json!({"choices": [{"message": {"content": "[1] Hero"}}]}));
+        });
+        server
+    }
+
+    fn lines(count: usize) -> Vec<String> {
+        vec!["勇者".to_string(); count]
+    }
+
+    #[tokio::test]
+    async fn gateway_timeout_is_not_retried_and_lowers_the_hint() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.status(524);
+        });
+        let provider = make_provider(&server);
+        assert_eq!(provider.max_batch_hint(), usize::MAX);
+
+        let result = provider.translate(lines(8), ctx()).await;
+
+        assert!(
+            matches!(result, Err(LlmError::GatewayTimeout)),
+            "{result:?}"
+        );
+        mock.assert_hits(1);
+        assert_eq!(provider.max_batch_hint(), 4);
+    }
+
+    #[tokio::test]
+    async fn repeated_single_gateway_timeouts_are_an_outage_until_an_answer() {
+        let slow = server_answering(524);
+        let mut provider = make_provider(&slow);
+        for _ in 0..2 {
+            let result = provider.translate(lines(1), ctx()).await;
+            assert!(
+                matches!(result, Err(LlmError::GatewayTimeout)),
+                "{result:?}"
+            );
+        }
+        let healthy = server_answering(200);
+        let slow_url = std::mem::replace(
+            &mut provider.base_url,
+            normalize_openai_base_url(&healthy.base_url()),
+        );
+        provider.translate(lines(1), ctx()).await.unwrap();
+        provider.base_url = slow_url;
+        for _ in 0..2 {
+            let result = provider.translate(lines(1), ctx()).await;
+            assert!(
+                matches!(result, Err(LlmError::GatewayTimeout)),
+                "{result:?}"
+            );
+        }
+        let result = provider.translate(lines(1), ctx()).await;
+        assert!(
+            matches!(&result, Err(LlmError::Unavailable { message }) if message.contains("524")),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chat_about_several_items_is_not_retried_on_a_gateway_timeout() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.status(524);
+        });
+        let provider = make_provider(&server);
+        let result = provider.chat_batch("s", "u", 8).await;
+        assert!(
+            matches!(result, Err(LlmError::GatewayTimeout)),
+            "{result:?}"
+        );
+        mock.assert_hits(1);
+        assert_eq!(provider.max_batch_hint(), 4);
+        for _ in 0..2 {
+            let result = provider.chat_batch("s", "u", 1).await;
+            assert!(
+                matches!(result, Err(LlmError::GatewayTimeout)),
+                "{result:?}"
+            );
+        }
+        let result = provider.chat_batch("s", "u", 1).await;
+        assert!(
+            matches!(result, Err(LlmError::Unavailable { .. })),
+            "{result:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_chat_keeps_its_retries_on_a_gateway_timeout() {
+        let server = MockServer::start();
+        let mock = server.mock(|when, then| {
+            when.method(POST).path("/v1/chat/completions");
+            then.status(524);
+        });
+        let result = make_provider(&server).chat("s", "u").await;
+        assert!(
+            !matches!(result, Err(LlmError::GatewayTimeout)),
+            "{result:?}"
+        );
+        assert!(result.is_err());
+        mock.assert_hits(2);
     }
 
     #[tokio::test]

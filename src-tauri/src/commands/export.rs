@@ -12,7 +12,8 @@ use serde::Serialize;
 
 use std::io::Write as _;
 
-use crate::core::project_lock::ProjectLock;
+use crate::commands::project::fetch_project_stats;
+use crate::core::project_lock::{LockError, ProjectLock};
 use crate::db::project_context::ProjectContext;
 use crate::{
     commands::{
@@ -305,10 +306,39 @@ pub async fn export_project(
     export_project_core(&state, project_id, font_size, replace_existing, set_locale).await
 }
 
+/// Why an export was refused. The app shows the message as it is.
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+    #[error(transparent)]
+    Lock(#[from] LockError),
+    #[error("{0} segment(s) are not translated yet")]
+    Untranslated(i64),
+    #[error(
+        "Export bloqué : {0} segment(s) contiennent encore une erreur QA critique. \
+         Ouvrez le panneau QA, corrigez-les puis relancez l’export."
+    )]
+    CriticalQa(i64),
+    /// The exported files would not match the plan; the text lists them.
+    #[error("{0}")]
+    Integrity(String),
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<String> for ExportError {
+    fn from(message: String) -> Self {
+        if message.starts_with(INTEGRITY_REFUSAL) {
+            Self::Integrity(message)
+        } else {
+            Self::Failed(message)
+        }
+    }
+}
+
 /// [`export_project`] without Tauri. It only refuses critical QA errors: like
 /// the interface, a caller must itself refuse a project with untranslated
 /// segments (plan CL, CL-D4). It does not take the project lock either: the
-/// app exports freely, the command-line tool takes the lock itself (CL-D8).
+/// app exports freely, [`export_complete_project_core`] takes it (CL-D8).
 pub(crate) async fn export_project_core(
     state: &AppState,
     project_id: String,
@@ -316,29 +346,52 @@ pub(crate) async fn export_project_core(
     replace_existing: bool,
     set_locale: Option<bool>,
 ) -> Result<String, String> {
-    let (qa_summary, _) = report::audit_project(&state.db, &project_id)
+    let options = ExportOptions::release(font_size, replace_existing, set_locale);
+    export_release(state, &project_id, options)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+async fn export_release(
+    state: &AppState,
+    project_id: &str,
+    options: ExportOptions<'_>,
+) -> Result<String, ExportError> {
+    let (qa_summary, _) = report::audit_project(&state.db, project_id)
         .await
         .map_err(|error| error.to_string())?;
     if qa_summary.critical_count > 0 {
-        return Err(format!(
-            "Export bloqué : {} segment(s) contiennent encore une erreur QA critique. \
-             Ouvrez le panneau QA, corrigez-les puis relancez l’export.",
-            qa_summary.critical_count
-        ));
+        return Err(ExportError::CriticalQa(qa_summary.critical_count));
     }
-    write_export(
-        state,
-        &project_id,
-        ExportOptions {
-            scope: ExportScope::Release,
-            font_size,
-            replace_existing,
-            set_locale,
-            zip_name: RELEASE_ZIP_NAME,
-            zip_comment: None,
-        },
-    )
-    .await
+    Ok(write_export(state, project_id, options).await?)
+}
+
+/// A finished export, and what to tell about it.
+pub struct CompleteExport {
+    pub zip_path: String,
+    pub preflight: ExportPreflight,
+}
+
+/// Export a project whose every line is translated (plan CL, CL-D4), alone on
+/// the project. There is no way to skip a check.
+pub async fn export_complete_project_core(
+    state: &AppState,
+    project_id: &str,
+) -> Result<CompleteExport, ExportError> {
+    let _lock = ProjectLock::acquire(&state.data_dir, project_id).await?;
+    let stats = fetch_project_stats(&state.db, project_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if stats.untranslated_count > 0 {
+        return Err(ExportError::Untranslated(stats.untranslated_count));
+    }
+    let preflight = preflight_export_core(state, project_id.to_string()).await?;
+    let options = ExportOptions::release(None, false, None);
+    let zip_path = export_release(state, project_id, options).await?;
+    Ok(CompleteExport {
+        zip_path,
+        preflight,
+    })
 }
 
 /// Outcome of [`export_debug_project`], counted in segments.
@@ -436,6 +489,9 @@ impl ExportScope {
     }
 }
 
+/// How the refusal of the integrity gate starts.
+const INTEGRITY_REFUSAL: &str = "Export blocked: the integrity check";
+
 struct ExportOptions<'a> {
     scope: ExportScope,
     font_size: Option<u32>,
@@ -443,6 +499,19 @@ struct ExportOptions<'a> {
     set_locale: Option<bool>,
     zip_name: &'a str,
     zip_comment: Option<&'a str>,
+}
+
+impl ExportOptions<'static> {
+    fn release(font_size: Option<u32>, replace_existing: bool, set_locale: Option<bool>) -> Self {
+        Self {
+            scope: ExportScope::Release,
+            font_size,
+            replace_existing,
+            set_locale,
+            zip_name: RELEASE_ZIP_NAME,
+            zip_comment: None,
+        }
+    }
 }
 
 /// Build every exported file, run the integrity gate and write the archive
@@ -667,7 +736,7 @@ async fn write_export(
 
     if !integrity_issues.is_empty() {
         return Err(format!(
-            "Export blocked: the integrity check found {} problem(s); no file was written.\n{}",
+            "{INTEGRITY_REFUSAL} found {} problem(s); no file was written.\n{}",
             integrity_issues.len(),
             integrity::summarize(&integrity_issues)
         ));

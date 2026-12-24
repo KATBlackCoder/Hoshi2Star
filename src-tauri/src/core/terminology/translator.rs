@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -10,7 +10,7 @@ use super::types::{Enforcement, PartOfSpeech};
 use super::{Result, TerminologyError};
 use crate::domain::types::ResourceProfile;
 use crate::llm::prompts::{lang_code_to_name, terminology_for};
-use crate::llm::provider::LlmProvider;
+use crate::llm::provider::{LlmError, LlmProvider};
 
 const MAX_SELECTED_TERMS: usize = 500;
 
@@ -68,6 +68,16 @@ struct ValidatedTerm {
     part_of_speech: PartOfSpeech,
 }
 
+/// What to do with a request cut by a gateway (HTTP 524).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnGatewayTimeout {
+    /// Split it, down to the terms that time out alone: they are left out.
+    Split,
+    /// Return `GatewayTimeout`: the caller splits, and saves after each request.
+    Return,
+}
+
+/// Translate the chosen terms in one job, saved at the end.
 #[allow(clippy::too_many_arguments)]
 pub async fn translate_selected<P: LlmProvider>(
     pool: &SqlitePool,
@@ -80,6 +90,36 @@ pub async fn translate_selected<P: LlmProvider>(
     provider_id: &str,
     model: &str,
     progress_sink: Option<TranslationProgressSink>,
+) -> Result<TranslateTerminologySummary> {
+    translate_selected_with(
+        pool,
+        provider,
+        entry_ids,
+        target_language,
+        project_id,
+        also_global,
+        profile,
+        provider_id,
+        model,
+        progress_sink,
+        OnGatewayTimeout::Split,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn translate_selected_with<P: LlmProvider>(
+    pool: &SqlitePool,
+    provider: &P,
+    entry_ids: &[String],
+    target_language: &str,
+    project_id: Option<&str>,
+    also_global: bool,
+    profile: ResourceProfile,
+    provider_id: &str,
+    model: &str,
+    progress_sink: Option<TranslationProgressSink>,
+    on_timeout: OnGatewayTimeout,
 ) -> Result<TranslateTerminologySummary> {
     if also_global && project_id.is_none() {
         return Err(TerminologyError::InvalidInput(
@@ -110,7 +150,18 @@ pub async fn translate_selected<P: LlmProvider>(
     let total = candidates.len();
     let mut validated = Vec::with_capacity(total);
     let mut batches = 0;
-    for batch in candidates.chunks(batch_size) {
+    let mut left_out = 0;
+    // A job of one term has nothing to split: it keeps a second try, since the
+    // first request can time out while the model loads.
+    let mut second_try = total == 1;
+    let mut requests: VecDeque<&[CandidateRow]> = candidates.chunks(batch_size).collect();
+    while let Some(request) = requests.pop_front() {
+        // Read before each request: a gateway timeout lowers it.
+        let size = provider.max_batch_hint().clamp(1, request.len());
+        let (batch, rest) = request.split_at(size);
+        if !rest.is_empty() {
+            requests.push_front(rest);
+        }
         let prompt_terms = batch
             .iter()
             .map(|candidate| PromptTerm {
@@ -139,10 +190,29 @@ pub async fn translate_selected<P: LlmProvider>(
                 ("terms", &terms_json),
             ],
         );
-        let raw = provider
-            .chat(&system, &user)
-            .await
-            .map_err(|error| TerminologyError::Analyzer(error.to_string()))?;
+        let raw = match provider.chat_batch(&system, &user, batch.len()).await {
+            Ok(raw) => raw,
+            Err(LlmError::GatewayTimeout) if on_timeout == OnGatewayTimeout::Return => {
+                return Err(TerminologyError::GatewayTimeout);
+            }
+            Err(LlmError::GatewayTimeout) if batch.len() > 1 => {
+                let (first, second) = batch.split_at(batch.len() / 2);
+                requests.push_front(second);
+                requests.push_front(first);
+                continue;
+            }
+            Err(LlmError::GatewayTimeout) if second_try => {
+                second_try = false;
+                requests.push_front(batch);
+                continue;
+            }
+            Err(LlmError::GatewayTimeout) => {
+                log::warn!("[h2s] term '{}' timed out, left out", batch[0].id);
+                left_out += 1;
+                continue;
+            }
+            Err(error) => return Err(TerminologyError::Analyzer(error.to_string())),
+        };
         validated.extend(validate_response(
             &raw,
             batch,
@@ -152,7 +222,7 @@ pub async fn translate_selected<P: LlmProvider>(
         batches += 1;
         if let Some(sink) = &progress_sink {
             sink(TerminologyTranslationProgress {
-                processed: validated.len(),
+                processed: validated.len() + left_out,
                 total,
             });
         }
@@ -161,9 +231,13 @@ pub async fn translate_selected<P: LlmProvider>(
             ResourceProfile::Balanced => 100,
             ResourceProfile::Fast => 0,
         };
-        if delay > 0 && validated.len() < total {
+        if delay > 0 && validated.len() + left_out < total {
             tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         }
+    }
+
+    if validated.is_empty() {
+        return Err(TerminologyError::GatewayTimeout);
     }
 
     let mut transaction = pool.begin().await?;
@@ -354,6 +428,11 @@ fn validate_response(
     Ok(validated)
 }
 
+/// Terms sent in one request.
+pub fn terms_per_request(profile: ResourceProfile) -> usize {
+    policy(profile).0
+}
+
 fn policy(profile: ResourceProfile) -> (usize, i64) {
     match profile {
         ResourceProfile::Eco => (8, 1),
@@ -379,7 +458,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::llm::provider::{LlmError, TranslationContext};
+    use crate::llm::provider::TranslationContext;
 
     enum Reply {
         Valid(&'static str),
@@ -540,6 +619,141 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    /// A server behind a gateway: cuts more than `max` terms, every request
+    /// about `slow`, and the first `cold` requests.
+    struct GatewayProvider {
+        max: usize,
+        slow: Option<String>,
+        cold: usize,
+        requests: Mutex<Vec<usize>>,
+        timeouts: Mutex<crate::llm::gateway::GatewayTimeouts>,
+        inner: MockProvider,
+    }
+
+    impl GatewayProvider {
+        fn new(max: usize, slow: Option<&str>, cold: usize) -> Self {
+            Self {
+                max,
+                slow: slow.map(str::to_string),
+                cold,
+                requests: Mutex::default(),
+                timeouts: Mutex::default(),
+                inner: MockProvider::valid("Term"),
+            }
+        }
+    }
+
+    impl LlmProvider for GatewayProvider {
+        async fn translate(
+            &self,
+            segments: Vec<String>,
+            context: TranslationContext,
+        ) -> std::result::Result<Vec<String>, LlmError> {
+            self.inner.translate(segments, context).await
+        }
+
+        async fn health_check(&self) -> std::result::Result<(), LlmError> {
+            Ok(())
+        }
+
+        async fn chat(&self, _system: &str, _user: &str) -> std::result::Result<String, LlmError> {
+            Err(LlmError::Unavailable {
+                message: "HTTP 524".into(),
+            })
+        }
+
+        async fn chat_batch(
+            &self,
+            system: &str,
+            user: &str,
+            units: usize,
+        ) -> std::result::Result<String, LlmError> {
+            let number = {
+                let mut requests = self.requests.lock().unwrap();
+                requests.push(units);
+                requests.len()
+            };
+            let slow = self.slow.as_ref().is_some_and(|slow| user.contains(slow));
+            if units > self.max || slow || number <= self.cold {
+                return Err(if self.timeouts.lock().unwrap().timed_out(units) {
+                    LlmError::Unavailable {
+                        message: "HTTP 524".into(),
+                    }
+                } else {
+                    LlmError::GatewayTimeout
+                });
+            }
+            self.timeouts.lock().unwrap().answered(units);
+            self.inner.chat(system, user).await
+        }
+
+        fn max_batch_hint(&self) -> usize {
+            self.timeouts.lock().unwrap().limit()
+        }
+    }
+
+    /// Translate `count` terms as the app does, in one job.
+    async fn job(
+        provider: &GatewayProvider,
+        count: usize,
+    ) -> (Result<TranslateTerminologySummary>, Vec<usize>, i64) {
+        let (_directory, pool, ids) = pool_with_entries(count).await;
+        let summary = translate_selected(
+            &pool,
+            provider,
+            &ids,
+            "en",
+            None,
+            false,
+            ResourceProfile::Fast,
+            "mock",
+            "model",
+            None,
+        )
+        .await;
+        let saved = sqlx::query_scalar("SELECT COUNT(*) FROM terminology_translations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let requests = provider.requests.lock().unwrap().clone();
+        (summary, requests, saved)
+    }
+
+    #[tokio::test]
+    async fn a_job_splits_the_requests_cut_by_a_gateway() {
+        let provider = GatewayProvider::new(25, None, 0);
+        let (summary, requests, saved) = job(&provider, 100).await;
+        assert_eq!((summary.unwrap().translated, saved), (100, 100));
+        assert_eq!(requests, [50, 25, 25, 25, 25]);
+    }
+
+    #[tokio::test]
+    async fn a_term_that_times_out_is_left_out_of_the_job() {
+        let provider = GatewayProvider::new(50, Some("entry-002"), 0);
+        let (summary, _, saved) = job(&provider, 8).await;
+        let summary = summary.unwrap();
+        assert_eq!((summary.requested, summary.translated, saved), (8, 7, 7));
+    }
+
+    /// The first request can time out while the model loads.
+    #[tokio::test]
+    async fn a_job_of_one_term_keeps_its_second_try() {
+        let (summary, requests, _) = job(&GatewayProvider::new(50, None, 1), 1).await;
+        assert_eq!(summary.unwrap().translated, 1);
+        assert_eq!(requests, [1, 1]);
+
+        let (summary, requests, saved) = job(&GatewayProvider::new(0, None, 0), 1).await;
+        assert!(summary.is_err());
+        assert_eq!((requests, saved), (vec![1, 1], 0));
+    }
+
+    #[tokio::test]
+    async fn a_job_stops_when_single_terms_keep_timing_out() {
+        let (summary, requests, saved) = job(&GatewayProvider::new(0, None, 0), 8).await;
+        assert!(matches!(summary, Err(TerminologyError::Analyzer(_))));
+        assert_eq!((requests, saved), (vec![8, 4, 2, 1, 1, 1], 0));
     }
 
     #[tokio::test]

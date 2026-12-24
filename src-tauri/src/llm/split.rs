@@ -11,7 +11,8 @@
 //! - If the batch is already a single segment (cannot split further), report it
 //!   as failed (`None`): the caller writes nothing for it.
 //!
-//! A request refused by the provider (`TranslationFailed`) fails the whole
+//! A request cut by a gateway (`GatewayTimeout`) is split at once, or fails when
+//! it holds a single segment. A request refused by the provider (`TranslationFailed`) fails the whole
 //! batch the same way. `Unavailable` means the provider is down: it is
 //! returned as an error so the run stops instead of failing every batch.
 
@@ -141,6 +142,23 @@ where
                             metrics,
                         });
                     }
+                }
+                // The same request would be cut again: no other attempt.
+                Err(LlmError::GatewayTimeout) if indices.len() > 1 => {
+                    log::warn!(
+                        "[h2s] gateway timeout on {} segments, splitting",
+                        indices.len()
+                    );
+                    return split_in_halves(
+                        &indices,
+                        tokenized,
+                        provider,
+                        context,
+                        db,
+                        segment_ids,
+                        metrics,
+                    )
+                    .await;
                 }
                 Err(error @ (LlmError::Unavailable { .. } | LlmError::Http(_))) => {
                     log::warn!("[h2s] provider unavailable, stopping the run: {error}");

@@ -1,6 +1,6 @@
 # Tasks — Hoshi2Star
 
-## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`), essai dans l'app à faire ; phase 2 (CLI) pas commencée
+## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`) et essayée dans l'app le même jour ; phase 2 (CLI, CL-4 à CL-9) faite, PR #46 à relire et fusionner
 
 **Objectif (utilisateur, 2026-12-24).** Le terminal devient l'outil principal : ouvrir un jeu, régler, préparer le
 glossaire, traduire, corriger, contrôler, exporter. Il est agréable à lire. Une IA (Claude Code, Codex) peut s'en servir
@@ -57,7 +57,10 @@ Légende : [F] vérifié dans le code ou la documentation, [H] hypothèse, [?] i
 - [F] Un terme agit dès qu'il est actif et a une traduction : il n'y a pas d'étape de validation (`resolve_for_request`).
   Une mauvaise traduction automatique d'un nom se propage donc partout. Il faut relire les noms avant de lancer le jeu.
 - [F] Un terme n'est transmis au modèle que pour les segments où il a une occurrence enregistrée
-  (`terminology_occurrences`). [H] Un terme ajouté à la main demande un nouveau scan pour agir : à vérifier en CL-6.
+  (`terminology_occurrences`). [F] **Corrigé en CL-6.** Un nouveau scan ne suffit pas à faire agir un terme
+  ajouté à la main : `scan_pages` saute les segments déjà lus, et l'analyseur ne reconnaît pas un nom en plusieurs mots.
+  `core/terminology/manual.rs::index_entries` rattache le terme aux lignes qui le contiennent ; le CLI l'appelle après
+  `add`, `edit` et `scan`. L'app ne l'appelle pas : un terme ajouté dans l'app agit après `glossary scan` du CLI.
 - [F] `translation_permit` ne protège qu'à l'intérieur d'un processus.
 
 **App et CLI ensemble**
@@ -76,8 +79,9 @@ Légende : [F] vérifié dans le code ou la documentation, [H] hypothèse, [?] i
 
 **Affichage**
 - [F] `indicatif` écrit sur stderr et se cache entièrement hors d'un terminal (documentation lue le 2026-12-24).
-- [H] `console` gère les couleurs, `NO_COLOR` et la largeur des caractères japonais ; `dialoguer` ou `inquire` fournit le
-  menu. À confirmer dans leur documentation en CL-7.
+- [F] **Vérifié en CL-7** (documentation et sources de `console` 0.16.8, `indicatif` 0.18.6, `dialoguer` 0.12.1, lues le
+  2026-12-24). `console` gère les couleurs par flux et la largeur des caractères japonais ; `dialoguer` fournit le menu.
+  Mais `CLICOLOR_FORCE` y passe devant `NO_COLOR` : le CLI fait donc passer `NO_COLOR` d'abord (`cli/output.rs`).
 
 **RunPod** (docs.runpod.io, « Expose ports », lu le 2026-12-24)
 - [F] Le proxy HTTP coupe toute réponse de plus de 100 s (erreur 524) et n'ajoute aucune authentification.
@@ -267,7 +271,8 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     `newer_database_gives_a_clear_error` ; Vitest : messages, réglage externe conservé.
 
 **Phase 2 — Le CLI complet**
-- [ ] **CL-4 — Base du CLI** : `list`, `open`, `status`, `config`, `models`, `translate`, `qa`, `export`.
+- [x] **CL-4 — Base du CLI** : `list`, `open`, `status`, `config`, `models`, `translate`, `qa`, `export`. Fait le
+  2026-12-24. Contrôles de l'ouverture dans `open_project_strict`, de l'export dans `export_complete_project_core`.
   - `models` : réutilise le cœur de `get_provider_models` ; code 5 si le serveur ne répond pas.
   - `src/bin/hoshi2star-cli.rs` minimal ; `src/cli/{mod,args,output}.rs` derrière `#[cfg(feature = "cli")]`.
     `[[test]] name = "cli"` avec `required-features = ["cli"]`, sinon le gate normal échoue.
@@ -290,34 +295,41 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     `flag_overrides_settings` ; `url_without_provider_is_refused` ; `ambiguous_project_name_exits_2` ;
     `batch_size_above_the_profile_cap_is_refused` ; `busy_project_exits_6` ; `provider_down_exits_5` ;
     `sigterm_and_sighup_keep_the_finished_batches` ; `stale_stop_request_is_ignored`.
-- [ ] **CL-5 — Corriger et régler** : `segments`, `set`, `options`.
+- [x] **CL-5 — Corriger et régler** : `segments`, `set`, `options`.
   - Tests : `critical_segment_can_be_fixed_then_exported` ; `set_keeps_escape_codes_and_newlines` ;
     `set_refuses_a_segment_of_another_project` ; `set_is_all_or_nothing_on_invalid_input` ; `text_fit_can_be_enabled` ;
     `open_reports_disabled_options`.
-- [ ] **CL-6 — Glossaire** : `scan`, `list`, `add`, `edit`, `archive`, `translate`, avec les fonctions existantes.
-  - Vérifier d'abord l'hypothèse sur les termes ajoutés à la main. Si un scan est nécessaire, `add` le dit ou le lance.
+- [x] **CL-6 — Glossaire** : `scan`, `list`, `add`, `edit`, `archive`, `translate`, avec les fonctions existantes.
+  - Hypothèse sur les termes ajoutés à la main : fausse, voir plus haut. `add` et `edit` rattachent le terme eux-mêmes.
+  - Wolf RPG n'a pas d'analyse des termes : `scan` y trouve les personnages qui parlent (`extract_wolf_speakers`).
   - `glossary translate` finit par : relis les noms avec `glossary list`, puis lance `translate`.
   - Tests : `glossary_scan_finds_the_speakers` ; `added_term_reaches_the_prompt` ; `archived_term_is_ignored` ;
     `translate_warns_when_the_glossary_was_never_scanned`.
-- [ ] **CL-7 — Présentation** : couleurs, barre, tableaux, fins de commande, erreurs utiles, menu. Lire d'abord la
+- [x] **CL-7 — Présentation** : couleurs, barre, tableaux, fins de commande, erreurs utiles, menu. Lire d'abord la
   documentation des bibliothèques choisies.
   - Le menu ne fait qu'appeler les commandes : aucune logique à lui.
   - Tests : `no_color_output_has_no_escape_codes` ; `json_output_never_prompts` ; `no_argument_without_a_terminal_exits_2` ;
     `japanese_titles_stay_aligned`. L'aspect se juge à l'œil, avec l'utilisateur.
-- [ ] **CL-8 — Erreur 524.**
+- [x] **CL-8 — Erreur 524.**
   - Dans `translate` seulement : nouvelle erreur `LlmError::GatewayTimeout`, sans nouvel essai à l'identique ; `split.rs`
-    coupe le lot en deux. `chat` (terminologie) garde son comportement.
+    coupe le lot en deux. `chat` garde son comportement. **Changé après relecture (2026-12-24, demandé par l'utilisateur)** :
+    les termes du glossaire passent par `chat_batch`, qui coupe aussi en deux, car `glossary translate` échouait toujours au
+    même endroit.
   - Retenir la taille qui passe pour le reste du run, sinon chaque lot reperdrait 100 s : méthode du trait
     `max_batch_hint()`, `usize::MAX` par défaut, lue par `translate_batch`.
   - Un segment seul en 524 est marqué en échec, le run continue. Au troisième d'affilée, le fournisseur rend `Unavailable`.
     Compteur dans le fournisseur, remis à zéro à chaque réussite.
   - Tests : `gateway_timeout_splits_the_batch` ; `next_batches_use_the_size_that_worked` ;
     `single_segment_timeout_does_not_stop_the_run` ; `repeated_single_timeouts_stop_the_run` ; les autres 5xx ne changent pas.
-- [ ] **CL-9 — Compilation et documentation.**
+  - Fait : la mémoire des délais dépassés est dans `llm/gateway.rs`. Une seule ligne lente ne réduit pas les lots de tout le
+    run : une taille qui a marché n'est abandonnée qu'après deux 524 sans réussite entre eux.
+- [x] **CL-9 — Compilation et documentation.**
   - `.github/workflows/cli.yml`, `workflow_dispatch` seulement, Ubuntu 22.04, mêmes paquets système que `release.yml` :
     `cargo build --release --locked --features cli --bin hoshi2star-cli`, puis artefact. `release.yml` inchangé.
-    [H] Pas besoin de `dist/` : à confirmer, sinon `pnpm build` avant. Vérifier que l'installateur ne contient pas le CLI.
-  - [H] Le programme demande WebKitGTK, lié par la bibliothèque : à contrôler avec `ldd`.
+    [F] Pas besoin de `dist/` : compilé en `release` sans ce dossier (2026-12-24). L'installateur `.deb` construit le même jour
+    ne contient que `usr/bin/hoshi2star`.
+  - [F] L'hypothèse « le programme demande WebKitGTK » était fausse : `ldd` ne montre que `libc`, `libm` et `libgcc_s`. Les
+    bibliothèques de développement restent nécessaires pour le compiler.
   - `docs/cli-ia.md` : le parcours avec une IA, étape par étape, avec les points où elle doit demander l'accord (CL-D19).
   - `docs/cli.md`, renvois vers les deux dans `AGENTS.md` et `CONTEXT.md`, orientation dans `ROADMAP.md`, ADR-011 (terminal principal), `CHANGELOG.md`.
 
@@ -359,8 +371,9 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
 - **Régression de l'app** par la phase 1 : tests d'événements et e2e inchangés, fusion séparée.
 - **Versions différentes** de l'app et du CLI : la plus ancienne ouvre la base si le schéma reste compatible, et la
   refuse sinon. Une version de l'app antérieure à CL-3 ignore aussi les verrous. Toujours mettre à jour les deux.
-- **Base occupée** : WAL ne bloque plus les lectures, mais une seule écriture passe à la fois. Au-delà de 5 s d'attente,
-  erreur et arrêt du run (la reprise fonctionne).
+- **Base occupée** : WAL ne bloque plus les lectures, mais une seule écriture passe à la fois. L'attente est de
+  60 s (`BUSY_TIMEOUT`, `db/pool.rs`) ; au-delà, erreur et arrêt du run (la reprise fonctionne). Cas connu : ouvrir un
+  très gros jeu pendant un run, car `open_project_core` garde sa transaction pendant toute l'extraction.
 - **Taille du chantier** : bien plus gros que la v2. La phase 2 est utile sans la phase 4.
 - **Gate cloud** : `lindera.dev` doit être autorisé (leçon du 2026-10-26).
 

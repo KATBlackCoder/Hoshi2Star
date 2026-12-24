@@ -142,6 +142,10 @@ pub struct TerminologyQuery {
     pub part_of_speech: Option<PartOfSpeech>,
     pub semantic_type: Option<String>,
     pub status: Option<EntryStatus>,
+    /// Without the ordinary vocabulary: names of people, places, items…
+    pub names_only: bool,
+    /// Only what has no translation, neither of the project nor global.
+    pub untranslated_only: bool,
     pub page: i64,
     pub page_size: i64,
 }
@@ -156,6 +160,8 @@ impl Default for TerminologyQuery {
             part_of_speech: None,
             semantic_type: None,
             status: Some(EntryStatus::Active),
+            names_only: false,
+            untranslated_only: false,
             page: 0,
             page_size: 100,
         }

@@ -5,9 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use sqlx::{QueryBuilder, Sqlite};
 
+pub(crate) use crate::utils::language::normalize_language;
+
 use crate::{
+    commands::qa::check_segment_live,
     core::{
         manifest, originals,
         project_lock::{LockError, ProjectLock},
@@ -28,22 +32,6 @@ use crate::{
 const DEFAULT_SOURCE_LANG: &str = "ja";
 const DEFAULT_TARGET_LANG: &str = "fr";
 
-/// Normalize a compact BCP-47 language code at the Tauri boundary.
-pub(crate) fn normalize_language(value: Option<String>, fallback: &str) -> Result<String, String> {
-    let code = value.unwrap_or_else(|| fallback.to_string());
-    let code = code.trim().to_ascii_lowercase();
-    let valid = (2..=15).contains(&code.len())
-        && code
-            .split('-')
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric()));
-
-    if valid {
-        Ok(code)
-    } else {
-        Err(format!("invalid language code: {code}"))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
@@ -61,6 +49,103 @@ pub async fn open_project(
     state: tauri::State<'_, AppState>,
 ) -> Result<OpenProjectResult, String> {
     open_project_core(&state, path, source_lang, target_lang).await
+}
+
+/// Why [`open_project_strict`] opened nothing.
+#[derive(Debug)]
+pub enum OpenRefusal {
+    InvalidLanguage,
+    /// The project has other languages than the ones asked for.
+    LanguageMismatch(Project),
+    /// The manifest of the folder belongs to a project of another folder: a
+    /// copied game would open, and export into, the original one.
+    CopiedGame(Project),
+    Failed(String),
+}
+
+/// [`open_project_core`] for a caller that shows no project to check: refuse
+/// what it would silently ignore ([`check_reopen`]). `defaults` are the
+/// languages of a new project when none is asked for.
+pub async fn open_project_strict(
+    state: &AppState,
+    path: &str,
+    source_lang: Option<String>,
+    target_lang: Option<String>,
+    defaults: (String, String),
+) -> Result<OpenProjectResult, OpenRefusal> {
+    check_reopen(state, path, source_lang.as_deref(), target_lang.as_deref()).await?;
+    open_project_core(
+        state,
+        path.to_string(),
+        source_lang.or(Some(defaults.0)),
+        target_lang.or(Some(defaults.1)),
+    )
+    .await
+    .map_err(OpenRefusal::Failed)
+}
+
+/// Whether `path` can be opened with these languages. Changes nothing, while
+/// restoring a project already updates its manifest.
+pub async fn check_reopen(
+    state: &AppState,
+    path: &str,
+    source_lang: Option<&str>,
+    target_lang: Option<&str>,
+) -> Result<(), OpenRefusal> {
+    let asked = [source_lang, target_lang]
+        .into_iter()
+        .map(|asked| {
+            asked
+                .map(|code| normalize_language(Some(code.to_string()), ""))
+                .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| OpenRefusal::InvalidLanguage)?;
+    let Some(project) = restorable_project(state, path)
+        .await
+        .map_err(OpenRefusal::Failed)?
+    else {
+        return Ok(());
+    };
+    let current = [&project.source_lang, &project.target_lang];
+    if asked.iter().zip(current).any(|(asked, current)| {
+        asked
+            .as_ref()
+            .is_some_and(|asked| !asked.eq_ignore_ascii_case(current))
+    }) {
+        return Err(OpenRefusal::LanguageMismatch(project));
+    }
+    let same_folder = match (
+        Path::new(path).canonicalize(),
+        Path::new(&project.game_path).canonicalize(),
+    ) {
+        (Ok(asked), Ok(known)) => asked == known,
+        _ => path == project.game_path,
+    };
+    if same_folder {
+        Ok(())
+    } else {
+        Err(OpenRefusal::CopiedGame(project))
+    }
+}
+
+/// The project that opening `path` would restore, read without changing
+/// anything.
+async fn restorable_project(state: &AppState, path: &str) -> Result<Option<Project>, String> {
+    let Some(manifest) = manifest::read_manifest(path).ok().flatten() else {
+        return Ok(None);
+    };
+    sqlx::query_as::<_, Project>(
+        "SELECT id, name, engine, game_path, \
+                COALESCE(source_language, 'ja') AS source_lang, \
+                COALESCE(target_language, 'en') AS target_lang, \
+                created_at, updated_at \
+         FROM projects WHERE id = ?",
+    )
+    .bind(&manifest.project_id)
+    .fetch_optional(&state.db)
+    .await
+    .map_err(|error| error.to_string())
 }
 
 /// [`open_project`] without Tauri.
@@ -496,6 +581,96 @@ pub(crate) async fn update_segment_core(
 
 /// Stable marker of an edit refused because a run will translate the line.
 pub const SEGMENT_PENDING_IN_RUN: &str = "segment_pending_in_run";
+
+/// A new translation for one line; empty to remove it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentEdit {
+    pub id: String,
+    pub target: String,
+}
+
+/// Why [`update_segments_core`] wrote nothing, but for `Failed`.
+#[derive(Debug)]
+pub enum EditRefusal {
+    /// The same line twice: which one should win?
+    Duplicates(Vec<String>),
+    /// Not lines of this project.
+    Unknown(Vec<String>),
+    /// Lines a running operation is still going to write.
+    Pending(Vec<String>),
+    /// The database failed; the lines before this one may be written.
+    Failed(String),
+}
+
+/// Write several translations of one project, like [`update_segment_core`]
+/// for each. Everything is checked before the first one is written. Returns
+/// each line with its QA result, in the order given.
+pub async fn update_segments_core(
+    state: &AppState,
+    project_id: &str,
+    edits: Vec<SegmentEdit>,
+) -> Result<Vec<(Segment, qa::QaResult)>, EditRefusal> {
+    let failed = |error: sqlx::Error| EditRefusal::Failed(error.to_string());
+    let mut seen = std::collections::HashSet::new();
+    let duplicates: Vec<String> = edits
+        .iter()
+        .filter(|edit| !seen.insert(edit.id.as_str()))
+        .map(|edit| edit.id.clone())
+        .collect();
+    if !duplicates.is_empty() {
+        return Err(EditRefusal::Duplicates(duplicates));
+    }
+
+    // Held until the last line is written: no run starts in between.
+    let busy = match ProjectLock::for_edit(&state.data_dir, project_id) {
+        Ok(lock) => Ok(lock),
+        Err(LockError::Busy) => Err(()),
+        Err(error) => return Err(EditRefusal::Failed(error.to_string())),
+    };
+    let (mut unknown, mut pending) = (Vec::new(), Vec::new());
+    for edit in &edits {
+        let line: Option<bool> = sqlx::query_scalar(&format!(
+            "SELECT {} FROM segments WHERE id = ? AND source_file_id IN \
+               (SELECT id FROM source_files WHERE project_id = ?)",
+            crate::commands::translate::RESUMABLE_SEGMENT
+        ))
+        .bind(&edit.id)
+        .bind(project_id)
+        .fetch_optional(&state.db)
+        .await
+        .map_err(failed)?;
+        match line {
+            None => unknown.push(edit.id.clone()),
+            Some(true) if busy.is_err() => pending.push(edit.id.clone()),
+            Some(_) => {}
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(EditRefusal::Unknown(unknown));
+    }
+    if !pending.is_empty() {
+        return Err(EditRefusal::Pending(pending));
+    }
+
+    let mut written = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let segment = update_segment_core(state, edit.id, edit.target)
+            .await
+            .map_err(EditRefusal::Failed)?;
+        let qa = check_segment_live(
+            &state.db,
+            &segment.source_text,
+            &segment.target_text,
+            None,
+            Some(project_id),
+            Some(&segment.id),
+        )
+        .await;
+        written.push((segment, qa));
+    }
+    Ok(written)
+}
 
 /// Refuse a segment that a run picks up, by the run's own rule.
 async fn refuse_pending_segment(db: &sqlx::SqlitePool, id: &str) -> Result<(), String> {

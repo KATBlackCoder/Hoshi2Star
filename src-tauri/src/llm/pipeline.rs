@@ -625,7 +625,12 @@ where
                     context.batch_size.clamp(1, 100)
                 }
             };
-            for chunk in indices.chunks(limit) {
+            let mut rest = indices.as_slice();
+            while !rest.is_empty() {
+                // Read before each request: a gateway timeout lowers it.
+                let size = limit.min(provider.max_batch_hint()).clamp(1, rest.len());
+                let (chunk, next) = rest.split_at(size);
+                rest = next;
                 let outcome = llm_translate_with_split(
                     chunk.to_vec(),
                     &tokenized,
@@ -2229,6 +2234,148 @@ mod tests {
         Err(LlmError::Unavailable {
             message: "connection refused".to_string(),
         })
+    }
+
+    // ── HTTP 524 ─────────────────────────────────────────────────────────────
+
+    /// A server behind a gateway that cuts batches of more than `max` lines,
+    /// and every request holding a line of `slow`.
+    struct GatewayProvider {
+        max: usize,
+        slow: &'static [&'static str],
+        timeouts: std::sync::Mutex<crate::llm::gateway::GatewayTimeouts>,
+        /// Lines of each request.
+        requests: std::sync::Mutex<Vec<usize>>,
+    }
+
+    impl GatewayProvider {
+        fn new(max: usize, slow: &'static [&'static str]) -> Self {
+            Self {
+                max,
+                slow,
+                timeouts: Default::default(),
+                requests: Default::default(),
+            }
+        }
+
+        fn requests(&self) -> Vec<usize> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl LlmProvider for GatewayProvider {
+        async fn translate(
+            &self,
+            segments: Vec<String>,
+            _context: TranslationContext,
+        ) -> Result<Vec<String>, LlmError> {
+            let size = segments.len();
+            self.requests.lock().unwrap().push(size);
+            let mut timeouts = self.timeouts.lock().unwrap();
+            let is_slow = |text: &String| self.slow.contains(&text.as_str());
+            if size > self.max || segments.iter().any(is_slow) {
+                return Err(if timeouts.timed_out(size) {
+                    LlmError::Unavailable {
+                        message: "HTTP 524".to_string(),
+                    }
+                } else {
+                    LlmError::GatewayTimeout
+                });
+            }
+            timeouts.answered(size);
+            Ok(vec!["Sword".to_string(); size])
+        }
+
+        async fn health_check(&self) -> Result<(), LlmError> {
+            Ok(())
+        }
+
+        async fn chat(&self, _system: &str, _user: &str) -> Result<String, LlmError> {
+            Ok(String::new())
+        }
+
+        fn max_batch_hint(&self) -> usize {
+            self.timeouts.lock().unwrap().limit()
+        }
+    }
+
+    const WORDS: [&str; 8] = ["剣", "盾", "槍", "斧", "弓", "杖", "鎧", "兜"];
+
+    async fn run_words(
+        provider: &GatewayProvider,
+        batch_size: usize,
+    ) -> Result<Vec<TranslationResult>, PipelineError> {
+        let (db, _file) = test_db().await;
+        let rows: Vec<_> = WORDS
+            .iter()
+            .map(|word| (*word, *word, "", "untranslated"))
+            .collect();
+        insert_plain_segments(&db, &rows).await;
+        let context = TranslationContext {
+            batch_size,
+            ..ctx()
+        };
+        let segments = WORDS
+            .iter()
+            .map(|word| (word.to_string(), word.to_string()))
+            .collect();
+        run_inner(
+            segments,
+            provider,
+            context,
+            &db,
+            None,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn gateway_timeout_splits_the_batch() {
+        let provider = GatewayProvider::new(4, &[]);
+        let results = run_words(&provider, 8).await.unwrap();
+        assert!(results.iter().all(|result| !result.failed));
+        assert_eq!(
+            provider.requests(),
+            [8, 4, 4],
+            "never the same request twice"
+        );
+    }
+
+    #[tokio::test]
+    async fn next_batches_use_the_size_that_worked() {
+        let provider = GatewayProvider::new(2, &[]);
+        let results = run_words(&provider, 4).await.unwrap();
+        assert!(results.iter().all(|result| !result.failed));
+        assert_eq!(provider.requests(), [4, 2, 2, 2, 2]);
+    }
+
+    #[tokio::test]
+    async fn single_segment_timeout_does_not_stop_the_run() {
+        let provider = GatewayProvider::new(8, &["盾"]);
+        let results = run_words(&provider, 2).await.unwrap();
+        let failed: Vec<&str> = results
+            .iter()
+            .filter(|result| result.failed)
+            .map(|result| result.id.as_str())
+            .collect();
+        assert_eq!(failed, ["盾"]);
+    }
+
+    #[tokio::test]
+    async fn repeated_single_timeouts_stop_the_run() {
+        let provider = GatewayProvider::new(0, &[]);
+        let result = run_words(&provider, 1).await;
+        assert!(
+            matches!(
+                result,
+                Err(PipelineError::ProviderUnavailable { processed: 2, .. })
+            ),
+            "{result:?}"
+        );
+        assert_eq!(provider.requests(), [1, 1, 1]);
     }
 
     #[tokio::test]
