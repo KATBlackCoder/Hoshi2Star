@@ -1,0 +1,274 @@
+//! `qa` and `export`.
+
+use serde_json::{json, Value};
+
+use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
+use crate::cli::{projects, Context};
+use crate::commands::export::{export_complete_project_core, ExportError, ExportPreflight};
+use crate::commands::text_fit::get_text_fit_core;
+use crate::core::report::{preview_project, QaSegmentDetail};
+use crate::state::AppState;
+
+/// Lines detailed by `qa`: the first ones, critical errors first.
+const QA_DETAILS: usize = 50;
+
+pub fn qa_errors(detail: &QaSegmentDetail, lang: Lang) -> Vec<Value> {
+    detail
+        .errors
+        .iter()
+        .map(|error| {
+            json!({
+                "type": error.type_key(),
+                "critical": error.is_critical(),
+                "message": error.label(lang.code()),
+            })
+        })
+        .collect()
+}
+
+fn is_critical(detail: &QaSegmentDetail) -> bool {
+    detail.errors.iter().any(|error| error.is_critical())
+}
+
+pub async fn qa(context: &Context, asked: &str) -> CommandResult {
+    let lang = context.lang();
+    let state = context.state().await?;
+    let project = projects::find(context, &state, asked).await?;
+    let stats = projects::stats(context, &state, &project.id).await?;
+    let (report, mut details) = preview_project(&state.db, &project.id)
+        .await
+        .map_err(|error| context.engine_error(error))?;
+    details.sort_by_key(|detail| !is_critical(detail));
+    let total = details.len();
+    details.truncate(QA_DETAILS);
+
+    let segments: Vec<Value> = details
+        .iter()
+        .map(|detail| {
+            json!({
+                "id": detail.segment_id,
+                "file": detail.file_name,
+                "number": detail.segment_number,
+                "source": detail.source_text,
+                "target": detail.target_text,
+                "score": detail.qa_score,
+                "critical": is_critical(detail),
+                "errors": qa_errors(detail, lang),
+            })
+        })
+        .collect();
+    let mut errors: Vec<(&String, &usize)> = report.errors_by_type.iter().collect();
+    errors.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+
+    let number = |value| lang.number(value);
+    let mut outcome = Outcome::new(json!({
+        "projectId": project.id,
+        "report": report,
+        "untranslatedCount": stats.untranslated_count,
+        "segments": segments,
+        "segmentsTotal": total,
+        "truncated": total > segments.len(),
+    }))
+    .title(projects::project_title(&project))
+    .fields(vec![
+        (
+            lang.tr("Contrôlées", "Checked"),
+            number(report.total_segments),
+        ),
+        (
+            lang.tr("Sans erreur", "Without error"),
+            number(report.ok_count),
+        ),
+        (
+            lang.tr("Critiques", "Critical"),
+            number(report.critical_count),
+        ),
+        (
+            lang.tr("Non traduites", "Not translated"),
+            number(stats.untranslated_count),
+        ),
+    ]);
+    if !errors.is_empty() {
+        let rows = errors
+            .iter()
+            .map(|(kind, count)| vec![kind.to_string(), number(**count as i64)])
+            .collect();
+        outcome = outcome.table(
+            vec![lang.tr("Erreur", "Error"), lang.tr("Lignes", "Lines")],
+            rows,
+        );
+    }
+    let id = project.id.get(..8).unwrap_or(&project.id);
+    let ready = report.critical_count == 0 && stats.untranslated_count == 0;
+    Ok(if ready {
+        outcome
+            .line(
+                Mark::Ok,
+                lang.tr(
+                    "Le projet peut être exporté.",
+                    "The project can be exported.",
+                ),
+            )
+            .next(format!("export {id}"))
+    } else {
+        let mut outcome = outcome.line(
+            Mark::Fail,
+            lang.tr(
+                "L'export sera refusé : tout doit être traduit, sans erreur critique.",
+                "The export will be refused: everything must be translated, without critical \
+                 error.",
+            ),
+        );
+        if stats.resumable_count > 0 {
+            outcome = outcome.next(format!("translate {id}"));
+        }
+        outcome
+    })
+}
+
+pub async fn export(context: &Context, asked: &str) -> CommandResult {
+    let lang = context.lang();
+    let state = context.state().await?;
+    let project = projects::find(context, &state, asked).await?;
+    let id = project.id.get(..8).unwrap_or(&project.id).to_string();
+    let export = export_complete_project_core(&state, &project.id)
+        .await
+        .map_err(|error| export_error(context, error, &id))?;
+    let mut outcome = Outcome::new(json!({
+        "projectId": project.id,
+        "zipPath": export.zip_path,
+        "preflight": export.preflight,
+    }))
+    .title(projects::project_title(&project))
+    .line(Mark::Ok, lang.tr("Jeu exporté.", "Game exported."))
+    .fields(vec![("Zip".to_string(), export.zip_path)])
+    .line(
+        Mark::Plain,
+        lang.tr(
+            "Extrais ce zip par-dessus une copie du jeu pour l'essayer.",
+            "Extract this zip over a copy of the game to try it.",
+        ),
+    );
+    warn_about_export(
+        context,
+        &state,
+        &project.id,
+        &export.preflight,
+        &mut outcome,
+    )
+    .await;
+    Ok(outcome)
+}
+
+async fn warn_about_export(
+    context: &Context,
+    state: &AppState,
+    project_id: &str,
+    preflight: &ExportPreflight,
+    outcome: &mut Outcome,
+) {
+    let lang = context.lang();
+    if let Some(locale) = &preflight.locale {
+        outcome.warn(
+            "game_locale_unchanged",
+            lang.tr(
+                format!(
+                    "Le réglage de langue du jeu reste « {} » au lieu de « {} ». L'export de \
+                     l'app propose de le changer.",
+                    locale.current, locale.target
+                ),
+                format!(
+                    "The language setting of the game stays \"{}\" instead of \"{}\". The \
+                     export of the app offers to change it.",
+                    locale.current, locale.target
+                ),
+            ),
+        );
+    }
+    if let Some(wolf) = &preflight.wolf {
+        if wolf.accented_texts > 0 {
+            let count = lang.number(wolf.accented_texts as i64);
+            if wolf.shift_jis {
+                outcome.warn(
+                    "accents_removed",
+                    lang.tr(
+                        format!("Ce jeu ne connaît pas les accents : {count} textes les perdent."),
+                        format!("This game does not know accents: {count} texts lose them."),
+                    ),
+                );
+            } else {
+                outcome.warn(
+                    "accents_may_be_missing",
+                    lang.tr(
+                        format!("{count} textes ont des accents : vérifie que la police du jeu les affiche."),
+                        format!("{count} texts have accents: check that the font of the game shows them."),
+                    ),
+                );
+            }
+        }
+        if let Some(warning) = &wolf.path_warning {
+            outcome.warn("game_path", warning.clone());
+        }
+    }
+    // Only information: never a reason to hide a finished export.
+    if let Ok(fit) = get_text_fit_core(state, project_id.to_string()).await {
+        if fit.supported && !fit.settings.enabled() {
+            outcome.warn(
+                "text_fit_disabled",
+                lang.tr(
+                    "L'ajustement du texte aux fenêtres est disponible mais désactivé : des \
+                     lignes longues peuvent dépasser.",
+                    "Fitting the text to the windows is available but off: long lines may \
+                     overflow.",
+                ),
+            );
+        }
+    }
+}
+
+fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
+    let lang = context.lang();
+    let program = &context.ui.program;
+    let refused = |code, message: String| CliError::new(exit::EXPORT_REFUSED, code, message);
+    match error {
+        ExportError::Untranslated(count) => refused(
+            "export_untranslated",
+            lang.tr(
+                format!(
+                    "Export refusé : {} lignes ne sont pas traduites.",
+                    lang.number(count)
+                ),
+                format!(
+                    "Export refused: {} lines are not translated.",
+                    lang.number(count)
+                ),
+            ),
+        )
+        .hint(lang.tr(
+            format!("Traduis le reste : {program} translate {id}"),
+            format!("Translate the rest: {program} translate {id}"),
+        ))
+        .details(json!({ "untranslatedCount": count })),
+        ExportError::CriticalQa(count) => refused(
+            "export_critical_qa",
+            lang.tr(
+                format!(
+                    "Export refusé : {} lignes ont une erreur critique.",
+                    lang.number(count)
+                ),
+                format!(
+                    "Export refused: {} lines have a critical error.",
+                    lang.number(count)
+                ),
+            ),
+        )
+        .hint(lang.tr(
+            format!("Vois-les : {program} qa {id}"),
+            format!("See them: {program} qa {id}"),
+        ))
+        .details(json!({ "criticalCount": count })),
+        ExportError::Integrity(message) => refused("export_integrity", message),
+        ExportError::Lock(error) => context.engine_error(error),
+        ExportError::Failed(message) => context.engine_error(message),
+    }
+}

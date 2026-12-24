@@ -1,6 +1,8 @@
 // Hoshi2Star — entrée app (ADR-005 : lib.rs, pas main.rs)
 // main.rs délègue à run() pour compatibilité mobile future.
 
+#[cfg(feature = "cli")]
+pub mod cli;
 pub mod commands;
 pub mod core;
 pub mod db;

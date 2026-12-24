@@ -1,0 +1,340 @@
+//! `config` and `models`, and the model server a run uses: the options of the
+//! command, then the settings, then the defaults (CL-D5).
+
+use serde_json::json;
+
+use crate::cli::args::{ConfigAction, ModelArgs, ServerArgs};
+use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Notice, Outcome};
+use crate::cli::{api_key, Context, API_KEY_VARIABLE};
+use crate::commands::translate::get_provider_models;
+use crate::core::settings::{
+    check_batch_size, is_plain_server_url, provider_preset, Settings, SettingsError, SETTING_KEYS,
+};
+use crate::domain::types::{ProviderConfig, ResourceProfile};
+
+pub fn config(context: &Context, action: Option<ConfigAction>) -> CommandResult {
+    let lang = context.lang();
+    let mut file = context.settings_file()?;
+    let Some(ConfigAction::Set { pairs }) = action else {
+        return Ok(shown(context, &file.settings(), lang)
+            .next("config set <clé> <valeur>".replace("<clé> <valeur>", &pair_name(lang))));
+    };
+    let (pairs, rest) = pairs.as_chunks::<2>();
+    if !rest.is_empty() {
+        return Err(CliError::new(
+            exit::USAGE,
+            "missing_value",
+            lang.tr(
+                "Il manque la valeur du dernier réglage.",
+                "The value of the last setting is missing.",
+            ),
+        ));
+    }
+    let changes: Vec<(String, String)> = pairs
+        .iter()
+        .map(|[key, value]| (key.clone(), value.clone()))
+        .collect();
+    let settings = file
+        .set(&changes)
+        .and_then(|settings| file.save().map(|()| settings))
+        .map_err(|error| settings_error(context, error))?;
+    // The next lines already follow a new language.
+    let lang = Lang::from_setting(&settings.language);
+    let mut outcome = shown(context, &settings, lang);
+    outcome.text.insert(
+        0,
+        crate::cli::output::Block::Line(
+            Mark::Ok,
+            lang.tr("Réglages enregistrés.", "Settings saved."),
+        ),
+    );
+    Ok(outcome.next("models"))
+}
+
+fn pair_name(lang: Lang) -> String {
+    lang.tr("<clé> <valeur>", "<key> <value>")
+}
+
+fn shown(context: &Context, settings: &Settings, lang: Lang) -> Outcome {
+    let mut values = json!(settings);
+    // Written by hand or by another program: it could carry a password.
+    if !settings.provider_url.is_empty() && !is_plain_server_url(&settings.provider_url) {
+        values["provider_url"] = json!("***");
+    }
+    let fields = values
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            let text = value.as_str().map_or(value.to_string(), str::to_string);
+            (key.clone(), text)
+        })
+        .collect();
+    let has_key = api_key().is_some();
+    Outcome::new(json!({
+        "path": context.data_dir.join("settings.json"),
+        "settings": values,
+        "apiKeySet": has_key,
+    }))
+    .title(lang.tr("Réglages", "Settings"))
+    .fields(fields)
+    .line(
+        Mark::Plain,
+        if has_key {
+            lang.tr(
+                format!("Clé API : lue dans {API_KEY_VARIABLE}."),
+                format!("API key: read from {API_KEY_VARIABLE}."),
+            )
+        } else {
+            lang.tr(
+                format!("Clé API : aucune ({API_KEY_VARIABLE} n'est pas définie)."),
+                format!("API key: none ({API_KEY_VARIABLE} is not set)."),
+            )
+        },
+    )
+}
+
+pub fn settings_error(context: &Context, error: SettingsError) -> CliError {
+    let lang = context.lang();
+    match error {
+        SettingsError::Unreadable { .. } => CliError::new(
+            exit::ERROR,
+            "settings_unreadable",
+            lang.tr(
+                format!("Le fichier de réglages est illisible : {error}."),
+                format!("The settings file is unreadable: {error}."),
+            ),
+        )
+        .hint(lang.tr(
+            "Répare-le ou renomme-le, puis relance. Rien n'a été écrit.",
+            "Repair it or rename it, then try again. Nothing was written.",
+        )),
+        SettingsError::NotWritten { .. } => {
+            CliError::new(exit::ERROR, "settings_not_written", error.to_string())
+        }
+        SettingsError::UnknownKey(_) => {
+            let keys: Vec<&str> = SETTING_KEYS.iter().map(|(key, _)| *key).collect();
+            CliError::new(
+                exit::USAGE,
+                "unknown_setting",
+                lang.tr("Réglage inconnu.", "Unknown setting."),
+            )
+            .hint(lang.tr(
+                format!("Réglages : {}.", keys.join(", ")),
+                format!("Settings: {}.", keys.join(", ")),
+            ))
+        }
+        SettingsError::InvalidValue { key, expected } => CliError::new(
+            exit::USAGE,
+            "invalid_value",
+            lang.tr(
+                format!("Valeur refusée pour {key}. Attendu : {expected}"),
+                format!("Invalid value for {key}. Expected: {expected}"),
+            ),
+        ),
+        SettingsError::ApiKey => CliError::new(
+            exit::USAGE,
+            "api_key_refused",
+            lang.tr(
+                "Une clé API n'est jamais enregistrée.",
+                "An API key is never stored.",
+            ),
+        )
+        .hint(lang.tr(
+            format!("Mets-la dans la variable d'environnement {API_KEY_VARIABLE}."),
+            format!("Put it in the environment variable {API_KEY_VARIABLE}."),
+        )),
+        SettingsError::BatchAboveCap {
+            requested,
+            cap,
+            profile,
+        } => CliError::new(
+            exit::USAGE,
+            "batch_size_above_cap",
+            lang.tr(
+                format!("{requested} lignes par requête : le profil {profile} s'arrête à {cap}."),
+                format!("{requested} lines per request: the profile {profile} stops at {cap}."),
+            ),
+        )
+        .hint(lang.tr(
+            "Baisse ce nombre, ou choisis un autre profil : balanced (20) ou fast (100).",
+            "Lower this number, or choose another profile: balanced (20) or fast (100).",
+        ))
+        .details(json!({ "requested": requested, "cap": cap, "profile": profile })),
+    }
+}
+
+pub async fn models(context: &Context, args: ServerArgs) -> CommandResult {
+    let lang = context.lang();
+    let model_args = ModelArgs {
+        server: args,
+        ..ModelArgs::default()
+    };
+    let (config, _) = resolve(context, &model_args, false)?;
+    let url = config.url.clone();
+    let configured = config.model.clone();
+    let models = get_provider_models(config)
+        .await
+        .map_err(|error| provider_error(context, &format!("{url} : {error}")))?;
+    let mut outcome = Outcome::new(json!({ "url": url, "models": models }))
+        .title(lang.tr(format!("Modèles de {url}"), format!("Models of {url}")));
+    if models.is_empty() {
+        outcome.warn(
+            "no_model",
+            lang.tr(
+                "Le serveur répond, mais ne propose aucun modèle.",
+                "The server answers, but offers no model.",
+            ),
+        );
+    }
+    for model in &models {
+        let mark = if *model == configured {
+            Mark::Ok
+        } else {
+            Mark::Plain
+        };
+        outcome = outcome.line(mark, model);
+    }
+    Ok(outcome.next(lang.tr("config set model <modèle>", "config set model <model>")))
+}
+
+/// The server does not answer, or refuses to.
+pub fn provider_error(context: &Context, message: &str) -> CliError {
+    let lang = context.lang();
+    let refused = ["401", "403"].iter().any(|code| message.contains(code));
+    let hint = if refused {
+        lang.tr(
+            format!("Le serveur refuse l'accès : vérifie la clé dans {API_KEY_VARIABLE}."),
+            format!("The server denies access: check the key in {API_KEY_VARIABLE}."),
+        )
+    } else {
+        lang.tr(
+            "Vérifie que le serveur est lancé, son adresse (config) et le modèle (models).",
+            "Check that the server is running, its address (config) and the model (models).",
+        )
+    };
+    CliError::new(
+        exit::PROVIDER_UNAVAILABLE,
+        "provider_unavailable",
+        lang.tr(
+            format!("Le serveur du modèle ne répond pas : {message}"),
+            format!("The model server does not answer: {message}"),
+        ),
+    )
+    .hint(hint)
+}
+
+/// The server, model and batch to use, with what must be said about them.
+pub fn resolve(
+    context: &Context,
+    args: &ModelArgs,
+    needs_model: bool,
+) -> Result<(ProviderConfig, Vec<Notice>), CliError> {
+    let lang = context.lang();
+    let usage = |code, fr: &str, en: &str| CliError::new(exit::USAGE, code, lang.tr(fr, en));
+    let settings = context.settings()?;
+    let mut warnings = Vec::new();
+
+    let ServerArgs { provider, url } = &args.server;
+    if url.is_some() && provider.is_none() {
+        // An address alone does not say how to talk to the server.
+        return Err(usage(
+            "url_without_provider",
+            "--url demande aussi --provider.",
+            "--url also needs --provider.",
+        )
+        .hint(lang.tr(
+            "Ollama, même sur un pod : --provider ollama. vLLM ou autre : --provider custom.",
+            "Ollama, even on a pod: --provider ollama. vLLM or other: --provider custom.",
+        )));
+    }
+    let provider_id = provider
+        .clone()
+        .unwrap_or_else(|| settings.provider_id.clone());
+    let same_server = provider_id == settings.provider_id;
+    let preset = provider_preset(&provider_id);
+    let usual = |stored: &str, preset: Option<&str>| {
+        if same_server {
+            stored.to_string()
+        } else {
+            preset.unwrap_or_default().to_string()
+        }
+    };
+    let url = url
+        .clone()
+        .unwrap_or_else(|| usual(&settings.provider_url, preset.map(|preset| preset.url)));
+    let model = args
+        .model
+        .clone()
+        .unwrap_or_else(|| usual(&settings.provider_model, preset.map(|preset| preset.model)));
+    if url.trim().is_empty() {
+        return Err(usage(
+            "missing_url",
+            "Ce serveur n'a pas d'adresse habituelle : ajoute --url, ou config set url <adresse>.",
+            "This server has no usual address: add --url, or config set url <address>.",
+        ));
+    }
+    if !is_plain_server_url(&url) {
+        return Err(usage(
+            "invalid_url",
+            "Adresse de serveur refusée. Attendu : http(s)://hôte[:port]/v1, sans identifiant, \
+             mot de passe ni paramètre.",
+            "Invalid server address. Expected: http(s)://host[:port]/v1, without user, password \
+             or parameter.",
+        ));
+    }
+    if needs_model && model.trim().is_empty() {
+        return Err(usage(
+            "missing_model",
+            "Aucun modèle choisi : ajoute --model, ou config set model <modèle>.",
+            "No model chosen: add --model, or config set model <model>.",
+        )
+        .hint(lang.tr(
+            "La commande « models » liste ceux du serveur.",
+            "The command \"models\" lists those of the server.",
+        )));
+    }
+
+    let profile = args
+        .profile
+        .as_deref()
+        .and_then(ResourceProfile::from_name)
+        .unwrap_or(settings.resource_profile);
+    let batch_size = match args.batch_size {
+        Some(asked) => {
+            let asked = asked as usize;
+            check_batch_size(asked, profile).map_err(|error| settings_error(context, error))?;
+            asked
+        }
+        None if profile != settings.resource_profile => profile.default_batch_size(),
+        None => settings.batch_size,
+    };
+    let mut config = ProviderConfig {
+        provider_id,
+        url,
+        model,
+        api_key: api_key(),
+        batch_size,
+        resource_profile: profile,
+    };
+    let effective = config.effective_batch_size();
+    if needs_model && effective != batch_size {
+        warnings.push(Notice {
+            code: "batch_size_reduced",
+            message: lang.tr(
+                format!(
+                    "Les réglages demandent {batch_size} lignes par requête, le profil {} en \
+                     permet {effective} : {effective} seront envoyées.",
+                    profile.name()
+                ),
+                format!(
+                    "The settings ask for {batch_size} lines per request, the profile {} allows \
+                     {effective}: {effective} will be sent.",
+                    profile.name()
+                ),
+            ),
+        });
+    }
+    config.batch_size = effective;
+    Ok((config, warnings))
+}

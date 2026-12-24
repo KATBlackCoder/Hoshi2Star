@@ -380,6 +380,7 @@ async fn translate_project_files(
             continue;
         }
 
+        events.file_started(&file.file_name);
         let context = TranslationContext {
             source_lang: source_lang.clone(),
             target_lang: target_lang.clone(),

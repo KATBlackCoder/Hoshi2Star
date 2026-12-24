@@ -57,6 +57,21 @@ pub async fn unpack_wolf_game_with_app<R: Runtime>(
     app: AppHandle<R>,
     state: &AppState,
 ) -> Result<UnpackReport, String> {
+    unpack_wolf_game_core(state, game_path, move |progress| {
+        if let Err(error) = app.emit(WOLF_UNPACK_PROGRESS_EVENT, progress) {
+            log::warn!("failed to emit the Wolf unpack progress: {error}");
+        }
+    })
+    .await
+}
+
+/// [`unpack_wolf_game`] without Tauri. `on_progress` is called at most once
+/// per [`PROGRESS_INTERVAL`].
+pub(crate) async fn unpack_wolf_game_core(
+    state: &AppState,
+    game_path: String,
+    on_progress: impl Fn(&UnpackProgress) + Send + 'static,
+) -> Result<UnpackReport, String> {
     if state
         .wolf_unpack_running
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -83,17 +98,15 @@ pub async fn unpack_wolf_game_with_app<R: Runtime>(
         let _running = running;
         let _lock = lock;
         let mut last_event: Option<Instant> = None;
-        let mut on_progress = |progress: &UnpackProgress| {
+        let mut throttled = |progress: &UnpackProgress| {
             let now = Instant::now();
             if last_event.is_some_and(|last| now.duration_since(last) < PROGRESS_INTERVAL) {
                 return;
             }
             last_event = Some(now);
-            if let Err(error) = app.emit(WOLF_UNPACK_PROGRESS_EVENT, progress) {
-                log::warn!("failed to emit the Wolf unpack progress: {error}");
-            }
+            on_progress(progress);
         };
-        unpack_game(&game_dir, &config_path, &mut on_progress, &cancel)
+        unpack_game(&game_dir, &config_path, &mut throttled, &cancel)
             .map_err(|error| error.to_string())
     })
     .await

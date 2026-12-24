@@ -4,6 +4,8 @@ version = "0.5.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
+# `cargo run` and `tauri dev` start the app; the command-line tool is asked for by name.
+default-run = "hoshi2star"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -13,6 +15,16 @@ edition = "2021"
 # This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
 name = "hoshi2star_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# The command-line tool (plan CL). `required-features` keeps it out of the app's
+# build and of its installer: `tauri build` bundles every other binary.
+[[bin]]
+name = "hoshi2star-cli"
+path = "src/bin/hoshi2star-cli.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["dep:clap", "dep:console", "dep:dialoguer", "dep:dirs", "dep:indicatif"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -55,10 +67,21 @@ unicode-linebreak = "0.1"
 # Wolf RPG archives, Pro keys and Pro protection (plan UWF). Imported only by
 # engines/wolf/unpack.rs (UWF-D11); the library only, without the CLI.
 unwolf = { version = "0.2", default-features = false }
+# Command-line tool only (feature `cli`).
+clap = { version = "4.6", features = ["derive", "string"], optional = true }
+console = { version = "0.16", optional = true }
+dialoguer = { version = "0.12", default-features = false, optional = true }
+dirs = { version = "7", optional = true }
+indicatif = { version = "0.18", optional = true }
 
 [[bench]]
 name = "terminology_analyzer"
 harness = false
+
+# Runs the real `hoshi2star-cli` program.
+[[test]]
+name = "cli"
+required-features = ["cli"]
 
 [dev-dependencies]
 httpmock = "0.7"

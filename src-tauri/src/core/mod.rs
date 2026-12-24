@@ -4,6 +4,8 @@ pub mod originals;
 pub mod project_lock;
 pub mod qa;
 pub mod report;
+pub mod run_status;
+pub mod settings;
 pub mod terminology;
 pub mod text_fit;
 pub mod tm;

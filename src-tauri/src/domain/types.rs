@@ -126,6 +126,17 @@ pub enum ResourceProfile {
     Fast,
 }
 
+impl ResourceProfile {
+    /// Most segments a request may hold under this profile.
+    pub fn batch_size_cap(self) -> usize {
+        match self {
+            Self::Eco => 8,
+            Self::Balanced => 20,
+            Self::Fast => 100,
+        }
+    }
+}
+
 /// LLM provider configuration passed from the frontend.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -149,12 +160,8 @@ pub struct ProviderConfig {
 impl ProviderConfig {
     /// Bound peak prompt size independently of potentially stale UI settings.
     pub fn effective_batch_size(&self) -> usize {
-        let requested = self.batch_size.clamp(1, 100);
-        match self.resource_profile {
-            ResourceProfile::Eco => requested.min(8),
-            ResourceProfile::Balanced => requested.min(20),
-            ResourceProfile::Fast => requested,
-        }
+        self.batch_size
+            .clamp(1, self.resource_profile.batch_size_cap())
     }
 
     /// A small sequential pause reduces sustained local CPU/GPU pressure. The

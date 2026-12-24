@@ -16,6 +16,10 @@ use crate::llm::split::PipelineBatchMetrics;
 /// Listener of one translation run.
 pub trait RunEvents: Send + Sync {
     fn emit(&self, event: RunEvent);
+
+    /// A project run reaches a new game file. Not a `h2s://` event: the app
+    /// does not show it.
+    fn file_started(&self, _file_name: &str) {}
 }
 
 /// One step of a run. Serializes to the bare payload the frontend reads.

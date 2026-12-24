@@ -267,7 +267,8 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     `newer_database_gives_a_clear_error` ; Vitest : messages, réglage externe conservé.
 
 **Phase 2 — Le CLI complet**
-- [ ] **CL-4 — Base du CLI** : `list`, `open`, `status`, `config`, `models`, `translate`, `qa`, `export`.
+- [x] **CL-4 — Base du CLI** : `list`, `open`, `status`, `config`, `models`, `translate`, `qa`, `export`. Fait le
+  2026-12-24. Contrôles de l'ouverture dans `open_project_strict`, de l'export dans `export_complete_project_core`.
   - `models` : réutilise le cœur de `get_provider_models` ; code 5 si le serveur ne répond pas.
   - `src/bin/hoshi2star-cli.rs` minimal ; `src/cli/{mod,args,output}.rs` derrière `#[cfg(feature = "cli")]`.
     `[[test]] name = "cli"` avec `required-features = ["cli"]`, sinon le gate normal échoue.
@@ -359,8 +360,9 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
 - **Régression de l'app** par la phase 1 : tests d'événements et e2e inchangés, fusion séparée.
 - **Versions différentes** de l'app et du CLI : la plus ancienne ouvre la base si le schéma reste compatible, et la
   refuse sinon. Une version de l'app antérieure à CL-3 ignore aussi les verrous. Toujours mettre à jour les deux.
-- **Base occupée** : WAL ne bloque plus les lectures, mais une seule écriture passe à la fois. Au-delà de 5 s d'attente,
-  erreur et arrêt du run (la reprise fonctionne).
+- **Base occupée** : WAL ne bloque plus les lectures, mais une seule écriture passe à la fois. L'attente est de
+  60 s (`BUSY_TIMEOUT`, `db/pool.rs`) ; au-delà, erreur et arrêt du run (la reprise fonctionne). Cas connu : ouvrir un
+  très gros jeu pendant un run, car `open_project_core` garde sa transaction pendant toute l'extraction.
 - **Taille du chantier** : bien plus gros que la v2. La phase 2 est utile sans la phase 4.
 - **Gate cloud** : `lindera.dev` doit être autorisé (leçon du 2026-10-26).
 
