@@ -310,7 +310,7 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
   - Le menu ne fait qu'appeler les commandes : aucune logique à lui.
   - Tests : `no_color_output_has_no_escape_codes` ; `json_output_never_prompts` ; `no_argument_without_a_terminal_exits_2` ;
     `japanese_titles_stay_aligned`. L'aspect se juge à l'œil, avec l'utilisateur.
-- [ ] **CL-8 — Erreur 524.**
+- [x] **CL-8 — Erreur 524.**
   - Dans `translate` seulement : nouvelle erreur `LlmError::GatewayTimeout`, sans nouvel essai à l'identique ; `split.rs`
     coupe le lot en deux. `chat` (terminologie) garde son comportement.
   - Retenir la taille qui passe pour le reste du run, sinon chaque lot reperdrait 100 s : méthode du trait
@@ -319,6 +319,8 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     Compteur dans le fournisseur, remis à zéro à chaque réussite.
   - Tests : `gateway_timeout_splits_the_batch` ; `next_batches_use_the_size_that_worked` ;
     `single_segment_timeout_does_not_stop_the_run` ; `repeated_single_timeouts_stop_the_run` ; les autres 5xx ne changent pas.
+  - Fait : la mémoire des délais dépassés est dans `llm/gateway.rs`. Une seule ligne lente ne réduit pas les lots de tout le
+    run : une taille qui a marché n'est abandonnée qu'après deux 524 sans réussite entre eux.
 - [ ] **CL-9 — Compilation et documentation.**
   - `.github/workflows/cli.yml`, `workflow_dispatch` seulement, Ubuntu 22.04, mêmes paquets système que `release.yml` :
     `cargo build --release --locked --features cli --bin hoshi2star-cli`, puis artefact. `release.yml` inchangé.
