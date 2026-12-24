@@ -2,7 +2,6 @@
 //! everywhere (CL-D7). A term acts as soon as it has a translation.
 
 use std::collections::VecDeque;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -177,7 +176,7 @@ async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
             tokio::select! {
                 status = &mut work => break status,
                 () = tokio::time::sleep(Duration::from_millis(250)) => {
-                    if stop.load(Ordering::SeqCst) {
+                    if stop.stop_requested() {
                         if let Some(scan) = state.terminology.active_scan_id(&project.id).await {
                             state.terminology.cancel_scan(&scan).await;
                         }
@@ -568,7 +567,7 @@ async fn translate(
     // two, down to the terms the model cannot translate.
     let mut requests: VecDeque<&[String]> = ids.chunks(size.max(1)).collect();
     while let Some(request) = requests.pop_front() {
-        if stop.load(Ordering::SeqCst) {
+        if stop.stop_requested() {
             interrupted = true;
             break;
         }

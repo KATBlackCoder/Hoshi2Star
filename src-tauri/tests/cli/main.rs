@@ -7,5 +7,7 @@ mod display;
 mod edit;
 mod glossary;
 mod server;
+#[cfg(target_os = "linux")]
+mod stop;
 mod wolf;
 mod world;

@@ -1,7 +1,7 @@
 //! `translate`: a run of the engine, followed on stderr and stopped cleanly.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -48,7 +48,7 @@ pub async fn translate(context: &Context, args: TranslateArgs) -> CommandResult 
     let reporter = Arc::new(Reporter::new(context, &state, &project, &config));
     let started = Instant::now();
     let outcome = {
-        let stop = listen_for_stop(context, &state, &reporter)?;
+        let (_listening, stop) = listen_for_stop(context, &state, &reporter)?;
         let outcome = translate_all_core(
             &state,
             &project.id,
@@ -86,7 +86,7 @@ fn listen_for_stop(
     context: &Context,
     state: &AppState,
     reporter: &Arc<Reporter>,
-) -> Result<tokio::task::JoinHandle<()>, CliError> {
+) -> Result<(signals::Listening, tokio::task::JoinHandle<()>), CliError> {
     let ui = context.ui.clone();
     let announce = move || {
         ui.notice(&ui.lang.tr(
@@ -104,10 +104,10 @@ fn listen_for_stop(
             announce();
         }
     };
-    let stop: Arc<AtomicBool> =
-        signals::listen(first).map_err(|error| context.engine_error(error))?;
+    let listening = signals::listen(first).map_err(|error| context.engine_error(error))?;
+    let stop = listening.flag();
     let reporter = Arc::clone(reporter);
-    Ok(tokio::spawn(async move {
+    let watch = tokio::spawn(async move {
         loop {
             tokio::time::sleep(STOP_INTERVAL).await;
             if reporter.status.stop_requested() && !stop.swap(true, Ordering::SeqCst) {
@@ -117,7 +117,8 @@ fn listen_for_stop(
                 cancel.store(true, Ordering::SeqCst);
             }
         }
-    }))
+    });
+    Ok((listening, watch))
 }
 
 fn run_error(context: &Context, error: PipelineError, project: &Project) -> CliError {

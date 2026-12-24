@@ -433,7 +433,7 @@ async fn unpack(context: &Context, state: &AppState, path: &str) -> Result<Value
     let lang = context.lang();
     let cancel = Arc::clone(&state.wolf_unpack_cancel);
     let ui = context.ui.clone();
-    let _stop = signals::listen(move || {
+    let _listening = signals::listen(move || {
         cancel.store(true, Ordering::SeqCst);
         ui.notice(&ui.lang.tr("Arrêt demandé…", "Stopping…"));
     })
