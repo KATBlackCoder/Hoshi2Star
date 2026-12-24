@@ -1,6 +1,6 @@
 # Tasks — Hoshi2Star
 
-## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`), essai dans l'app à faire ; phase 2 (CLI) pas commencée
+## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`) et essayée dans l'app le même jour ; phase 2 (CLI, CL-4 à CL-9) faite sur `feat/cl-phase-2`, à relire et fusionner
 
 **Objectif (utilisateur, 2026-12-24).** Le terminal devient l'outil principal : ouvrir un jeu, régler, préparer le
 glossaire, traduire, corriger, contrôler, exporter. Il est agréable à lire. Une IA (Claude Code, Codex) peut s'en servir
@@ -321,11 +321,13 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
     `single_segment_timeout_does_not_stop_the_run` ; `repeated_single_timeouts_stop_the_run` ; les autres 5xx ne changent pas.
   - Fait : la mémoire des délais dépassés est dans `llm/gateway.rs`. Une seule ligne lente ne réduit pas les lots de tout le
     run : une taille qui a marché n'est abandonnée qu'après deux 524 sans réussite entre eux.
-- [ ] **CL-9 — Compilation et documentation.**
+- [x] **CL-9 — Compilation et documentation.**
   - `.github/workflows/cli.yml`, `workflow_dispatch` seulement, Ubuntu 22.04, mêmes paquets système que `release.yml` :
     `cargo build --release --locked --features cli --bin hoshi2star-cli`, puis artefact. `release.yml` inchangé.
-    [H] Pas besoin de `dist/` : à confirmer, sinon `pnpm build` avant. Vérifier que l'installateur ne contient pas le CLI.
-  - [H] Le programme demande WebKitGTK, lié par la bibliothèque : à contrôler avec `ldd`.
+    [F] Pas besoin de `dist/` : compilé en `release` sans ce dossier (2026-12-24). L'installateur `.deb` construit le même jour
+    ne contient que `usr/bin/hoshi2star`.
+  - [F] L'hypothèse « le programme demande WebKitGTK » était fausse : `ldd` ne montre que `libc`, `libm` et `libgcc_s`. Les
+    bibliothèques de développement restent nécessaires pour le compiler.
   - `docs/cli-ia.md` : le parcours avec une IA, étape par étape, avec les points où elle doit demander l'accord (CL-D19).
   - `docs/cli.md`, renvois vers les deux dans `AGENTS.md` et `CONTEXT.md`, orientation dans `ROADMAP.md`, ADR-011 (terminal principal), `CHANGELOG.md`.
 

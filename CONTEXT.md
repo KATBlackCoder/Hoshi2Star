@@ -60,6 +60,8 @@ Repères qui changent la façon d'écrire du code :
   contournement dans l'app. Mise à jour : `cargo update -p unwolf` (0.2.x) ou nouvelle version dans
   `src-tauri/Cargo.toml` (0.3…), puis adapter ce seul module, avis de licence
   `src-tauri/resources/licenses/unwolf-NOTICE.txt`, gate complet (procédure détaillée dans ADR-010).
+- **Terminal** (ADR-011) : `hoshi2star-cli` (`src-tauri/src/cli/`, fonctionnalité Cargo `cli`) appelle les mêmes cœurs
+  `*_core` que l'app, sans règle métier à lui. Utilisation : `docs/cli.md` ; pour une IA : `docs/cli-ia.md`.
 - **Resync et couverture** : MV/MZ seulement (`engines/mv_mz/resync.rs`, `engines/mv_mz/coverage/`).
 - **Terminologie** : `core/terminology/` ([architecture](docs/architecture/terminology.md)).
 - **Front** : tout appel à Rust passe par `src/lib/api/<domaine>.ts` (ou `src/features/terminology/api.ts`) ; une

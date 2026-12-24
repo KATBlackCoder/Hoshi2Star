@@ -8,11 +8,17 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 ### Added
 - Add a lock on the project while it is being translated, scanned for terms, realigned, imported into, deleted or changed as a whole (text categories, font prefixes). A second operation on the same project is refused with a clear message, even from another program. During an operation, a line still waiting for its translation cannot be edited; lines already translated can.
 - Remember the work and rest durations chosen in "Translate all".
+- Add `hoshi2star-cli`, a program for the terminal that goes from the game folder to the translated zip: open a game, prepare the glossary, translate, check, correct and export. It shares the database and settings of the app.
+  - Output is readable and coloured, with a progress bar and a menu, or a single JSON object with `--json` for another program or an AI.
+  - The export is refused while a line is untranslated or has a critical QA error.
+  - The API key is read from `HOSHI2STAR_API_KEY` only, and is never written or shown.
+  - Linux only for now, built by hand from the "CLI" workflow; it is not in the installers. See `docs/cli.md`, and `docs/cli-ia.md` for an AI.
 
 ### Changed
 - Change the database to WAL mode, so that another program can read it while a translation writes to it. A manual copy of `hoshi2star.db` must now include the `-wal` and `-shm` files next to it, or be made with the app closed.
 - Change the settings to be read from disk again when they open, before each save and before each translation or A/B comparison. What another program changed in the meantime is shown, used and kept; the API key stays in memory for the same server only.
 - Change database writes to wait up to 60 seconds, instead of 5, for the one in progress, so that opening a large game no longer stops a translation of another project.
+- Change what happens when a gateway cuts a long request (HTTP 524, after 100 seconds on a RunPod proxy): the batch is split in two and the next ones keep a size that works, instead of the same batch being sent again until the translation stops. Three single lines cut in a row still stop it.
 - Explain, in French and in English, that the app must be updated when the database comes from a newer, incompatible version.
 
 ### Fixed

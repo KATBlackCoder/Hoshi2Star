@@ -1,0 +1,133 @@
+# hoshi2star-cli : traduire un jeu depuis le terminal
+
+Le programme fait tout le parcours : ouvrir un jeu, préparer le glossaire, traduire, contrôler, exporter. Il partage la
+base et les réglages de l'app. Les deux peuvent être ouverts en même temps.
+
+Une IA (Claude Code, Codex) suit [`docs/cli-ia.md`](cli-ia.md). Le choix du terminal est expliqué dans
+[ADR-011](adr/ADR-011.md).
+
+## Obtenir le programme
+
+Linux seulement pour l'instant.
+
+- **Déjà compilé** : sur GitHub, « Actions », « CLI », « Run workflow ». Télécharge l'artefact, puis extrais-le (`tar -xzf`).
+- **Le compiler** (lourd ; il faut les bibliothèques de développement de Tauri, mais pas `pnpm build`) :
+
+```bash
+cargo build --release --locked --features cli --bin hoshi2star-cli --manifest-path src-tauri/Cargo.toml
+```
+
+Le programme se trouve dans `src-tauri/target/release/`. Il n'est pas dans l'installateur de l'app.
+Compile l'app et le programme depuis le même commit : une version de l'app antérieure aux verrous les ignore.
+
+## Parcours habituel
+
+```text
+hoshi2star-cli config set provider ollama model gemma4:e4b
+hoshi2star-cli models                            le serveur répond, le modèle est là
+hoshi2star-cli open ~/jeux/MonJeu --from ja --to fr
+hoshi2star-cli glossary scan 3fa94c21            trouver les noms
+hoshi2star-cli glossary translate 3fa94c21       les traduire
+hoshi2star-cli glossary list 3fa94c21            les relire
+hoshi2star-cli translate 3fa94c21 --limit 20     juger la qualité et la durée
+hoshi2star-cli translate 3fa94c21                le reste du jeu
+hoshi2star-cli qa 3fa94c21
+hoshi2star-cli export 3fa94c21                   écrit hoshi2star.zip dans le dossier du jeu
+```
+
+`<projet>` est l'identifiant, son début, ou le nom. Chaque commande finit par la prochaine commande utile. Sans aucun
+argument, dans un terminal, un menu propose les projets et les actions.
+
+## Commandes
+
+`hoshi2star-cli <commande> --help` donne toutes les options.
+
+| Commande | Rôle |
+|---|---|
+| `list` | Les projets et leur avancement. |
+| `open <dossier> [--from ja] [--to fr] [--unpack]` | Crée le projet, ou le rouvre. `--unpack` déchiffre un jeu Wolf RPG empaqueté. |
+| `status <projet>` | Avancement, activité en cours, options disponibles mais désactivées. |
+| `config`, `config set <clé> <valeur>…` | Voir ou changer les réglages, ceux de l'app. |
+| `models [--provider] [--url]` | Les modèles du serveur. |
+| `options <projet> [--text-fit on\|off] [--enable\|--disable <catégorie>]` | Ajustement du texte et textes en plus. |
+| `glossary scan\|list\|add\|edit\|archive\|translate <projet>` | Noms et termes du jeu. |
+| `translate <projet> [--limit N]` | Traduit ce qui reste. |
+| `segments <projet> [--status] [--critical] [--search]` | Lire les lignes. |
+| `set <projet>` | Écrire des corrections, lues en JSON sur l'entrée standard. |
+| `qa <projet>` | Erreurs trouvées. Le code de sortie reste 0. |
+| `export <projet>` | Le zip du jeu. |
+
+Options communes : `--json`, `--data-dir <dossier>` (une autre base que celle de l'app), `--no-color`.
+
+**Corriger des lignes.** `segments` donne les identifiants. Tout est vérifié avant la première écriture :
+
+```bash
+echo '[{"id": "37bbe061-e319-4fa4-a338-2c4e05c21db6", "target": "Aoi"}]' | hoshi2star-cli set 3fa94c21
+```
+
+**Export.** Il est refusé si une ligne n'est pas traduite ou a une erreur QA critique. Aucune option ne contourne ce refus.
+Pour un essai en jeu avant la fin, l'app a un export de debug.
+
+## Serveur et pauses
+
+- Serveurs : `ollama`, `lmstudio`, `openai`, `huggingface`, ou `custom` avec `url`.
+- Ordre : l'option de la commande, puis les réglages, puis la valeur par défaut. `--url` demande aussi `--provider`.
+- **Clé API** : seulement dans la variable `HOSHI2STAR_API_KEY`. Elle n'est jamais écrite ni affichée. Pour ne pas la
+  laisser dans l'historique du terminal :
+
+```bash
+read -rs HOSHI2STAR_API_KEY && export HOSHI2STAR_API_KEY
+```
+
+- `batch_size` : lignes par requête, dans la limite du profil (`eco` 8, `balanced` 20, `fast` 100).
+- `rest_every_mins`, `rest_mins` : pauses pour ménager la machine. `--rest 0` les supprime, par exemple sur un pod loué.
+- Le proxy d'un pod RunPod coupe une requête après 100 s (erreur 524). Le lot est alors coupé en deux et les suivants
+  gardent la taille qui passe. Trois lignes seules coupées d'affilée arrêtent la traduction.
+
+## Arrêter et reprendre
+
+- **Ctrl+C** : la requête en cours se termine, son résultat est enregistré, puis arrêt. Cela peut prendre quelques minutes.
+  Un second Ctrl+C coupe tout de suite.
+- Relancer `translate` reprend ce qui manque, même après un plantage.
+- Un projet en cours de traduction est verrouillé, pour l'app aussi : une seule opération à la fois. Une ligne déjà traduite
+  peut être corrigée ; une ligne en attente est refusée.
+- Pour un run long, garde un terminal ouvert, ou écris la sortie dans un fichier :
+
+```bash
+nohup hoshi2star-cli translate 3fa94c21 --json > resultat.json 2> suivi.log &
+```
+
+## Pour un programme : `--json`
+
+Un seul objet sur la sortie standard. L'avancement va sur la sortie d'erreur, une ligne toutes les 15 s. Aucune question.
+
+```json
+{"ok": true, "command": "export", "exitCode": 0, "data": {}, "warnings": [{"code": "…", "message": "…"}], "next": ["hoshi2star-cli …"]}
+{"ok": false, "command": "export", "exitCode": 4, "error": {"code": "export_untranslated", "message": "…", "hint": "…", "details": {"untranslatedCount": 34}}}
+```
+
+Les messages suivent la langue des réglages : teste `code` et `exitCode`, pas `message`.
+
+| Code | Sens |
+|---|---|
+| 0 | Réussi |
+| 1 | Erreur |
+| 2 | Commande ou valeur invalide |
+| 3 | Traduction finie, avec des lignes à revoir ou en échec |
+| 4 | Export refusé |
+| 5 | Serveur du modèle injoignable |
+| 6 | Projet occupé |
+| 130 | Interrompu |
+
+## Couleurs
+
+Dans un terminal seulement. `--no-color` ou `NO_COLOR=1` les enlève, `CLICOLOR_FORCE=1` les force. Chaque couleur est
+doublée d'un signe : `✓` réussi, `!` à revoir, `✗` erreur.
+
+## Limites
+
+- La langue interne d'un jeu MV/MZ (`locale`) n'est pas changée : l'export avertit. Celui de l'app peut le faire.
+- Wolf RPG : `glossary scan` ne trouve que les noms des personnages qui parlent.
+- Archiver un terme agit sur tous les projets. Un nouveau scan peut le remettre si des lignes ont changé.
+- `glossary list` et `translate` se limitent aux noms ; `--all` ajoute les mots ordinaires.
+- Pas de suppression de projet, de mise à jour d'un jeu ni de pack `.h2s` : l'app les garde.

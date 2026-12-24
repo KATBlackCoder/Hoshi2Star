@@ -3,7 +3,7 @@
 > Tâches à venir, puis ce qui a été livré depuis la dernière mise à jour. Détail : `git log`, `docs/journal/`.
 > Format : `[ ]` à faire · `[~]` en cours · `[x]` fait · `[-]` abandonné/reporté
 >
-> Mis à jour le 2026-10-28 à partir du code. Orientation : **usage personnel**
+> Mis à jour le 2026-10-28 à partir du code ; 2026-12-24 : le terminal devient l'outil principal (ADR-011). Orientation : **usage personnel**
 > (`docs/superpowers/plans/2026-08-25-hoshi2star-lean-multilingual-providers.md`) : monétisation, formules
 > payantes, bêta publique, métriques commerciales, collaboration Git et passe de ton sont retirées.
 
@@ -61,6 +61,13 @@
 - [ ] Lecture et restauration des orphelins dans l'interface
 - [ ] Resync Wolf (MV/MZ seulement ; garde « jeu mis à jour » Wolf = lot séparé, copie d'origine)
 
+### Terminal principal, app simple (plan CL, ADR-011)
+
+- [x] Phase 1 : moteur sans fenêtre, verrou par projet, base en WAL
+- [x] Phase 2 : `hoshi2star-cli`, du dossier du jeu au zip (`docs/cli.md`, `docs/cli-ia.md`)
+- [ ] Phase 3 : essai réel en local, avec Ollama puis un pod
+- [ ] Phase 4 : app allégée (textes, glossaire, réglages, suivi du run), à préciser après l'essai
+
 ### Langues
 
 - [x] Paire de langues par projet (`projects.source_language`/`target_language`, migration 0006), choisie à la
@@ -117,7 +124,7 @@
 ### Consolidation
 
 - [ ] ADR pour l'usage personnel (fournisseur unique) et les décisions F4/F5 : terminologie, resync et orphelins,
-      export d'essai (dernier ADR : ADR-010, jeu Wolf déchiffré dans l'app par unwolf)
+      export d'essai (dernier ADR : ADR-011, terminal principal)
 - [ ] `docs/engines.md` : aujourd'hui `docs/engines/` MV/MZ et `wolf-uberwolf.md` ; formats Wolf à documenter
 - [ ] `CONTEXT.md` à jour (terminologie, resync, mise en page, `WolfSources`)
 - [ ] `docs/architecture.md` : retirer la monétisation et le support natif WolfX annoncés
