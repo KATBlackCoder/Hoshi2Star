@@ -7,8 +7,16 @@ use sqlx::migrate::Migrator;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
 use std::str::FromStr;
+use std::time::Duration;
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+
+/// How long a write waits for the one in progress, in this process or another.
+///
+/// Opening a game keeps its transaction open while it extracts the whole game:
+/// with SQLx's default of 5 seconds, a run on another project would stop on
+/// "database is locked" in the meantime.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Repair the historical state where SQLx migration 0004 is recorded as
 /// applied but `source_files.translation_secs` is absent.
@@ -76,7 +84,8 @@ pub async fn init(db_path: &str) -> Result<SqlitePool, sqlx::Error> {
         // The app keeps reading while another process (the command-line tool)
         // writes, and the reverse (plan CL, CL-D10). Writes still go one at a
         // time.
-        .journal_mode(SqliteJournalMode::Wal);
+        .journal_mode(SqliteJournalMode::Wal)
+        .busy_timeout(BUSY_TIMEOUT);
 
     let pool = SqlitePoolOptions::new()
         .max_connections(5)
@@ -890,6 +899,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 2);
+    }
+
+    /// Opening a game holds the write lock while it extracts: a batch of a run
+    /// on another project must wait for it, past SQLx's default of 5 seconds.
+    #[tokio::test]
+    async fn writer_waits_for_a_long_transaction() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h2s.db").to_str().unwrap().to_string();
+        let opening = init(&path).await.unwrap();
+        let running = init(&path).await.unwrap();
+
+        let tx = begin_write(&opening).await.unwrap();
+        let writer = tokio::spawn(async move {
+            sqlx::query(
+                "INSERT INTO projects (id, name, engine, game_path) VALUES ('run', 'R', 'mv_mz', '/')",
+            )
+            .execute(&running)
+            .await
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(6500)).await;
+        tx.commit().await.unwrap();
+
+        writer.await.unwrap().unwrap();
     }
 
     /// Verify the status CHECK constraint rejects invalid values.
