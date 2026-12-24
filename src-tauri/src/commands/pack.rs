@@ -634,7 +634,8 @@ async fn write_segment(
 }
 
 /// Merge pack TM entries into the global TM. `DO NOTHING` on conflict — the
-/// receiver's own TM always wins over an imported pack.
+/// receiver's own TM always wins over an imported pack. Entries with a
+/// leftover technical mark are skipped.
 async fn import_tm_entries(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     lang_pair: &str,
@@ -642,6 +643,9 @@ async fn import_tm_entries(
 ) -> Result<u32, String> {
     let mut added = 0u32;
     for entry in entries {
+        if !tm::is_reusable(&entry.source_text, &entry.target_text) {
+            continue;
+        }
         let result = sqlx::query(
             "INSERT INTO tm_entries \
                  (id, source_hash, source_text, target_text, engine, lang_pair, confidence) \
@@ -1171,12 +1175,18 @@ mod tests {
                 engine: "wolf".into(),
                 confidence: 0.9,
             },
+            PackTmEntry {
+                source_text: "はい".into(),
+                target_text: "Yes ⟦ph_N⟧".into(),
+                engine: "wolf".into(),
+                confidence: 1.0,
+            },
         ];
         let mut tx = pool.begin().await.unwrap();
         let added = import_tm_entries(&mut tx, "ja-en", &entries).await.unwrap();
         tx.commit().await.unwrap();
 
-        assert_eq!(added, 1, "conflicting entry is DO NOTHING'd");
+        assert_eq!(added, 1, "a conflict and a leftover mark are skipped");
         let target: String = sqlx::query_scalar(
             "SELECT target_text FROM tm_entries WHERE source_text = 'こんにちは'",
         )

@@ -244,6 +244,7 @@
     "empty": "Empty translation",
     "qaError": {
       "missing_placeholder": "Missing code",
+      "unknown_placeholder": "Technical mark",
       "misplaced_face_prefix": "Face prefix",
       "missing_format_specifier": "Missing value",
       "line_too_long": "Line too long",
@@ -351,6 +352,7 @@
     "exportError": "Export failed: {{error}}",
     "errors": {
       "missing_placeholder": "Missing placeholder: {{name}}",
+      "unknown_placeholder": "Technical mark left in the translation: {{name}}",
       "misplaced_face_prefix": {
         "missing": "Face prefix {{expected}} missing at the start of the message",
         "moved": "Face prefix {{expected}} out of place: it must open the message",
@@ -805,6 +807,7 @@
       "unchanged_source": "same as source",
       "source_script_remaining": "source language left",
       "missing_placeholder": "missing placeholder",
+      "unknown_placeholder": "technical mark left",
       "misplaced_face_prefix": "face prefix",
       "suspicious_expansion": "suspicious expansion",
       "inconsistent_repeated_source": "inconsistent translations",

@@ -11,8 +11,8 @@
 //!   ④ restore   → "You have \V[12] coins and \N[1] is waiting."
 //! ```
 //!
-//! If a token is missing or duplicated after the LLM response, `restore`/`validate`
-//! return an error and the segment must be retried.
+//! If a token is missing, duplicated or invented in the LLM response,
+//! [`Tokenized::restore`] returns an error and the segment must be retried.
 
 use regex::Regex;
 use std::collections::HashMap;
@@ -76,6 +76,44 @@ static RE_MZONLY: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("RE_MZONLY regex must compile")
 });
+
+/// A technical mark, as we write it (`⟦ph_0⟧`) or as a model distorts it:
+/// `⟦ph_N⟧` copied from the prompt, another case, separator or bracket, cut or
+/// without brackets. Other text between `⟦ ⟧` belongs to the game.
+static RE_MARK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)
+          [⟦〚][\s/]*(?:(?:ph|placeholder)(?:_(?-u:\w)*|[\s\-]*(?:\d+|n))?|\d+)?\s*[⟧〛]
+        | [⟦〚][\s/]*(?:ph|placeholder)(?:_(?-u:\w)*|[\s\-]*\d+)   # closing bracket lost
+        | (?-u:\b)ph_(?:\d+|n)(?-u:\b)                            # both brackets lost
+        ",
+    )
+    .expect("RE_MARK regex must compile")
+});
+
+/// Marks of `text` that `source` does not have, once each: the model invented
+/// them, and the game would show them. The single rule for an answer
+/// ([`Tokenized::restore`]), the QA and the translation memory.
+pub fn unknown_marks<'t>(source: &str, text: &'t str) -> Vec<&'t str> {
+    let mut unknown: Vec<&str> = Vec::new();
+    for mark in RE_MARK.find_iter(text).map(|found| found.as_str()) {
+        if !unknown.contains(&mark) && !RE_MARK.find_iter(source).any(|own| own.as_str() == mark) {
+            unknown.push(mark);
+        }
+    }
+    unknown
+}
+
+/// First number for our tokens: after those the game itself may contain.
+fn first_free_token(text: &str) -> usize {
+    static RE_TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"⟦ph_(\d+)⟧").expect("RE_TOKEN regex must compile"));
+    RE_TOKEN
+        .captures_iter(text)
+        .filter_map(|caps| caps[1].parse::<u32>().ok())
+        .max()
+        .map_or(0, |highest| highest as usize + 1)
+}
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -183,13 +221,19 @@ pub struct Tokenized {
 }
 
 impl Tokenized {
-    /// [`Tokenizer::restore`], then, for a Wolf message whose soft line breaks
+    /// Refuse a mark that was not sent, then [`Tokenizer::restore`], then, for
+    /// a Wolf message whose soft line breaks
     /// were joined, break each block again into its source's number of lines
     /// (plan WR-E6), and finally put the face prefix back in front (plan FP).
     /// An empty response stays empty: the prefix alone is no translation, and
     /// the pipeline must still see the segment as failed.
     pub fn restore(&self, response: &str) -> Result<String, TokenizerError> {
         let restored = Tokenizer::restore(response, &self.map)?;
+        if let Some(mark) = unknown_marks(&self.text, response).first() {
+            return Err(TokenizerError::UnknownPlaceholder {
+                mark: mark.to_string(),
+            });
+        }
         let body = match &self.line_plan {
             Some(plan) => line_breaks::rebreak(&restored, plan),
             None => restored,
@@ -207,6 +251,8 @@ pub enum TokenizerError {
     MissingPlaceholder { uuid: String, original: String },
     #[error("LLM response contains duplicate placeholder token '{uuid}'")]
     DuplicatePlaceholder { uuid: String },
+    #[error("LLM response contains '{mark}', a placeholder token that was not sent")]
+    UnknownPlaceholder { mark: String },
     #[error(
         "restored text has {found} intact '\\n<…>' name box(es) but {expected} were tokenized — the LLM reordered or split the pair tokens"
     )]
@@ -235,7 +281,7 @@ impl Tokenizer {
     /// token→original map needed for `restore`.
     pub fn tokenize(text: &str, engine: Engine) -> Tokenized {
         let mut map = PlaceholderMap::new();
-        let mut counter = 0usize;
+        let mut counter = first_free_token(text);
 
         let (face_prefix, text) = match engine {
             Engine::Wolf | Engine::WolfMessage => split_face_prefix(text),
@@ -325,6 +371,9 @@ impl Tokenizer {
     }
 
     /// Restore the original placeholders in a tokenized LLM response.
+    ///
+    /// It only knows the expected tokens: use [`Tokenized::restore`] for an
+    /// answer, which also refuses the invented ones.
     ///
     /// Calls `validate` first — returns an error if any token is missing or duplicated.
     /// Then checks name box structure: `validate` only guarantees presence/uniqueness,
@@ -1060,5 +1109,83 @@ mod tests {
         );
         let restored = Tokenizer::restore(&tok.text, &tok.map).unwrap();
         assert_eq!(restored, original);
+    }
+
+    // Marks the model invents (plan MI).
+
+    #[test]
+    fn an_invented_mark_is_refused() {
+        let plain = Tokenizer::tokenize("セーブしますか？", Engine::MvMz);
+        assert_eq!(plain.restore("Save?").unwrap(), "Save?");
+        for answer in [
+            "Save? ⟦ph_N⟧", // copied from the prompt (run of 2026-12-24)
+            "Save? ⟦ph_0⟧",
+            "Save? ⟦ph_001⟧",
+            "Save? ⟦PH_7⟧",
+            "Save? ⟦ ph_7 ⟧",
+            "Save? ⟦ph-7⟧",
+            "Save? ⟦ph7⟧",
+            "Save? ⟦ph⟧",
+            "Save? ⟦/ph_1⟧",
+            "Save? ⟦placeholder_1⟧",
+            "Save? ⟦0⟧",
+            "Save? ⟦⟧",
+            "Save? 〚ph_0〛",
+            "Save? [ph_0]",
+            "Save?ph_0",
+            "Save? ⟦ph_",
+        ] {
+            assert!(plain.restore(answer).is_err(), "accepted: {answer}");
+        }
+
+        let coded = Tokenizer::tokenize(r"\V[1]ゴールド", Engine::MvMz);
+        assert_eq!(coded.restore("⟦ph_0⟧ gold").unwrap(), r"\V[1] gold");
+        for answer in ["⟦ph_0⟧ gold ⟦ph_7⟧", "⟦ph_0⟧ gold ph_0", "⟦ph_0⟧ ⟦ph_N⟧"]
+        {
+            assert!(coded.restore(answer).is_err(), "accepted: {answer}");
+        }
+    }
+
+    #[test]
+    fn ordinary_text_is_not_taken_for_a_mark() {
+        let plain = Tokenizer::tokenize("テキスト", Engine::MvMz);
+        for answer in [
+            "Press ⟦A⟧",
+            "⟦Phoenix⟧",
+            "⟦Save⟧",
+            "pH 7",
+            "graph_1",
+            "[1] [%1] 【0】",
+            "Ph.D.",
+        ] {
+            assert_eq!(plain.restore(answer).unwrap(), answer);
+        }
+    }
+
+    #[test]
+    fn marks_written_in_the_game_itself_are_kept() {
+        let named = Tokenizer::tokenize("⟦謎⟧の扉", Engine::MvMz);
+        assert_eq!(named.restore("Door of ⟦謎⟧").unwrap(), "Door of ⟦謎⟧");
+
+        let literal = Tokenizer::tokenize("コード⟦ph_7⟧", Engine::MvMz);
+        assert_eq!(literal.restore("Code ⟦ph_7⟧").unwrap(), "Code ⟦ph_7⟧");
+        assert!(literal.restore("Code ⟦ph_8⟧").is_err());
+
+        // Our own numbers never meet the ones of the game.
+        let both = Tokenizer::tokenize(r"⟦ph_0⟧と\V[1]", Engine::MvMz);
+        assert_eq!(both.map.len(), 1);
+        let answer = both.text.replace('と', " and ");
+        assert_eq!(both.restore(&answer).unwrap(), r"⟦ph_0⟧ and \V[1]");
+    }
+
+    #[test]
+    fn wolf_codes_and_face_prefix_are_not_marks() {
+        let source = "@1\n「\\cself[8]」を\\r[魔法,まほう]で失った。";
+        for engine in [Engine::Wolf, Engine::WolfMessage] {
+            let tokenized = Tokenizer::tokenize(source, engine);
+            assert_eq!(tokenized.restore(&tokenized.text).unwrap(), source);
+            let invented = format!("{} ⟦ph_N⟧", tokenized.text);
+            assert!(tokenized.restore(&invented).is_err());
+        }
     }
 }

@@ -22,6 +22,7 @@ import { qaApi } from "@/lib/api/qa";
 function errorIcon(error: QaErrorType) {
   switch (error.type) {
     case "missing_placeholder":
+    case "unknown_placeholder":
     case "misplaced_face_prefix":
       return <AlertTriangle className="h-3 w-3 text-red-400 shrink-0" />;
     case "empty_translation":
@@ -78,6 +79,10 @@ function errorLabel(
   switch (error.type) {
     case "missing_placeholder":
       return t("qaPanel.errors.missing_placeholder", {
+        name: error.placeholder,
+      });
+    case "unknown_placeholder":
+      return t("qaPanel.errors.unknown_placeholder", {
         name: error.placeholder,
       });
     case "misplaced_face_prefix":

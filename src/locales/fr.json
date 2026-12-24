@@ -244,6 +244,7 @@
     "empty": "Traduction vide",
     "qaError": {
       "missing_placeholder": "Code manquant",
+      "unknown_placeholder": "Marque technique",
       "misplaced_face_prefix": "Préfixe de visage",
       "missing_format_specifier": "Valeur manquante",
       "line_too_long": "Ligne trop longue",
@@ -351,6 +352,7 @@
     "exportError": "Échec de l'export : {{error}}",
     "errors": {
       "missing_placeholder": "Placeholder manquant : {{name}}",
+      "unknown_placeholder": "Marque technique restée dans la traduction : {{name}}",
       "misplaced_face_prefix": {
         "missing": "Préfixe de visage {{expected}} absent du début du message",
         "moved": "Préfixe de visage {{expected}} déplacé : il doit ouvrir le message",
@@ -805,6 +807,7 @@
       "unchanged_source": "identique à la source",
       "source_script_remaining": "langue source restante",
       "missing_placeholder": "placeholder manquant",
+      "unknown_placeholder": "marque technique restée",
       "misplaced_face_prefix": "préfixe de visage",
       "suspicious_expansion": "expansion suspecte",
       "inconsistent_repeated_source": "traductions incohérentes",

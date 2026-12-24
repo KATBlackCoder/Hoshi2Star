@@ -17,7 +17,11 @@ Source : "Vous avez \V[12] pièces et \N[1] vous attend."
 
 Si ⟦ph_0⟧ ou ⟦ph_1⟧ absent de la réponse → REJET, retry.
 Si ⟦ph_0⟧ dupliqué → REJET, retry.
+Si une marque non envoyée apparaît (⟦ph_7⟧, ou ⟦ph_N⟧ recopié de la consigne) → REJET, retry.
 ```
+
+Une marque absente de la source est aussi une erreur QA critique (`unknown_placeholder`) et n'entre pas dans la TM. Règle
+unique : `llm/tokenizer.rs::unknown_marks`. Un texte du jeu entre `⟦ ⟧` (`⟦謎⟧`), ou une marque déjà dans la source, est accepté.
 
 ---
 

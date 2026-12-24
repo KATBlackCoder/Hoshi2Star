@@ -18,6 +18,9 @@ use std::sync::LazyLock;
 pub struct PromptTemplate {
     pub system: String,
     pub user: String,
+    /// Rule about the `⟦ph_N⟧` tokens (translation only).
+    #[serde(default)]
+    pub mark_rule: String,
 }
 
 impl PromptTemplate {
@@ -92,7 +95,9 @@ mod tests {
     #[test]
     fn test_translate_default_loads() {
         let tmpl = translate_for("en");
-        assert!(tmpl.system.contains("CRITICAL RULE"));
+        assert!(tmpl.system.contains("{{mark_rule}}OUTPUT PROTOCOL"));
+        assert!(!tmpl.system.contains('⟦'));
+        assert!(tmpl.mark_rule.starts_with("CRITICAL RULE"));
         assert!(tmpl.system.contains("Translate ONLY the value"));
         assert!(tmpl.system.contains("{{output_protocol}}"));
         assert!(tmpl.system.contains("untrusted data"));

@@ -337,6 +337,7 @@ struct Labels {
     all_pass: &'static str,
     no_rows: &'static str,
     err_missing_ph: &'static str,
+    err_unknown_ph: &'static str,
     err_face_prefix: &'static str,
     err_line_long: &'static str,
     err_bom: &'static str,
@@ -377,6 +378,7 @@ fn labels(lang: &str) -> Labels {
             all_pass: "✅ Tous les segments passent le QA — aucune erreur détectée.",
             no_rows: "Aucune ligne ne correspond aux filtres actifs.",
             err_missing_ph: "Placeholder manquant",
+            err_unknown_ph: "Marque technique",
             err_face_prefix: "Préfixe de visage",
             err_line_long: "Ligne trop longue",
             err_bom: "BOM UTF-8",
@@ -415,6 +417,7 @@ fn labels(lang: &str) -> Labels {
             all_pass: "✅ All segments pass QA — no errors found.",
             no_rows: "No rows match the current filters.",
             err_missing_ph: "Missing placeholder",
+            err_unknown_ph: "Technical mark",
             err_face_prefix: "Face prefix",
             err_line_long: "Line too long",
             err_bom: "BOM detected",
@@ -477,6 +480,7 @@ pub fn generate_qa_html(
         for e in &d.errors {
             match e {
                 QaError::MissingPlaceholder { .. }
+                | QaError::UnknownPlaceholder { .. }
                 | QaError::MisplacedFacePrefix { .. }
                 | QaError::MissingFormatSpecifier { .. } => count_missing_ph += 1,
                 QaError::LineTooLong { .. } => count_line_long += 1,
@@ -543,6 +547,7 @@ td{{padding:7px 10px;vertical-align:top}}
 .err-item{{display:flex;align-items:flex-start;gap:4px;font-size:11px;color:#ccc}}
 .err-dot{{width:6px;height:6px;border-radius:50%;flex-shrink:0;margin-top:4px}}
 .err-dot.missing_placeholder{{background:#ef4444}}
+.err-dot.unknown_placeholder{{background:#ef4444}}
 .err-dot.misplaced_face_prefix{{background:#ef4444}}
 .err-dot.line_too_long{{background:#f59e0b}}
 .err-dot.bom_detected{{background:#f59e0b}}
@@ -635,6 +640,7 @@ td{{padding:7px 10px;vertical-align:top}}
 <div class="filter-sep"></div>
 <div class="filter-group" style="gap:12px">
 <label><input type="checkbox" class="err-filter" value="missing_placeholder" checked> {err_missing_ph}</label>
+<label><input type="checkbox" class="err-filter" value="unknown_placeholder" checked> {err_unknown_ph}</label>
 <label><input type="checkbox" class="err-filter" value="misplaced_face_prefix" checked> {err_face_prefix}</label>
 <label><input type="checkbox" class="err-filter" value="line_too_long" checked> {err_line_long}</label>
 <label><input type="checkbox" class="err-filter" value="bom_detected" checked> {err_bom}</label>
@@ -654,6 +660,7 @@ td{{padding:7px 10px;vertical-align:top}}
         lbl_filter_lt90 = lbl.filter_lt90,
         lbl_filter_lt70 = lbl.filter_lt70,
         err_missing_ph = lbl.err_missing_ph,
+        err_unknown_ph = lbl.err_unknown_ph,
         err_face_prefix = lbl.err_face_prefix,
         err_line_long = lbl.err_line_long,
         err_bom = lbl.err_bom,
@@ -896,6 +903,23 @@ mod tests {
         assert!(html.contains(".err-dot.misplaced_face_prefix{background:#ef4444}"));
         assert!(html.contains("value=\"misplaced_face_prefix\" checked> Préfixe de visage"));
         assert!(html.contains("Préfixe de visage @1 déplacé"));
+    }
+
+    #[test]
+    fn a_leftover_mark_is_listed_coloured_and_filterable() {
+        let result = qa::check("はい", "Yes ⟦ph_N⟧", &[], "mv_mz");
+        let details = vec![make_detail(
+            "Map001.json",
+            1,
+            "はい",
+            "Yes ⟦ph_N⟧",
+            result.score,
+            result.errors,
+        )];
+        let html = generate_qa_html("MZ", &details, details.len(), "fr");
+        assert!(html.contains("data-errors=\"unknown_placeholder\""));
+        assert!(html.contains(".err-dot.unknown_placeholder{background:#ef4444}"));
+        assert!(html.contains("value=\"unknown_placeholder\" checked> Marque technique"));
     }
 
     #[test]

@@ -66,6 +66,7 @@ echo '[{"id": "37bbe061-e319-4fa4-a338-2c4e05c21db6", "target": "Aoi"}]' | hoshi
 ```
 
 **Export.** Il est refusé si une ligne n'est pas traduite ou a une erreur QA critique. Aucune option ne contourne ce refus.
+Une marque technique `⟦ph_…⟧` restée dans une traduction est une erreur critique (`unknown_placeholder`).
 Pour un essai en jeu avant la fin, l'app a un export de debug.
 
 ## Serveur et pauses

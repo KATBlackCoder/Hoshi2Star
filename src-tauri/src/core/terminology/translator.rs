@@ -11,6 +11,7 @@ use super::{Result, TerminologyError};
 use crate::domain::types::ResourceProfile;
 use crate::llm::prompts::{lang_code_to_name, terminology_for};
 use crate::llm::provider::{LlmError, LlmProvider};
+use crate::llm::tokenizer::unknown_marks;
 
 const MAX_SELECTED_TERMS: usize = 500;
 
@@ -413,6 +414,11 @@ fn validate_response(
                 "terminology response copied Japanese source text".to_string(),
             ));
         }
+        if !unknown_marks(&candidate.canonical_text, target).is_empty() {
+            return Err(TerminologyError::InvalidInput(
+                "terminology response contains a technical placeholder token".to_string(),
+            ));
+        }
         validated.push(ValidatedTerm {
             id: term.id,
             target: target.to_string(),
@@ -593,6 +599,11 @@ mod tests {
             format!(
                 r#"[{{"id":"unknown","target":"Hero","confidence":0.9}},{{"id":"{}","target":"Run","confidence":0.9}}]"#,
                 ids[1]
+            ),
+            // A technical mark the source does not have.
+            format!(
+                r#"[{{"id":"{}","target":"Hero ⟦ph_N⟧","confidence":0.9}},{{"id":"{}","target":"Run","confidence":0.9}}]"#,
+                ids[0], ids[1]
             ),
         ] {
             let provider = MockProvider {

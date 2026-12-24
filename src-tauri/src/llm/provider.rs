@@ -610,6 +610,8 @@ impl LlmProvider for OpenAiCompatibleProvider {
              Reuse each numeric `id` exactly once. Do not add, omit, duplicate, or reorder IDs.\n\
              Output no JSON, explanation, heading, code fence, blank translation, or reference text."
         };
+        let has_marks = segments.iter().any(|text| text.contains("⟦ph_"));
+        let mark_rule = if has_marks { &tmpl.mark_rule } else { "" };
         let system_prompt = tmpl.render(
             &tmpl.system,
             &[
@@ -621,6 +623,7 @@ impl LlmProvider for OpenAiCompatibleProvider {
                     "target_lang",
                     crate::llm::prompts::lang_code_to_name(&context.target_lang),
                 ),
+                ("mark_rule", mark_rule),
                 ("output_protocol", output_protocol),
                 ("terminology", &terminology_hint),
             ],
@@ -1689,25 +1692,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_system_prompt_contains_placeholder_instruction() {
-        let server = MockServer::start();
-        // The mock only matches if the request body contains "CRITICAL RULE".
-        // If the system prompt omits it, the mock won't fire and the call fails.
-        let m = server.mock(|when, then| {
-            when.method(POST)
-                .path("/v1/chat/completions")
-                .body_contains("CRITICAL RULE");
-            then.status(200).json_body(json!({
-                "choices": [{ "message": { "role": "assistant", "content": "[1] Hero" } }]
-            }));
-        });
-        let provider = make_provider(&server);
-        let result = provider
-            .translate(vec!["主人公".to_string()], ctx())
-            .await
-            .expect("translate must succeed");
-        m.assert(); // verifies the mock was hit exactly once
-        assert_eq!(result, vec!["Hero"]);
+    async fn the_mark_rule_is_sent_only_with_marks_to_keep() {
+        for (text, answer, expected) in [
+            ("⟦ph_0⟧枚", "⟦ph_0⟧ coins", true),
+            ("主人公", "Hero", false),
+        ] {
+            let server = MockServer::start();
+            let rule: fn(&HttpMockRequest) -> bool = if expected {
+                cites_a_mark
+            } else {
+                |request| !cites_a_mark(request)
+            };
+            let m = server.mock(|when, then| {
+                when.method(POST).path("/v1/chat/completions").matches(rule);
+                then.status(200).json_body(json!({
+                    "choices": [{ "message": {
+                        "role": "assistant",
+                        "content": format!("[1] {answer}")
+                    } }]
+                }));
+            });
+            let result = make_provider(&server)
+                .translate(vec![text.to_string()], ctx())
+                .await
+                .expect("translate must succeed");
+            m.assert();
+            assert_eq!(result, vec![answer]);
+        }
+    }
+
+    /// The system prompt holds the rule and its `⟦ph_N⟧` example, and nothing
+    /// is left of the template.
+    fn cites_a_mark(request: &HttpMockRequest) -> bool {
+        let body = request.body.as_deref().unwrap_or_default();
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        assert!(!system.contains("{{"), "{system}");
+        let rule = system.contains("CRITICAL RULE");
+        assert_eq!(rule, system.contains("⟦ph_N⟧"), "{system}");
+        rule
     }
 
     #[tokio::test]

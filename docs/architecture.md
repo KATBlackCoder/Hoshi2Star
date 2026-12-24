@@ -120,7 +120,7 @@ mise en page.
 |---|---|
 | `pipeline.rs` | Orchestration par lots : dédoublonnage, TM, jetons, contexte, appel, restauration, QA, écriture, événements, pauses. |
 | `provider.rs` | Trait `LlmProvider` et `OpenAiCompatibleProvider` (Ollama et API compatibles). |
-| `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). |
+| `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). `unknown_marks` : règle unique des marques inventées par le modèle, pour la réception, la QA et la TM. |
 | `gateway.rs` | Délais dépassés (HTTP 524) : taille de lot qui passe, panne après trois lignes ou termes seuls. |
 | `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai segment par segment si la QA sémantique refuse. |
 | `batch.rs`, `progress.rs`, `prompts.rs` | Lots et dédoublonnage ; événements `h2s://llm/*` (`RunEvent`, trait `RunEvents` : le pipeline ne connaît pas Tauri) ; gabarits (`src-tauri/prompts/`). |
@@ -200,7 +200,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 |---|---|
 | Nouvelle commande IPC | Fonction dans `commands/<domaine>.rs` → ajout à l'unique `generate_handler!` de `lib.rs` → types dans `domain/types.rs` et `src/lib/types.ts` → fonction dans `src/lib/api/<domaine>.ts`. Jamais d'`invoke` ailleurs. |
 | Nouvel événement back → front | `app.emit("h2s://<domaine>/<action>")` → nom dans `src/lib/events.ts` → `useTauriEvent`. |
-| Nouvelle règle QA | Variante de `QaError` et score dans `core/qa.rs` ; vérifier `core/report.rs` et `QAPanel`. |
+| Nouvelle règle QA | Variante de `QaError` et score dans `core/qa.rs` ; vérifier `core/report.rs`, `src/lib/types.ts`, `QAPanel` et les trois listes de `src/locales/` (`qaPanel.errors`, `llmRun.qaTypes`, `pilot.qaError`). |
 | Mise en page d'un seul moteur | Son adaptateur seulement : `engines/<moteur>/layout/fit.rs` et `text.rs`. `core/text_fit/` est commun (ADR-009). |
 | Nouveau moteur | `engines/detector.rs` (variante, `db_str`, `from_db_str`, détection) et `engines/<moteur>/` ; puis les `match` exhaustifs sur `Engine` (`commands/project.rs`, `commands/text_fit.rs` `FitEngine`, `core/text_fit/settings.rs` `engine_fit`, `engines/terminology.rs`, `llm/context/mod.rs`, export) ; mise en page : `TokenRules` → `XxxTextBox` (`TextBox` + `FitAdapter`) ; capacités front dans `src/lib/engine.ts`. Le compilateur signale chaque `match` oublié (ADR-006). |
 | Capacité d'un moteur dans l'interface | Un prédicat dans `src/lib/engine.ts` (et son test), pas de `engine === "…"` dans les composants. |

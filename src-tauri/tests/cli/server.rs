@@ -31,6 +31,8 @@ struct Shared {
     sources: Mutex<Vec<String>>,
     /// Answers imposed by a test, by source text.
     answers: Mutex<HashMap<String, String>>,
+    /// The same, for the next request only.
+    next_answers: Mutex<HashMap<String, String>>,
     status: Mutex<Option<StatusRule>>,
     delay_ms: AtomicU64,
 }
@@ -48,6 +50,7 @@ impl MockServer {
             calls: Mutex::default(),
             sources: Mutex::default(),
             answers: Mutex::default(),
+            next_answers: Mutex::default(),
             status: Mutex::default(),
             delay_ms: AtomicU64::new(0),
         });
@@ -73,6 +76,15 @@ impl MockServer {
     pub fn answer(&self, source: &str, target: &str) {
         self.shared
             .answers
+            .lock()
+            .unwrap()
+            .insert(source.to_string(), target.to_string());
+    }
+
+    /// Impose the translation of one source text the next time it is asked.
+    pub fn answer_once(&self, source: &str, target: &str) {
+        self.shared
+            .next_answers
             .lock()
             .unwrap()
             .insert(source.to_string(), target.to_string());
@@ -205,6 +217,9 @@ fn chat(request: &Value, authorization: Option<String>, shared: &Shared) -> (u16
 fn translate(source: &str, shared: &Shared) -> String {
     static KEPT: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"⟦[^⟧]*⟧|%\d+").unwrap());
+    if let Some(answer) = shared.next_answers.lock().unwrap().remove(source) {
+        return answer;
+    }
     if let Some(answer) = shared.answers.lock().unwrap().get(source) {
         return answer.clone();
     }

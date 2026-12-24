@@ -22,6 +22,11 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 - Explain, in French and in English, that the app must be updated when the database comes from a newer, incompatible version.
 
 ### Fixed
+- Fix a technical mark invented by the model (`⟦ph_N⟧`, `⟦ph_7⟧`…) being saved as a good translation, with a QA score of 100, and reaching the game. An answer holding a mark the source does not have is now refused and asked again; if every attempt has one, the line stays untranslated. This applies to the app, to `hoshi2star-cli`, to A/B comparisons and to glossary terms.
+  - A mark already saved, typed by hand or imported is a new critical QA error, "Technical mark left in the translation", which blocks the export.
+  - Such a translation no longer enters the translation memory, and an older one is no longer suggested or reused.
+  - The rule about marks is sent to the model only when the batch holds some.
+- Fix a game text that already holds `⟦ph_0⟧` next to an escape code never being translated.
 - Fix a model picked automatically in the settings being able to replace one chosen while the list was loading.
 - Fix 0 minutes of rest being replaced by 3 in "Translate all".
 - Fix a translation that could not start ending without any message.

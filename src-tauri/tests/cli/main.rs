@@ -6,6 +6,7 @@ mod base;
 mod display;
 mod edit;
 mod glossary;
+mod marks;
 mod server;
 #[cfg(target_os = "linux")]
 mod stop;

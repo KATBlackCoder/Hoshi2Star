@@ -161,3 +161,40 @@ describe("QAPanel — Wolf face prefix (plan FP)", () => {
     },
   );
 });
+
+describe("QAPanel — technical mark left in the target (plan MI)", () => {
+  it("names the mark, in red", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "get_qa_report") {
+        return {
+          totalSegments: 1,
+          okCount: 0,
+          errorCount: 1,
+          criticalCount: 1,
+          errorsByType: { unknown_placeholder: 1 },
+        };
+      }
+      if (cmd === "qa_check_segment") {
+        return {
+          score: 75,
+          errors: [{ type: "unknown_placeholder", placeholder: "⟦ph_N⟧" }],
+        };
+      }
+      throw new Error(`unexpected command: ${cmd}`);
+    });
+    useEditorStore.setState({
+      activeSegmentSourceText: "セーブしますか？",
+      activeSegmentTargetText: "Save? ⟦ph_N⟧",
+    });
+    renderWithQuery(<QAPanel />);
+
+    const label = await screen.findByText(
+      i18n.t("qaPanel.errors.unknown_placeholder", { name: "⟦ph_N⟧" }),
+    );
+    expect(label.textContent).toContain("⟦ph_N⟧");
+    expect(label.textContent).not.toContain("qaPanel");
+    expect(label.parentElement?.querySelector("svg")).toHaveClass(
+      "text-red-400",
+    );
+  });
+});

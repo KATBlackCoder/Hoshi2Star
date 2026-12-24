@@ -10,6 +10,7 @@
 //! shared across all projects. `engine` and `lang_pair` columns allow
 //! scoped queries while preserving cross-project fuzzy potential (F3).
 
+use crate::llm::tokenizer::unknown_marks;
 use crate::utils::text::escape_xml;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -107,7 +108,14 @@ pub fn similarity_score(a: &str, b: &str) -> f32 {
 // Database operations
 // ---------------------------------------------------------------------------
 
-/// Insert (or update) a TM entry.
+/// `false` for a translation holding a technical mark `⟦ph_…⟧` its source does
+/// not have: it never enters the memory, nor comes out of it (older entries).
+pub fn is_reusable(source_text: &str, target_text: &str) -> bool {
+    unknown_marks(source_text, target_text).is_empty()
+}
+
+/// Insert (or update) a TM entry. Nothing is written when the translation is
+/// not [reusable](is_reusable).
 ///
 /// Upserts on the unique `(source_hash, lang_pair)` key so that re-saving a
 /// segment updates the target text in place (same row `id`) without creating
@@ -120,6 +128,9 @@ pub async fn insert(
     lang_pair: &str,
     db: &SqlitePool,
 ) -> Result<(), sqlx::Error> {
+    if !is_reusable(source_text, target_text) {
+        return Ok(());
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let source_hash = hash_source(source_text);
 
@@ -155,6 +166,9 @@ pub async fn insert_if_absent(
     lang_pair: &str,
     db: &SqlitePool,
 ) -> Result<(), sqlx::Error> {
+    if !is_reusable(source_text, target_text) {
+        return Ok(());
+    }
     sqlx::query(
         "INSERT INTO tm_entries \
              (id, source_hash, source_text, target_text, engine, lang_pair, confidence) \
@@ -204,7 +218,7 @@ pub async fn lookup_fuzzy(
         .filter_map(|entry| {
             let normalised_entry = entry.source_text.trim().to_lowercase();
             let score = similarity_score(&normalised_query, &normalised_entry);
-            if score >= threshold {
+            if score >= threshold && is_reusable(&entry.source_text, &entry.target_text) {
                 let match_type = if (score - 1.0_f32).abs() < f32::EPSILON {
                     "exact".to_string()
                 } else {
@@ -664,6 +678,41 @@ mod tests {
             .expect("fuzzy lookup");
 
         assert!(results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_translation_with_a_mark_never_enters_nor_leaves_the_tm() {
+        let (db, _file) = test_db().await;
+        insert("はい", "Yes", "mv_mz", "ja-en", &db).await.unwrap();
+
+        insert("はい", "Yes ⟦ph_N⟧", "mv_mz", "ja-en", &db)
+            .await
+            .unwrap();
+        insert_if_absent("いいえ", "No ⟦ph_0⟧", "mv_mz", "ja-en", &db)
+            .await
+            .unwrap();
+        // Saved by a version before plan MI.
+        sqlx::query(
+            "INSERT INTO tm_entries \
+             (id, source_hash, source_text, target_text, engine, lang_pair, confidence) \
+             VALUES ('old', 'h', 'はいは', 'Yes ⟦ph_1⟧', 'mv_mz', 'ja-en', 1.0)",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+
+        let found = lookup_fuzzy("はい", "ja-en", 0.1, 10, &db).await.unwrap();
+        let targets: Vec<_> = found.iter().map(|s| s.entry.target_text.as_str()).collect();
+        assert_eq!(targets, ["Yes"]);
+
+        // Text of the game itself is kept.
+        insert("⟦ph_7⟧", "Code ⟦ph_7⟧", "mv_mz", "ja-en", &db)
+            .await
+            .unwrap();
+        assert!(lookup_exact(&hash_source("⟦ph_7⟧"), "ja-en", &db)
+            .await
+            .unwrap()
+            .is_some());
     }
 
     #[test]

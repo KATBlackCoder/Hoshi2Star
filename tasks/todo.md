@@ -1,5 +1,22 @@
 # Tasks — Hoshi2Star
 
+## Plan — MI : marques inventées par le modèle (2026-12-24, Claude, session cloud) — approuvé par l'utilisateur (« Lance la correction »)
+
+**Défaut (CL-10).** `セーブしますか？` → `Save? ⟦ph_N⟧` : enregistré traduit, score 100. Rien n'arrête la marque avant le jeu.
+
+**Règle unique.** Une marque est *inconnue* si elle est dans la traduction et pas dans la source. `llm/tokenizer.rs::unknown_marks`
+sert à la réception, à la QA et à la TM. Un texte `⟦…⟧` qui n'est pas une marque (`⟦謎⟧`) n'est jamais concerné.
+
+- [x] **MI-1** Réception : `Tokenized::restore` refuse une marque inconnue (`UnknownPlaceholder`) → nouvel essai, puis découpe, puis échec
+  (rien d'écrit). Une source qui contient déjà `⟦ph_0⟧` ne doit pas entrer en conflit avec nos numéros.
+- [x] **MI-2** Termes du glossaire (`translator.rs::validate_response`) : même refus que les autres réponses invalides.
+- [x] **MI-3** QA : erreur critique `UnknownPlaceholder` ; score, clé, libellés fr/en, rapport HTML, types et textes de `src/`, CLI, docs.
+- [x] **MI-4** TM : ni écriture (édition, resync, pack `.h2s`), ni réutilisation (exacte, noms répétés du projet, suggestions).
+- [x] **MI-5** Consigne : règle des marques envoyée seulement si le lot en contient.
+- [x] **MI-6** Contrôles complets, docs, journal, PR (non fusionnée).
+
+Hors périmètre : `context_leak` (déjà détecté).
+
 ## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`) et essayée dans l'app le même jour ; phase 2 (CLI, CL-4 à CL-9) relue et fusionnée le 2026-12-24 (PR #46, `6ce42a5`), pas encore essayée sur un vrai jeu ; prochaine étape : CL-10
 
 **Objectif (utilisateur, 2026-12-24).** Le terminal devient l'outil principal : ouvrir un jeu, régler, préparer le

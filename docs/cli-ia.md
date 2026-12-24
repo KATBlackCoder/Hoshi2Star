@@ -48,6 +48,7 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
    - `segments <id> --critical --json` donne les lignes qui bloquent, avec leurs erreurs.
    - Corrige avec `set <id> --json`, en JSON sur l'entrée standard : `[{"id": "…", "target": "…"}]`. Garde les codes du jeu
      (`\C[1]`, `\V[2]`, `%1`) tels quels. La réponse donne le contrôle de chaque ligne.
+   - Erreur `unknown_placeholder` : une marque technique (`⟦ph_0⟧`, `⟦ph_N⟧`) est restée dans la traduction. Retire-la.
    - Lignes encore non traduites : `segments <id> --status untranslated --json`, puis `translate` ou `set`.
 8. **Exporter.** `export <id> --json`. Rends `data.zipPath`, les avertissements et ce qui reste à revoir. L'utilisateur
    extrait ce zip sur une copie du jeu et l'essaie.
