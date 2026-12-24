@@ -81,7 +81,7 @@ export function TermTranslateDialog({
         if (activeJobId.current && event.jobId !== activeJobId.current) return;
         unlisten.forEach((fn) => fn());
         activeJobId.current = null;
-        if (event.error) toast.error(event.error);
+        if (event.error) toast.error(errorMessage(event.error));
         else
           toast.success(
             t("terminology.translateDialog.done", {

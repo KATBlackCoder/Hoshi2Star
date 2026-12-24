@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { load } from "@tauri-apps/plugin-store";
+import { load, type Store } from "@tauri-apps/plugin-store";
 import i18n from "i18next";
 import { useLlmStore } from "@/stores/llm";
 import {
@@ -31,6 +31,10 @@ export interface AppSettings {
   defaultTargetLang: string;
   /** Hidden by default; exposes diagnostics that are not part of the core flow. */
   developerTools: boolean;
+  /** Automatic rest of "Translate all": minutes of work before a rest… */
+  restEveryMins: number;
+  /** …and length of a rest; 0 disables it. */
+  restMins: number;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -45,6 +49,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   defaultSourceLang: "ja",
   defaultTargetLang: "fr",
   developerTools: false,
+  restEveryMins: 20,
+  restMins: 3,
 };
 
 const STORE_FILE = "settings.json";
@@ -61,124 +67,144 @@ export function applyThemeToDom(theme: Theme) {
 // Store
 // ---------------------------------------------------------------------------
 
+/** Keys of `settings.json`, shared with the command-line tool. */
+const STORE_KEYS = {
+  providerId: "provider_id",
+  ollamaUrl: "provider_url",
+  ollamaModel: "provider_model",
+  batchSize: "batch_size",
+  resourceProfile: "resource_profile",
+  theme: "theme",
+  language: "language",
+  defaultSourceLang: "default_source_lang",
+  defaultTargetLang: "default_target_lang",
+  developerTools: "developer_tools",
+  restEveryMins: "rest_every_mins",
+  restMins: "rest_mins",
+} as const satisfies Record<Exclude<keyof AppSettings, "apiKey">, string>;
+
+type StoredField = keyof typeof STORE_KEYS;
+
+const STORED_FIELDS = Object.keys(STORE_KEYS) as StoredField[];
+
+/** A server is only meaningful as a whole: never half of two of them. */
+const SERVER_FIELDS: StoredField[] = ["providerId", "ollamaUrl", "ollamaModel"];
+
+/**
+ * The settings file as it is on disk now. The plugin keeps its own copy in
+ * memory: without `reload`, a change made by another program (the
+ * command-line tool) would be ignored, then overwritten by the next save.
+ */
+async function openStore(): Promise<Store> {
+  const store = await load(STORE_FILE, { defaults: {}, autoSave: false });
+  try {
+    await store.reload({ ignoreDefaults: true });
+  } catch {
+    // No file yet (first launch): the empty copy in memory is right.
+  }
+  return store;
+}
+
+async function readSettings(store: Store): Promise<AppSettings> {
+  // Independent reads: issued together rather than one IPC round trip
+  // after the other.
+  const [legacyUrl, legacyModel, ...values] = await Promise.all([
+    store.get<string>("ollama_url"),
+    store.get<string>("ollama_model"),
+    ...STORED_FIELDS.map((field) => store.get(STORE_KEYS[field])),
+  ]);
+  const stored = Object.fromEntries(
+    STORED_FIELDS.map((field, index) => [field, values[index]] as const).filter(
+      ([, value]) => value !== undefined && value !== null,
+    ),
+  ) as Partial<AppSettings>;
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(legacyUrl ? { ollamaUrl: legacyUrl } : {}),
+    ...(legacyModel ? { ollamaModel: legacyModel } : {}),
+    ...stored,
+    apiKey: "",
+  };
+}
+
+/** `draft` where the user changed something, `onDisk` everywhere else. */
+function mergeSettings(
+  before: AppSettings,
+  draft: AppSettings,
+  onDisk: AppSettings,
+): AppSettings {
+  const changed = (field: StoredField) => draft[field] !== before[field];
+  const serverChanged = SERVER_FIELDS.some(changed);
+  const kept = STORED_FIELDS.filter((field) =>
+    SERVER_FIELDS.includes(field) ? serverChanged : changed(field),
+  );
+  const merged: AppSettings = {
+    ...onDisk,
+    ...Object.fromEntries(kept.map((field) => [field, draft[field]])),
+  };
+  // The key was typed for the server of the draft: never send it to another.
+  const sameServer =
+    merged.providerId === draft.providerId &&
+    merged.ollamaUrl === draft.ollamaUrl;
+  return { ...merged, apiKey: sameServer ? draft.apiKey : "" };
+}
+
+/** Make `settings` effective: theme, language and LLM provider. */
+function applySettings(settings: AppSettings) {
+  applyThemeToDom(settings.theme);
+  void i18n.changeLanguage(settings.language);
+  useLlmStore.getState().setProviderConfig({
+    providerId: settings.providerId,
+    url: settings.ollamaUrl,
+    model: settings.ollamaModel,
+    apiKey: settings.apiKey.trim() || undefined,
+    batchSize: settings.batchSize,
+    resourceProfile: settings.resourceProfile,
+  });
+}
+
 interface SettingsState {
   settings: AppSettings;
   loadSettings: () => Promise<void>;
+  /** Save what `draft` changes; keep what another program changed. */
   saveSettings: (draft: AppSettings) => Promise<void>;
+  /** Remember the pauses chosen in "Translate all". */
+  saveRestPauses: (restEveryMins: number, restMins: number) => Promise<void>;
 }
 
-export const useSettingsStore = create<SettingsState>()((set) => ({
+export const useSettingsStore = create<SettingsState>()((set, get) => ({
   settings: { ...DEFAULT_SETTINGS },
 
   loadSettings: async () => {
-    const store = await load(STORE_FILE, { defaults: {}, autoSave: false });
-
-    // Independent reads: issued together rather than one IPC round trip
-    // after the other.
-    const [
-      storedProviderId,
-      providerUrl,
-      legacyOllamaUrl,
-      providerModel,
-      legacyOllamaModel,
-      storedBatchSize,
-      storedResourceProfile,
-      storedTheme,
-      storedLanguage,
-      storedSourceLang,
-      storedTargetLang,
-      storedDeveloperTools,
-    ] = await Promise.all([
-      store.get<string>("provider_id"),
-      store.get<string>("provider_url"),
-      store.get<string>("ollama_url"),
-      store.get<string>("provider_model"),
-      store.get<string>("ollama_model"),
-      store.get<number>("batch_size"),
-      store.get<string>("resource_profile"),
-      store.get<string>("theme"),
-      store.get<string>("language"),
-      store.get<string>("default_source_lang"),
-      store.get<string>("default_target_lang"),
-      store.get<boolean>("developer_tools"),
-    ]);
-
-    const providerId =
-      (storedProviderId as ProviderId | undefined) ??
-      DEFAULT_SETTINGS.providerId;
-    const ollamaUrl =
-      providerUrl ?? legacyOllamaUrl ?? DEFAULT_SETTINGS.ollamaUrl;
-    const ollamaModel =
-      providerModel ?? legacyOllamaModel ?? DEFAULT_SETTINGS.ollamaModel;
-    const batchSize = storedBatchSize ?? DEFAULT_SETTINGS.batchSize;
-    const resourceProfile =
-      (storedResourceProfile as ResourceProfile | undefined) ??
-      DEFAULT_SETTINGS.resourceProfile;
-    const theme = (storedTheme as Theme | undefined) ?? DEFAULT_SETTINGS.theme;
-    const language =
-      (storedLanguage as Language | undefined) ?? DEFAULT_SETTINGS.language;
-    const defaultSourceLang =
-      storedSourceLang ?? DEFAULT_SETTINGS.defaultSourceLang;
-    const defaultTargetLang =
-      storedTargetLang ?? DEFAULT_SETTINGS.defaultTargetLang;
-    const developerTools =
-      storedDeveloperTools ?? DEFAULT_SETTINGS.developerTools;
-
-    const loaded: AppSettings = {
-      providerId,
-      ollamaUrl,
-      ollamaModel,
-      apiKey: "",
-      batchSize,
-      resourceProfile,
-      theme,
-      language,
-      defaultSourceLang,
-      defaultTargetLang,
-      developerTools,
-    };
-
-    set({ settings: loaded });
-
-    applyThemeToDom(theme);
-    void i18n.changeLanguage(language);
-    useLlmStore.getState().setProviderConfig({
-      providerId,
-      url: ollamaUrl,
-      model: ollamaModel,
-      apiKey: undefined,
-      batchSize,
-      resourceProfile,
-    });
+    const settings = await readSettings(await openStore());
+    set({ settings });
+    applySettings(settings);
   },
 
   saveSettings: async (draft: AppSettings) => {
-    const store = await load(STORE_FILE, { defaults: {}, autoSave: false });
-
-    await store.set("provider_id", draft.providerId);
-    await store.set("provider_url", draft.ollamaUrl);
-    await store.set("provider_model", draft.ollamaModel);
-    await store.set("batch_size", draft.batchSize);
-    await store.set("resource_profile", draft.resourceProfile);
-    await store.set("theme", draft.theme);
-    await store.set("language", draft.language);
-    await store.set("default_source_lang", draft.defaultSourceLang);
-    await store.set("default_target_lang", draft.defaultTargetLang);
-    await store.set("developer_tools", draft.developerTools);
+    const store = await openStore();
+    const settings = mergeSettings(
+      get().settings,
+      draft,
+      await readSettings(store),
+    );
+    for (const field of STORED_FIELDS) {
+      await store.set(STORE_KEYS[field], settings[field]);
+    }
     await store.save();
 
-    set({ settings: { ...draft } });
+    set({ settings });
+    applySettings(settings);
+  },
 
-    applyThemeToDom(draft.theme);
-    void i18n.changeLanguage(draft.language);
-    useLlmStore.getState().setProviderConfig({
-      providerId: draft.providerId,
-      url: draft.ollamaUrl,
-      model: draft.ollamaModel,
-      apiKey: draft.apiKey.trim() || undefined,
-      batchSize: draft.batchSize,
-      resourceProfile: draft.resourceProfile,
-    });
+  saveRestPauses: async (restEveryMins, restMins) => {
+    set((state) => ({
+      settings: { ...state.settings, restEveryMins, restMins },
+    }));
+    const store = await openStore();
+    await store.set(STORE_KEYS.restEveryMins, restEveryMins);
+    await store.set(STORE_KEYS.restMins, restMins);
+    await store.save();
   },
 }));
 

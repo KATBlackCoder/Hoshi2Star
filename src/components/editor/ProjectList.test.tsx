@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { renderWithQuery } from "@/test/renderWithQuery";
 
@@ -8,6 +10,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 }));
 
 import { ProjectList } from "@/components/editor/ProjectList";
+import i18n from "@/lib/i18n";
 import { useProjectStore } from "@/stores/project";
 import type { Project, ProjectStats } from "@/lib/types";
 
@@ -67,5 +70,29 @@ describe("ProjectList — per-project stats resilience (Phase 3)", () => {
     // Only ONE stats bar in the list — p1 has none.
     expect(screen.getAllByText(/^✓ /)).toHaveLength(1);
     expect(screen.getByText("Broken")).toBeInTheDocument();
+  });
+});
+
+describe("ProjectList — deletion", () => {
+  it.each([
+    ["project_busy: another operation is running", "lockErrors.projectBusy"],
+    ["disk I/O error", "projectList.deleteError"],
+  ])("explains a refusal (%s)", async (backendError, key) => {
+    useProjectStore.setState({ projects: [makeProject("p1", "Held")] });
+    mockIPC((cmd) => {
+      if (cmd === "delete_project") throw backendError;
+      if (cmd === "get_project_stats") return STATS_P2;
+      return [];
+    });
+    const error = vi.spyOn(toast, "error");
+    renderList();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Supprimer le projet — Held" }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(error).toHaveBeenCalledWith(i18n.t(key)));
+    error.mockRestore();
   });
 });

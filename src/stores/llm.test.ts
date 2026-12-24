@@ -128,6 +128,20 @@ describe("llm store", () => {
       expect(state.error).toBe("connection refused");
     });
 
+    it("a refused launch says why and stops the timer", async () => {
+      mocks.invoke.mockRejectedValueOnce("project_busy: another operation");
+      await useLlmStore.getState().startTranslateAll("p1", 60, 0);
+      expect(handlers.size).toBe(0);
+      expect(toastCalls()).toBe(1);
+      expect(mocks.toast.error.mock.calls[0][1]).toMatchObject({
+        id: RUN_TOAST_ID,
+        description: fr.lockErrors.projectBusy,
+      });
+      const state = useLlmStore.getState();
+      expect(state.isTranslating).toBe(false);
+      expect(state.translationStartTime).toBeNull();
+    });
+
     it("a finished run shows one summary toast", async () => {
       await useLlmStore.getState().startTranslation(["a", "b"]);
       handlers.get("h2s://llm/completed")!({

@@ -12,6 +12,7 @@
     "store:allow-get",
     "store:allow-set",
     "store:allow-save",
+    "store:allow-reload",
     "updater:default",
     "process:allow-restart"
   ]

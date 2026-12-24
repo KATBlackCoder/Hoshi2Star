@@ -3,7 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { TermTranslateDialog } from "./TermTranslateDialog";
 import { terminologyApi } from "./api";
+import { toast } from "sonner";
 import i18n from "@/lib/i18n";
+import fr from "@/locales/fr.json";
 import type { ProviderConfig, TerminologyEntry } from "@/lib/types";
 
 const provider: ProviderConfig = {
@@ -144,4 +146,35 @@ it("shows its labels in the interface language", async () => {
   } finally {
     await i18n.changeLanguage("fr");
   }
+});
+
+it("explains that the project is busy", async () => {
+  let doneHandler: ((payload: Parameters<
+    Parameters<typeof terminologyApi.onTranslateDone>[0]
+  >[0]) => void) | undefined;
+  vi.spyOn(terminologyApi, "onTranslateProgress").mockResolvedValue(() => {});
+  vi.spyOn(terminologyApi, "onTranslateDone").mockImplementation(
+    async (handler) => {
+      doneHandler = handler;
+      return () => {};
+    },
+  );
+  vi.spyOn(terminologyApi, "translate").mockResolvedValue({ jobId: "job" });
+  const error = vi.spyOn(toast, "error");
+  render(
+    <TermTranslateDialog
+      open
+      entries={entries}
+      selectedIds={[]}
+      targetLanguage="en"
+      projectId="p1"
+      providerConfig={provider}
+      onOpenChange={vi.fn()}
+      onDone={vi.fn()}
+    />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Traduire" }));
+  await waitFor(() => expect(doneHandler).toBeDefined());
+  doneHandler?.({ jobId: "job", summary: null, error: "project_busy: x" });
+  expect(error).toHaveBeenCalledWith(fr.lockErrors.projectBusy);
 });

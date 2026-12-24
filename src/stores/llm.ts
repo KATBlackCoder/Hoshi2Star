@@ -298,7 +298,15 @@ export const useLlmStore = create<LlmState>()((set, get) => {
         providerConfig: get().providerConfig,
       });
     } catch (err) {
-      set({ ...idle, translationProgress: -1, error: errorMessage(err) });
+      const message = errorMessage(err);
+      get().stopTimer();
+      set({ ...idle, translationProgress: -1, error: message });
+      notifyRunError({
+        message,
+        providerUnavailable: false,
+        processed: 0,
+        total: 0,
+      });
       activeTeardown?.();
       activeTeardown = null;
     }
