@@ -24,7 +24,7 @@ path = "src/bin/hoshi2star-cli.rs"
 required-features = ["cli"]
 
 [features]
-cli = ["dep:clap", "dep:console", "dep:dialoguer", "dep:dirs", "dep:indicatif"]
+cli = ["dep:clap", "dep:console", "dep:dialoguer", "dep:dirs", "dep:indicatif", "dep:rustix"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -73,6 +73,11 @@ console = { version = "0.16", optional = true }
 dialoguer = { version = "0.12", default-features = false, optional = true }
 dirs = { version = "7", optional = true }
 indicatif = { version = "0.18", optional = true }
+
+# To forget the keys typed before a question (`tcflush`), without unsafe code.
+# Already in the dependency tree.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["termios"], optional = true }
 
 [[bench]]
 name = "terminology_analyzer"

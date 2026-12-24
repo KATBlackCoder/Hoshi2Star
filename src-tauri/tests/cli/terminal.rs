@@ -21,10 +21,12 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Start the program without a command: it shows its menu.
+    /// Start the program without a command: it shows its menu. The only folder
+    /// of its `PATH` is `bin`, so that an Ollama of this computer is not seen.
     pub fn menu(world: &World) -> Self {
         let program = format!(
-            "{} --data-dir {}",
+            "PATH={} {} --data-dir {}",
+            world.path().join("bin").display(),
             env!("CARGO_BIN_EXE_hoshi2star-cli"),
             world.data_dir().display()
         );

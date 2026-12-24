@@ -225,7 +225,16 @@ pub fn provider_error(context: &Context, message: &str) -> CliError {
     .hint(hint)
 }
 
-/// The error of `models` in plain words, for the menu.
+/// Whether an address is on this computer.
+pub fn is_local(url: &str) -> bool {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .is_some_and(|host| ["localhost", "127.0.0.1", "[::1]"].contains(&host.as_str()))
+}
+
+/// The error of `models` in plain words, for the menu. Its code is
+/// `provider_silent` when nothing answers at all.
 pub fn in_plain_words(lang: Lang, provider: &str, url: &str, error: CliError) -> CliError {
     if matches!(error.code, "missing_url" | "invalid_url") {
         return error.hint(lang.tr(
@@ -241,10 +250,8 @@ pub fn in_plain_words(lang: Lang, provider: &str, url: &str, error: CliError) ->
         .message
         .split_once(&format!("{url} : "))
         .map_or(error.message.as_str(), |(_, detail)| detail);
-    let local = reqwest::Url::parse(url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_string))
-        .is_some_and(|host| ["localhost", "127.0.0.1", "[::1]"].contains(&host.as_str()));
+    let local = is_local(url);
+    let mut code = error.code;
     let (message, action) = if ["401", "403"].iter().any(|code| detail.contains(code)) {
         (
             lang.tr(
@@ -264,12 +271,6 @@ pub fn in_plain_words(lang: Lang, provider: &str, url: &str, error: CliError) ->
         )
     } else {
         let action = match provider {
-            "ollama" if local => lang.tr(
-                "Démarre Ollama (ouvre l'application, ou lance « ollama serve » dans un autre \
-                 terminal), puis recommence.",
-                "Start Ollama (open the application, or run \"ollama serve\" in another \
-                 terminal), then try again.",
-            ),
             "lmstudio" if local => lang.tr(
                 "Ouvre LM Studio, démarre son serveur local, puis recommence.",
                 "Open LM Studio, start its local server, then try again.",
@@ -285,6 +286,7 @@ pub fn in_plain_words(lang: Lang, provider: &str, url: &str, error: CliError) ->
                 format!("The server answers with an error: {url}"),
             )
         } else {
+            code = "provider_silent";
             lang.tr(
                 format!("Le serveur ne répond pas : {url}"),
                 format!("The server does not answer: {url}"),
@@ -293,7 +295,7 @@ pub fn in_plain_words(lang: Lang, provider: &str, url: &str, error: CliError) ->
         (message, action)
     };
     let detail = lang.tr(format!("Détail : {detail}"), format!("Detail: {detail}"));
-    CliError::new(error.exit, error.code, message).hint(format!("{action}\n{detail}"))
+    CliError::new(error.exit, code, message).hint(format!("{action}\n{detail}"))
 }
 
 /// Whether `model` is one of those the server lists.
@@ -451,6 +453,9 @@ mod tests {
         assert!(refused.hint.unwrap().contains(API_KEY_VARIABLE));
         let silent = plain("connection refused");
         assert!(silent.message.contains("ne répond pas"), "{silent:?}");
-        assert!(silent.hint.unwrap().contains("Démarre Ollama"));
+        assert_eq!(silent.code, "provider_silent");
+        let error = plain("HTTP 502 Bad Gateway");
+        assert_eq!(error.code, "provider_unavailable");
+        assert!(is_local(url) && !is_local("https://pod.example/v1"));
     }
 }

@@ -69,7 +69,9 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `output.rs`, `progress.rs` | `Outcome` et `CliError`, affichés en texte ou en JSON ; couleurs, tableaux, clé masquée ; barre d'un run. |
 | `projects.rs`, `segments.rs`, `options.rs`, `glossary.rs`, `server.rs`, `quality.rs` | Une famille de commandes chacun. |
 | `run.rs` | `translate` : reçoit les `RunEvents`, tient l'état du run et l'affichage. |
-| `menu.rs` | Menu sans argument, dans un terminal : questions (dossier, langues, serveur, modèle) ; il ne fait que construire des lignes de commande. |
+| `menu.rs` | Menu sans argument, dans un terminal : questions (dossier, langues, nombre de lignes) ; il ne fait que construire des lignes de commande. |
+| `menu/setup.rs` | Serveur et modèle choisis dans le menu : premier lancement, « Réglages », « Tout faire ». |
+| `ollama.rs` | Ollama dans le menu : trouvé ou non, comment l'installer ou le démarrer, téléchargement d'un modèle avec sa barre. |
 | `guided.rs` | « Tout faire » du menu : ordre des commandes d'un jeu entier, décidé sur les données qu'elles rendent. Sans question ni terminal (trait `Steps`). |
 | `signals.rs` | Ctrl+C, SIGTERM, terminal fermé : arrêt propre pour la commande qui écoute, arrêt immédiat pour les autres. |
 
@@ -121,6 +123,7 @@ mise en page.
 |---|---|
 | `pipeline.rs` | Orchestration par lots : dédoublonnage, TM, jetons, contexte, appel, restauration, QA, écriture, événements, pauses. |
 | `provider.rs` | Trait `LlmProvider` et `OpenAiCompatibleProvider` (Ollama et API compatibles). |
+| `ollama.rs` | Propre à Ollama : télécharger un modèle (`/api/pull`), modèles conseillés et leur taille. |
 | `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). `unknown_marks` : règle unique des marques inventées par le modèle, pour la réception, la QA et la TM. |
 | `gateway.rs` | Délais dépassés (HTTP 524) : taille de lot qui passe, panne après trois lignes ou termes seuls. |
 | `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai segment par segment si la QA sémantique refuse. |

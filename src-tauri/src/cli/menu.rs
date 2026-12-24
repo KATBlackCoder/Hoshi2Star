@@ -1,6 +1,9 @@
 //! The menu shown without a command, in a real terminal: a project, then an
 //! action. It only builds command lines: every action is a command, and the
-//! order of those of a whole game is in `guided`.
+//! order of those of a whole game is in `guided`. The server and its model
+//! are chosen in `setup`.
+
+mod setup;
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -9,13 +12,11 @@ use dialoguer::theme::{ColorfulTheme, SimpleTheme, Theme};
 use dialoguer::{Input, Select};
 use serde_json::Value;
 
-use crate::cli::guided::{self, Reply, Steps};
-use crate::cli::output::{exit, printable, Block, CliError, CommandResult, Lang, Mark};
-use crate::cli::{projects, server, signals, Context, API_KEY_VARIABLE};
+use crate::cli::guided::{self, Amount, Reply, Steps};
+use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark};
+use crate::cli::{projects, signals, Context};
 use crate::commands::project::list_projects_core;
-use crate::core::settings::{
-    is_plain_server_url, provider_preset, Settings, GAME_LANGUAGES, PROVIDER_PRESETS,
-};
+use crate::core::settings::GAME_LANGUAGES;
 
 type Answer<T> = Result<Option<T>, dialoguer::Error>;
 /// Runs a command line, without printing its answer.
@@ -75,6 +76,19 @@ fn without_next((name, mut result): Named) -> Named {
     (name, result)
 }
 
+/// Forget what was typed while a command was running: a key pressed out of
+/// impatience must not answer the next question.
+#[cfg(unix)]
+fn forget_typed_keys() {
+    use rustix::termios::{tcflush, QueueSelector};
+    // Without a terminal to read, there is no question either.
+    let _ = tcflush(std::io::stdin(), QueueSelector::IFlush);
+}
+
+/// Windows has no safe call for it without another dependency.
+#[cfg(not(unix))]
+fn forget_typed_keys() {}
+
 /// The languages to choose from: `usual` is always one of them.
 fn languages(usual: &str, without: Option<&str>) -> Vec<(String, String)> {
     let mut languages: Vec<(String, String)> = GAME_LANGUAGES
@@ -129,14 +143,45 @@ impl Steps for Menu<'_> {
         self.context.ui.notice_block(block);
     }
 
-    fn confirm(&self, question: String) -> Result<bool, dialoguer::Error> {
-        self.yes_or_no(question, true)
+    fn server_ready(&self) -> Result<Result<(), u8>, dialoguer::Error> {
+        let leave = self.context.lang().tr("Retour", "Back");
+        Menu::server_ready(self, &leave)
+    }
+
+    fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error> {
+        let lang = self.context.lang();
+        let lines = [
+            lang.tr("Tout traduire directement", "Translate everything now"),
+            lang.tr("Choisir un nombre…", "Choose a number…"),
+            if again {
+                lang.tr("S'arrêter là", "Stop here")
+            } else {
+                lang.tr("Retour", "Back")
+            },
+        ];
+        let count = lang.lines(usize::try_from(left).unwrap_or(0));
+        let question = lang.tr(
+            format!("{count} à traduire. Combien ?"),
+            format!("{count} to translate. How many?"),
+        );
+        loop {
+            match self.choose(question.clone(), &lines, 0)? {
+                Some(0) => return Ok(Some(Amount::Everything)),
+                Some(1) => {
+                    if let Some(amount) = self.typed_amount(left)? {
+                        return Ok(Some(amount));
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
     }
 }
 
 impl Menu<'_> {
     /// The index of the chosen line; none with Esc or q.
     fn choose(&self, prompt: String, lines: &[String], default: usize) -> Answer<usize> {
+        forget_typed_keys();
         Select::with_theme(self.theme.as_ref())
             .with_prompt(prompt)
             .items(lines)
@@ -155,11 +200,56 @@ impl Menu<'_> {
 
     /// A typed text, empty to go back.
     fn typed(&self, prompt: String) -> Result<String, dialoguer::Error> {
+        forget_typed_keys();
         let typed: String = Input::with_theme(self.theme.as_ref())
             .with_prompt(prompt)
             .allow_empty(true)
             .interact_text()?;
         Ok(typed.trim().to_string())
+    }
+
+    /// A number of lines among the `left`, or none to go back.
+    fn typed_amount(&self, left: i64) -> Answer<Amount> {
+        let lang = self.context.lang();
+        loop {
+            let typed = self.typed(lang.tr(
+                "Combien de lignes ? (vide : retour)",
+                "How many lines? (empty: back)",
+            ))?;
+            if typed.is_empty() {
+                return Ok(None);
+            }
+            if let Some(amount) = Amount::read(&typed, left) {
+                return Ok(Some(amount));
+            }
+            self.say_line(
+                Mark::Fail,
+                lang.tr(
+                    "Il faut un nombre entier, à partir de 1. Par exemple : 50.",
+                    "It must be a whole number, from 1. For example: 50.",
+                ),
+            );
+        }
+    }
+
+    /// Translate a number of lines, asked first. Nothing else is done.
+    fn translate_some(&self, id: &str) -> Result<u8, dialoguer::Error> {
+        let left = match self.ask(&["status", id]) {
+            Ok(status) => guided::left(&status.data),
+            Err(error) => return Ok(self.print((None, Err(error)))),
+        };
+        // With nothing left, the command says so.
+        let amount = if left > 0 {
+            let Some(amount) = self.typed_amount(left)? else {
+                return Ok(exit::OK);
+            };
+            amount
+        } else {
+            Amount::Everything
+        };
+        let limit = amount.limit();
+        let args = [&["translate", id], &guided::texts(&limit)[..]].concat();
+        Ok(self.print(self.command(&args)))
     }
 
     fn command(&self, args: &[&str]) -> Named {
@@ -181,6 +271,9 @@ impl Menu<'_> {
     fn projects(&self) -> Result<u8, dialoguer::Error> {
         let lang = self.context.lang();
         let mut code = exit::OK;
+        if self.known_projects().is_ok_and(|known| known.is_empty()) {
+            self.first_steps()?;
+        }
         loop {
             let projects = match self.known_projects() {
                 Ok(projects) => projects,
@@ -312,136 +405,6 @@ impl Menu<'_> {
         )
     }
 
-    /// Show the settings, then choose a server and one of its models. Nothing
-    /// is written before the last answer.
-    fn settings(&self) -> Result<u8, dialoguer::Error> {
-        let lang = self.context.lang();
-        let code = self.print(without_next(self.command(&["config"])));
-        let settings = match self.context.settings() {
-            Ok(settings) if code == exit::OK => settings,
-            _ => return Ok(code),
-        };
-
-        let mut lines: Vec<String> = PROVIDER_PRESETS
-            .iter()
-            .map(|preset| provider_name(lang, preset.id))
-            .collect();
-        lines.push(lang.tr("Ne rien changer", "Change nothing"));
-        let current = PROVIDER_PRESETS
-            .iter()
-            .position(|preset| preset.id == settings.provider_id);
-        let prompt = lang.tr("Quel serveur ?", "Which server?");
-        let chosen = self.choose(prompt, &lines, current.unwrap_or(0))?;
-        let Some(preset) = chosen.and_then(|chosen| PROVIDER_PRESETS.get(chosen)) else {
-            return Ok(exit::OK);
-        };
-        let Some(url) = self.address(preset.id, &settings)? else {
-            return self.unchanged(exit::OK);
-        };
-        let answer = self.ask(&["models", "--provider", preset.id, "--url", &url]);
-        let models: Vec<String> = match answer {
-            Ok(outcome) => {
-                serde_json::from_value(outcome.data["models"].clone()).unwrap_or_default()
-            }
-            Err(error) => {
-                let error = server::in_plain_words(lang, preset.id, &url, error);
-                guided::say_error(self, &error);
-                return self.unchanged(error.exit);
-            }
-        };
-        if models.is_empty() {
-            self.say_line(
-                Mark::Warn,
-                lang.tr(
-                    "Le serveur répond, mais n'a aucun modèle : installe ou charge un modèle \
-                     d'abord.",
-                    "The server answers, but has no model: install or load a model first.",
-                ),
-            );
-            return self.unchanged(exit::ERROR);
-        }
-
-        let usual = if preset.id == settings.provider_id {
-            settings.provider_model.as_str()
-        } else {
-            preset.model
-        };
-        let mut lines: Vec<String> = models.iter().map(|model| printable(model)).collect();
-        lines.push(lang.tr("Ne rien changer", "Change nothing"));
-        let default = models
-            .iter()
-            .position(|model| server::offers(std::slice::from_ref(model), preset.id, usual));
-        let prompt = lang.tr("Quel modèle ?", "Which model?");
-        let chosen = self.choose(prompt, &lines, default.unwrap_or(0))?;
-        let Some(model) = chosen.and_then(|chosen| models.get(chosen)) else {
-            return self.unchanged(exit::OK);
-        };
-        let pairs = ["provider", preset.id, "url", &url, "model", model];
-        let saved = self.command(&[&["config", "set", "--"], &pairs[..]].concat());
-        Ok(self.print(without_next(saved)))
-    }
-
-    fn unchanged(&self, code: u8) -> Result<u8, dialoguer::Error> {
-        let lang = self.context.lang();
-        self.say_line(
-            Mark::Plain,
-            lang.tr(
-                "Les réglages n'ont pas changé.",
-                "The settings have not changed.",
-            ),
-        );
-        Ok(code)
-    }
-
-    /// The address of a server: the usual one, unless the user has another.
-    fn address(&self, provider: &str, settings: &Settings) -> Answer<String> {
-        let lang = self.context.lang();
-        let usual = if provider == settings.provider_id {
-            settings.provider_url.as_str()
-        } else {
-            provider_preset(provider).map_or("", |preset| preset.url)
-        };
-        // One written by hand could hold a password: it is not shown.
-        if is_plain_server_url(usual) {
-            let lines = [
-                lang.tr(format!("Garder {usual}"), format!("Keep {usual}")),
-                lang.tr("Donner une autre adresse", "Give another address"),
-            ];
-            let prompt = lang.tr("Quelle adresse ?", "Which address?");
-            match self.choose(prompt, &lines, 0)? {
-                Some(0) => return Ok(Some(usual.to_string())),
-                Some(_) => {}
-                None => return Ok(None),
-            }
-        }
-        loop {
-            let url = self.typed(lang.tr(
-                "Adresse du serveur, par exemple http://localhost:8000/v1 (vide : retour)",
-                "Address of the server, for example http://localhost:8000/v1 (empty: back)",
-            ))?;
-            if url.is_empty() {
-                return Ok(None);
-            }
-            if is_plain_server_url(&url) {
-                return Ok(Some(url));
-            }
-            // Not repeated: a key may have been pasted here.
-            self.say_line(
-                Mark::Fail,
-                lang.tr(
-                    format!(
-                        "Adresse refusée : elle commence par http:// ou https://, sans mot de passe \
-                         ni clé. Une clé API se met dans la variable {API_KEY_VARIABLE}."
-                    ),
-                    format!(
-                        "Address refused: it starts with http:// or https://, without password or \
-                         key. An API key goes in the variable {API_KEY_VARIABLE}."
-                    ),
-                ),
-            );
-        }
-    }
-
     fn known_projects(&self) -> Result<Vec<(String, String)>, CliError> {
         super::runtime()?.block_on(async {
             let state = self.context.state().await?;
@@ -480,10 +443,10 @@ impl Menu<'_> {
             ),
             (
                 lang.tr(
-                    "Traduire 20 lignes, pour essayer",
-                    "Translate 20 lines, as a trial",
+                    "Traduire un nombre de lignes…",
+                    "Translate a number of lines…",
                 ),
-                &["translate", "--limit", "20"],
+                &[],
             ),
             (
                 lang.tr("Traduire tout ce qui reste", "Translate all that is left"),
@@ -505,6 +468,7 @@ impl Menu<'_> {
             };
             code = match chosen.checked_sub(1).map(|action| actions.get(action)) {
                 None => guided::translate_everything(self, id)?,
+                Some(Some((_, []))) => self.translate_some(id)?,
                 Some(Some((_, command))) => {
                     self.print(self.command(&[command, &[id.as_str()][..]].concat()))
                 }

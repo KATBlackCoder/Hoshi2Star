@@ -4,14 +4,59 @@
 //! Nothing is remembered between two runs: each one looks at the project and
 //! goes on from there. No prompt and no terminal here, see [`Steps`].
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark};
 use crate::cli::segments::one_line;
-use crate::cli::server;
 
-/// Lines translated first, to be judged by the user.
-pub const TRIAL: i64 = 20;
+/// Lines of a batch shown at most, to be judged by the user.
+const SHOWN: usize = 20;
+/// Lines read at a time, the most `segments` gives.
+const PAGE: usize = 500;
+
+/// How many of the lines left to translate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Amount {
+    Everything,
+    /// At least one, and fewer than what is left.
+    Lines(i64),
+}
+
+impl Amount {
+    /// A typed number, for `left` lines. None if it is not one, or is zero.
+    pub fn read(typed: &str, left: i64) -> Option<Self> {
+        let digits: String = typed.chars().filter(|sign| !sign.is_whitespace()).collect();
+        if digits.is_empty() || !digits.chars().all(|sign| sign.is_ascii_digit()) {
+            return None;
+        }
+        // Too long to be read is more than what is left.
+        match digits.parse().unwrap_or(i64::MAX) {
+            0 => None,
+            number if number >= left => Some(Self::Everything),
+            number => Some(Self::Lines(number)),
+        }
+    }
+
+    /// The options of `translate`.
+    pub fn limit(self) -> Vec<String> {
+        match self {
+            Self::Everything => Vec::new(),
+            Self::Lines(number) => vec!["--limit".to_string(), number.to_string()],
+        }
+    }
+}
+
+pub fn texts(texts: &[String]) -> Vec<&str> {
+    texts.iter().map(String::as_str).collect()
+}
+
+/// Lines left to translate, from the data of `status`: also counts what an
+/// older run left half done.
+pub fn left(status: &Value) -> i64 {
+    count(status, "/stats/resumableCount")
+}
 
 /// What a printed command left behind.
 #[derive(Debug, Default)]
@@ -30,7 +75,11 @@ pub trait Steps {
     /// Run a command and print its answer.
     fn run(&self, args: &[&str]) -> Reply;
     fn say(&self, block: Block);
-    fn confirm(&self, question: String) -> Result<bool, dialoguer::Error>;
+    /// Make sure that the server and its model can be used, with the user if
+    /// need be. The error is an exit code, already explained.
+    fn server_ready(&self) -> Result<Result<(), u8>, dialoguer::Error>;
+    /// How many of the `left` lines; none to stop. `again` after a batch.
+    fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error>;
 }
 
 /// Why the sequence ended before the zip. The user has already been told.
@@ -71,6 +120,26 @@ struct Sequence<'a> {
     id: &'a str,
 }
 
+/// A translated line, from the data of `segments`.
+struct Written {
+    id: String,
+    source: String,
+    target: String,
+    mark: Mark,
+}
+
+impl Written {
+    fn read(line: &Value, mark: Mark) -> Self {
+        let text = |name: &str| line[name].as_str().unwrap_or_default();
+        Self {
+            id: text("id").to_string(),
+            source: one_line(text("source")),
+            target: one_line(text("target")),
+            mark,
+        }
+    }
+}
+
 fn count(data: &Value, pointer: &str) -> i64 {
     data.pointer(pointer).and_then(Value::as_i64).unwrap_or(0)
 }
@@ -78,50 +147,15 @@ fn count(data: &Value, pointer: &str) -> i64 {
 impl Sequence<'_> {
     fn run(&self) -> Result<(), Halt> {
         let status = self.ask(&["status", self.id])?;
-        // Also counts what an older run left half done.
-        let left = count(&status, "/stats/resumableCount");
+        let left = left(&status);
         if left > 0 {
             // Without a line to translate, neither the server nor the names matter.
-            self.check_server()?;
+            self.steps.server_ready()?.map_err(Halt::Stopped)?;
             self.names()?;
-            let done = count(&status, "/stats/totalSegments") - left;
-            self.lines(done, left)?;
+            self.lines(left)?;
         }
         self.check()?;
         self.export()
-    }
-
-    fn check_server(&self) -> Result<(), Halt> {
-        let lang = self.lang;
-        let config = self.ask(&["config"])?;
-        let setting = |name: &str| {
-            let value = config["settings"][name].as_str();
-            value.unwrap_or_default().to_string()
-        };
-        let (provider, url) = (setting("provider_id"), setting("provider_url"));
-        let model = setting("provider_model");
-        let answer = self
-            .steps
-            .ask(&["models"])
-            .map_err(|error| self.refuse(&server::in_plain_words(lang, &provider, &url, error)))?;
-        let models: Vec<String> =
-            serde_json::from_value(answer.data["models"].clone()).unwrap_or_default();
-        if server::offers(&models, &provider, &model) {
-            return Ok(());
-        }
-        let message = if model.is_empty() {
-            lang.tr("Aucun modèle n'est choisi.", "No model is chosen.")
-        } else {
-            lang.tr(
-                format!("Le modèle choisi, {model}, n'est pas sur le serveur."),
-                format!("The chosen model, {model}, is not on the server."),
-            )
-        };
-        let error = CliError::new(exit::USAGE, "model_not_found", message).hint(lang.tr(
-            "Choisis-en un dans « Réglages », au premier écran du menu, puis recommence.",
-            "Choose one in \"Settings\", on the first screen of the menu, then try again.",
-        ));
-        Err(self.refuse(&error))
     }
 
     fn names(&self) -> Result<(), Halt> {
@@ -159,72 +193,101 @@ impl Sequence<'_> {
         )
     }
 
-    /// Translate the `left` lines, after a trial if hardly any is `done`.
-    fn lines(&self, done: i64, left: i64) -> Result<(), Halt> {
-        let trial = TRIAL - done;
-        let mut left = left;
-        // A trial that is the whole game would leave nothing to decide.
-        if trial > 0 && left > trial {
-            let reply = self.step(
-                self.lang.tr(
-                    "Traduire quelques lignes, pour essayer",
-                    "Translate a few lines, as a trial",
-                ),
-                &["translate", self.id, "--limit", &trial.to_string()],
-            )?;
-            let written = ["/summary/translated", "/summary/needsReview"]
-                .iter()
-                .map(|pointer| count(&reply.data, pointer))
-                .sum::<i64>();
-            if written == 0 {
-                return self.halt(
-                    exit::TO_REVIEW,
-                    self.lang.tr(
-                        "Arrêté : le modèle n'a traduit aucune ligne de l'essai.",
-                        "Stopped: the model translated no line of the trial.",
-                    ),
-                    self.lang.tr(
-                        "Essaie un autre modèle dans « Réglages ».",
-                        "Try another model in \"Settings\".",
-                    ),
-                );
-            }
-            self.show_trial()?;
-            left = count(&reply.data, "/stats/resumableCount");
-            if left > 0 && !self.go_on()? {
-                return Err(Halt::Stopped(exit::OK));
-            }
-        }
-        if left > 0 {
-            self.step(
-                self.lang
-                    .tr("Traduire tout ce qui reste", "Translate all that is left"),
-                &["translate", self.id],
-            )?;
-        }
-        Ok(())
-    }
-
-    fn show_trial(&self) -> Result<(), Halt> {
-        self.steps.say(Block::Title(
-            self.lang.tr("Lignes de l'essai", "Lines of the trial"),
-        ));
-        let limit = TRIAL.to_string();
-        for (status, mark) in [("translated", Mark::Ok), ("needs_review", Mark::Warn)] {
-            let found = self.ask(&["segments", self.id, "--status", status, "--limit", &limit])?;
-            for line in found["segments"].as_array().into_iter().flatten() {
-                let text = |name: &str| one_line(line[name].as_str().unwrap_or_default());
-                self.steps.say(Block::Entry {
-                    title: text("source"),
-                    lines: vec![(mark, text("target"))],
-                });
-            }
-        }
-        Ok(())
-    }
-
-    fn go_on(&self) -> Result<bool, Halt> {
+    /// Translate the `left` lines, as many at a time as the user wants.
+    fn lines(&self, mut left: i64) -> Result<(), Halt> {
         let lang = self.lang;
+        let mut again = false;
+        while left > 0 {
+            let Some(amount) = self.steps.how_many(left, again)? else {
+                self.steps.say(Block::Line(
+                    Mark::Plain,
+                    lang.tr(
+                        "Arrêté ici. Tout ce qui est traduit est gardé : « Tout faire » reprendra la \
+                         suite.",
+                        "Stopped here. Everything translated is kept: \"Do everything\" will go on \
+                         from there.",
+                    ),
+                ));
+                return Err(Halt::Stopped(exit::OK));
+            };
+            let Amount::Lines(number) = amount else {
+                let label = lang.tr("Traduire tout ce qui reste", "Translate all that is left");
+                self.step(label, &["translate", self.id])?;
+                return Ok(());
+            };
+            left = self.batch(number)?;
+            again = true;
+        }
+        Ok(())
+    }
+
+    /// Translate `number` lines and show them. Returns what is left.
+    fn batch(&self, number: i64) -> Result<i64, Halt> {
+        let lang = self.lang;
+        let before: HashSet<String> = self.written()?.into_iter().map(|line| line.id).collect();
+        let lines = lang.lines(usize::try_from(number).unwrap_or(0));
+        let label = lang.tr(format!("Traduire {lines}"), format!("Translate {lines}"));
+        let limit = number.to_string();
+        let reply = self.step(label, &["translate", self.id, "--limit", &limit])?;
+        let mut batch = self.written()?;
+        batch.retain(|line| !before.contains(&line.id));
+        if batch.is_empty() {
+            self.halt(
+                exit::TO_REVIEW,
+                lang.tr(
+                    "Arrêté : le modèle n'a traduit aucune de ces lignes.",
+                    "Stopped: the model translated none of these lines.",
+                ),
+                lang.tr(
+                    "Essaie un autre modèle dans « Réglages ».",
+                    "Try another model in \"Settings\".",
+                ),
+            )?;
+        }
+        self.show(&batch);
+        Ok(left(&reply.data))
+    }
+
+    /// Every line with a translation, those to review first.
+    fn written(&self) -> Result<Vec<Written>, Halt> {
+        let limit = PAGE.to_string();
+        let mut written = Vec::new();
+        for (status, mark) in [("needs_review", Mark::Warn), ("translated", Mark::Ok)] {
+            for page in 0.. {
+                let offset = (page * PAGE).to_string();
+                let page = ["--limit", &limit, "--offset", &offset];
+                let found =
+                    self.ask(&[&["segments", self.id, "--status", status], &page[..]].concat())?;
+                let lines = found["segments"].as_array().map_or(&[][..], Vec::as_slice);
+                written.extend(lines.iter().map(|line| Written::read(line, mark)));
+                if lines.len() < PAGE {
+                    break;
+                }
+            }
+        }
+        Ok(written)
+    }
+
+    fn show(&self, batch: &[Written]) {
+        let lang = self.lang;
+        let title = lang.tr("Lignes de ce lot", "Lines of this batch");
+        self.steps.say(Block::Title(title));
+        for line in batch.iter().take(SHOWN) {
+            self.steps.say(Block::Entry {
+                title: line.source.clone(),
+                lines: vec![(line.mark, line.target.clone())],
+            });
+        }
+        if let Some(hidden @ 1..) = batch.len().checked_sub(SHOWN) {
+            let hidden = lang.lines(hidden);
+            self.steps.say(Block::Line(
+                Mark::Plain,
+                lang.tr(
+                    format!("… et {hidden} de plus dans ce lot, pas montrées ici."),
+                    format!("… and {hidden} more in this batch, not shown here."),
+                ),
+            ));
+        }
         self.steps.say(Block::Line(
             Mark::Plain,
             lang.tr(
@@ -233,20 +296,6 @@ impl Sequence<'_> {
                 "To correct a name or a line, use the app, preferably before you go on.",
             ),
         ));
-        let question = lang.tr("Continuer avec le reste ?", "Go on with the rest?");
-        let yes = self.steps.confirm(question)?;
-        if !yes {
-            self.steps.say(Block::Line(
-                Mark::Plain,
-                lang.tr(
-                    "Arrêté. Les lignes de l'essai sont gardées. « Réglages » permet de changer de \
-                     modèle ; « Tout faire » traduira le reste sans refaire l'essai.",
-                    "Stopped. The lines of the trial are kept. \"Settings\" lets you change the \
-                     model; \"Do everything\" will translate the rest without a new trial.",
-                ),
-            ));
-        }
-        Ok(yes)
     }
 
     /// The same check as the export, to say what is left to do.
@@ -374,8 +423,12 @@ mod tests {
         names_failing: i64,
         lines_failing: i64,
         critical: i64,
-        models: Option<Vec<&'static str>>,
-        yes: bool,
+        /// What is wrong with the server, as an exit code.
+        server: Result<(), u8>,
+        /// Answers to come; everything once there is none left.
+        amounts: RefCell<Vec<Option<Amount>>>,
+        /// Lines translated, the first ones of the game.
+        written: Cell<i64>,
         /// The step at which Ctrl+C comes, too late to cut the command.
         stop_at: Cell<Option<&'static str>>,
         /// Exit code imposed on one step.
@@ -393,8 +446,9 @@ mod tests {
                 names_failing: 0,
                 lines_failing: 0,
                 critical: 0,
-                models: Some(vec!["m"]),
-                yes: true,
+                server: Ok(()),
+                amounts: RefCell::default(),
+                written: Cell::new(0),
                 stop_at: Cell::new(None),
                 broken: None,
                 ran: RefCell::default(),
@@ -421,6 +475,7 @@ mod tests {
             let asked = self.left.get().min(limit);
             let failed = asked.min(self.lines_failing);
             self.left.set(self.left.get() - asked + failed);
+            self.written.set(self.written.get() + asked - failed);
             let summary = json!({ "translated": asked - failed, "needsReview": 0 });
             let exit = if failed > 0 {
                 exit::TO_REVIEW
@@ -439,22 +494,27 @@ mod tests {
         fn ask(&self, args: &[&str]) -> CommandResult {
             let data = match args[0] {
                 "status" => json!({ "stats": self.stats() }),
-                "config" => json!({ "settings": {
-                    "provider_id": "ollama",
-                    "provider_url": "http://localhost:11434/v1",
-                    "provider_model": "m",
-                } }),
-                "models" => match &self.models {
-                    Some(models) => json!({ "models": models }),
-                    None => {
-                        return Err(CliError::new(
-                            exit::PROVIDER_UNAVAILABLE,
-                            "provider_unavailable",
-                            "http://localhost:11434/v1 : refused",
-                        ))
-                    }
-                },
-                "segments" => json!({ "segments": [{ "source": "犬", "target": "Chien" }] }),
+                // Nothing is ever to review here.
+                "segments" => {
+                    let number = |name: &str| -> i64 {
+                        let at = args.iter().position(|arg| *arg == name).unwrap();
+                        args[at + 1].parse().unwrap()
+                    };
+                    let (first, size) = (number("--offset"), number("--limit"));
+                    let end = if args.contains(&"translated") {
+                        self.written.get().min(first + size)
+                    } else {
+                        0
+                    };
+                    let line = |id| {
+                        json!({
+                            "id": format!("{id}"),
+                            "source": format!("犬{id}."),
+                            "target": format!("Chien {id}."),
+                        })
+                    };
+                    json!({ "segments": (first..end).map(line).collect::<Vec<_>>() })
+                }
                 other => panic!("{other}"),
             };
             Ok(Outcome::new(data))
@@ -510,54 +570,112 @@ mod tests {
             self.said.borrow_mut().push_str(&format!("{block:?}\n"));
         }
 
-        fn confirm(&self, _question: String) -> Result<bool, dialoguer::Error> {
-            self.ran.borrow_mut().push("?".to_string());
-            Ok(self.yes)
+        fn server_ready(&self) -> Result<Result<(), u8>, dialoguer::Error> {
+            Ok(self.server)
+        }
+
+        fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error> {
+            let question = if again { "again" } else { "how many" };
+            self.ran.borrow_mut().push(format!("{question} {left}"));
+            let mut amounts = self.amounts.borrow_mut();
+            if amounts.is_empty() {
+                return Ok(Some(Amount::Everything));
+            }
+            Ok(amounts.remove(0))
         }
     }
 
     const NAMES: [&str; 2] = ["glossary scan", "glossary translate"];
 
+    const END: [&str; 2] = ["qa", "export"];
+
     #[test]
-    fn from_the_names_to_the_zip() {
+    fn everything_at_once_asks_only_once() {
         let game = Fake::new(100);
         let (code, ran) = game.play();
         assert_eq!(code, exit::OK);
-        let lines = ["translate --limit 20", "?", "translate", "qa", "export"];
-        assert_eq!(ran, [&NAMES[..], &lines].concat());
-        assert!(game.says("Chien"));
+        assert_eq!(
+            ran,
+            [&NAMES[..], &["how many 100", "translate"], &END].concat()
+        );
         assert!(game.says("/jeu/hoshi2star.zip"));
         // Again: nothing is translated twice, only a new zip.
-        assert_eq!(game.play(), (exit::OK, vec!["qa".into(), "export".into()]));
+        assert_eq!(game.play(), (exit::OK, END.map(String::from).into()));
     }
 
     #[test]
-    fn a_small_game_has_no_trial() {
-        let (code, ran) = Fake::new(20).play();
-        assert_eq!(code, exit::OK);
-        assert_eq!(ran, [&NAMES[..], &["translate", "qa", "export"]].concat());
-    }
-
-    #[test]
-    fn a_no_after_the_trial_is_not_asked_again() {
-        let mut game = Fake::new(100);
-        game.yes = false;
+    fn each_batch_is_shown_and_the_rest_asked_again() {
+        let game = Fake::new(100);
+        game.amounts
+            .replace(vec![Some(Amount::Lines(3)), Some(Amount::Lines(2)), None]);
         let (code, ran) = game.play();
         assert_eq!(code, exit::OK);
-        assert_eq!(ran.last().unwrap(), "?");
-        // Names are translated: only the scan is run again, and it skips them.
+        let asked = [
+            "how many 100",
+            "translate --limit 3",
+            "again 97",
+            "translate --limit 2",
+            "again 95",
+        ];
+        assert_eq!(ran, [&NAMES[..], &asked].concat());
+        // Each line once: a batch does not show the one before.
+        let said = game.said.borrow().clone();
+        for id in 0..5 {
+            assert_eq!(said.matches(&format!("Chien {id}.")).count(), 1, "{id}");
+        }
+        assert!(!said.contains("de plus dans ce lot"));
+
+        // Later: nothing is remembered, the question comes back.
         game.names.set(0);
         let (code, ran) = game.play();
         assert_eq!(code, exit::OK);
-        assert_eq!(ran, ["glossary scan", "translate", "qa", "export"]);
+        let rest = ["glossary scan", "how many 95", "translate"];
+        assert_eq!(ran, [&rest[..], &END].concat());
     }
 
     #[test]
-    fn an_unfinished_trial_is_finished_first() {
-        let game = Fake::new(100);
-        game.left.set(92);
-        let (_, ran) = game.play();
-        assert_eq!(ran[2..4], ["translate --limit 12", "?"]);
+    fn a_big_batch_is_shown_in_part() {
+        let game = Fake::new(3000);
+        // More lines already translated than `segments` gives at a time.
+        game.left.set(1800);
+        game.written.set(1200);
+        game.amounts.replace(vec![Some(Amount::Lines(620)), None]);
+        game.play();
+        assert!(!game.says("Chien 1199."));
+        assert!(game.says("Chien 1200.") && game.says("Chien 1219."));
+        assert!(!game.says("Chien 1220."));
+        assert!(game.says("600 lignes de plus dans ce lot"));
+    }
+
+    #[test]
+    fn a_batch_that_leaves_nothing_asks_nothing_more() {
+        let game = Fake::new(10);
+        game.amounts.replace(vec![Some(Amount::Lines(10))]);
+        let (code, ran) = game.play();
+        assert_eq!(code, exit::OK);
+        assert_eq!(
+            ran[2..],
+            ["how many 10", "translate --limit 10", "qa", "export"]
+        );
+    }
+
+    #[test]
+    fn a_number_of_lines_is_read_as_it_is_typed() {
+        for (typed, amount) in [
+            ("1", Some(Amount::Lines(1))),
+            (" 1 000 ", Some(Amount::Lines(1000))),
+            ("1999", Some(Amount::Lines(1999))),
+            ("2000", Some(Amount::Everything)),
+            ("99999999999999999999999", Some(Amount::Everything)),
+            ("0", None),
+            ("-5", None),
+            ("+5", None),
+            ("2,5", None),
+            ("vingt", None),
+            (" ", None),
+        ] {
+            assert_eq!(Amount::read(typed, 2000), amount, "{typed}");
+        }
     }
 
     #[test]
@@ -577,11 +695,15 @@ mod tests {
         for (step, exit) in [
             ("glossary scan", exit::BUSY),
             ("translate --limit 20", exit::PROVIDER_UNAVAILABLE),
+            ("translate", exit::PROVIDER_UNAVAILABLE),
             ("qa", exit::ERROR),
             ("export", exit::EXPORT_REFUSED),
         ] {
             let mut game = Fake::new(100);
             game.broken = Some((step, exit));
+            if step.contains("--limit") {
+                game.amounts.replace(vec![Some(Amount::Lines(20))]);
+            }
             let (code, ran) = game.play();
             assert_eq!((code, ran.last().unwrap().as_str()), (exit, step));
             assert!(!game.says("Terminé"));
@@ -589,16 +711,10 @@ mod tests {
     }
 
     #[test]
-    fn the_server_is_checked_before_anything_is_run() {
+    fn the_server_is_needed_only_with_lines_to_translate() {
         let mut game = Fake::new(100);
-        game.models = None;
+        game.server = Err(exit::PROVIDER_UNAVAILABLE);
         assert_eq!(game.play(), (exit::PROVIDER_UNAVAILABLE, vec![]));
-        assert!(game.says("Démarre Ollama"));
-        game.models = Some(vec!["other"]);
-        assert_eq!(game.play(), (exit::USAGE, vec![]));
-        assert!(game.says("Réglages"));
-        // Not needed any more once every line is translated.
-        game.models = None;
         game.left.set(0);
         assert_eq!(game.play().0, exit::OK);
     }
@@ -635,9 +751,10 @@ mod tests {
     }
 
     #[test]
-    fn a_trial_without_any_translation_asks_nothing() {
+    fn a_batch_without_any_translation_asks_nothing() {
         let mut game = Fake::new(100);
         game.lines_failing = 20;
+        game.amounts.replace(vec![Some(Amount::Lines(20))]);
         let (code, ran) = game.play();
         assert_eq!(code, exit::TO_REVIEW);
         assert_eq!(ran.last().unwrap(), "translate --limit 20");

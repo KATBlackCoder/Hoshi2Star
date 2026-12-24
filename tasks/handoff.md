@@ -21,8 +21,10 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - Demande : traduire un jeu entier depuis le menu, sans commande et sans IA. Branche `feat/cli-menu-complet`, depuis `main` @ `de6a482`,
   [KATBlackCoder/Hoshi2Star#48](https://github.com/KATBlackCoder/Hoshi2Star/pull/48), **non fusionnée**. Journal (contrôles, décisions, limites) : `docs/journal/2026-12-24-cli-menu-complet.md`.
 - Fait : langues à l'ouverture, « Réglages » (serveur, modèle), « Tout faire » (`cli/guided.rs`), mode d'emploi en tête de `docs/cli.md`.
-- Contrôles cloud verts : 986 tests Rust avec `--features cli`, 895 sans, 244 Vitest.
-- **Non vérifié :** vrai modèle, vrai jeu, Windows.
+- Ajouté ensuite (CM-6 à CM-10) : premier lancement sans Ollama, téléchargement d'un modèle, nombre de lignes au choix, touches
+  tapées trop tôt oubliées.
+- Contrôles cloud verts : 997 tests Rust avec `--features cli`, 897 sans, 244 Vitest.
+- **Non vérifié :** vrai Ollama (dont le téléchargement), vrai jeu, Windows.
 - **Prochaine action :** relire la PR ; après fusion, l'utilisateur compile et essaie « Tout faire » avec Ollama sur une copie d'un vrai jeu
   (CL-10). `context_leak` pendant la traduction reste à décider avec lui (section suivante).
 
