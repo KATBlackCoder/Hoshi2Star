@@ -4,10 +4,25 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 
 | Quoi | État |
 |---|---|
-| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) fusionné (PR #55), à essayer ; lot 2 (Noms, WB-9) codé, à relire ; lot 3 (à chacun son rôle, WB-14 à WB-17) non démarré ; remplace CL-11 et CL-12 |
+| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) fusionné (PR #55), à essayer ; lot 2 (Noms, WB-9) fusionné (PR #56), à essayer ; lot 3 (à chacun son rôle, WB-14 à WB-17) non démarré ; remplace CL-11 et CL-12 |
+| **Plan GJ — gros jeux et pauses** (plus bas) | Demandé, à coder dans le cloud, avant le lot 3 du plan WB |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |
+
+## Plan — GJ : gros jeux et pauses (2026-12-25, Claude) — demandé par l'utilisateur le 2026-12-25, à coder dans le cloud
+
+**Idée de l'utilisateur :** « traduire une certaine quantité, prendre une pause, puis continuer ainsi de suite », pour tenir même au-delà de 100 000 lignes.
+Constat, lu dans le code : la traduction le fait déjà (lots enregistrés un par un, pause de 3 min toutes les 20 min, `CooldownState`). Le contrôle avant l'export, non.
+
+- [ ] **GJ-1. Contrôler par paquets.** `core/terminology/resolver.rs` (`project_for_segments`, `load_variants`, et la requête des indices) passe un paramètre SQL par ligne ou par terme ; SQLite en
+      accepte 32 766. `qa`, l'export et « À corriger » échouent alors avec `too many SQL variables`. Vérifier toutes les autres listes `IN (…)` (`core/tm.rs`, `core/terminology/renamed.rs`,
+      `commands/translate.rs`…). Même résultat qu'avant sur un petit jeu. Aucune pause : le contrôle prend quelques secondes. Essai avec 100 000 lignes, du contrôle jusqu'au zip.
+- [ ] **GJ-2. Ligne corrigée pendant un export lancé ailleurs.** `core/segments.rs::update_segments_core` accepte une ligne déjà traduite quand le projet est occupé : corrigée après le contrôle de
+      l'export, elle peut entrer dans le zip sans être contrôlée. À reproduire par un test d'abord. Corriger une ligne pendant une traduction reste permis (CL-D9).
+- [ ] **GJ-3. La pause dans le menu.** « Réglages » : Normal (3 min toutes les 20 min, comme maintenant), Doux (5 min toutes les 10 min), Sans pause (serveur loué). Mêmes réglages
+      `rest_every_mins` et `rest_mins` que l'app et les commandes ; une valeur différente, choisie ailleurs, est montrée telle quelle et gardée. La pause reste comptée en temps, pas en
+      lignes : la machine chauffe selon la durée.
 
 ## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`) et essayée dans l'app le même jour ; phase 2 (CLI, CL-4 à CL-9) relue et fusionnée le 2026-12-24 (PR #46, `6ce42a5`), pas encore essayée sur un vrai jeu ; prochaine étape : CL-10
 
@@ -435,12 +450,7 @@ Ce qui n'est pas fini dans les plans déplacés vers `tasks/archive/`. Le détai
 - [ ] R2, étape 7 : `update_snapshot` signale la dérive à l'appelant (reportée par l'utilisateur).
 - [ ] Suivis R2b, mineurs : repli glouton de `pair_list` ; contexte non rafraîchi sans ligne déplacée ; clés de `text_fit_overrides` ;
       `orphaned_segments` invisible dans l'interface ; pas de garde serveur pendant une traduction ; limites d'E4 dans le récapitulatif.
-- [ ] **Contrôle impossible au-delà d'environ 32 000 lignes** (trouvé le 2026-12-25, antérieur au plan WB) : `core/terminology/resolver.rs` (l. 137, 213, 258) passe
-      un paramètre SQL par ligne ; SQLite en accepte 32 766. `qa`, l'export et « À corriger » échouent avec `too many SQL variables`. Correction : `json_each`, comme
-      `core/segments.rs`, avec un test au-delà de la limite. Vérifier les autres listes `IN (…)` (`core/tm.rs`, `core/terminology/renamed.rs`, `commands/translate.rs`).
-- [ ] **Ligne corrigée pendant un export lancé ailleurs** (trouvé à la lecture le 2026-12-25, pas reproduit, antérieur au plan WB) : `core/segments.rs::update_segments_core` accepte une
-      ligne déjà traduite quand le projet est occupé. Corrigée après le contrôle de l'export, elle peut entrer dans le zip sans être contrôlée. La page le refuse pendant son propre export ; reste le
-      cas d'un export du terminal ou de l'app.
+- Contrôle au-delà de 32 000 lignes et ligne corrigée pendant un export : devenus GJ-1 et GJ-2, plus haut.
 - [ ] Garde « jeu mis à jour » pour Wolf : il n'y a pas de copie d'origine.
 - [ ] Wolf : commandes 122, 150, 210, 300 et `Evtext/` non extraites ; clés internes et scripts mêlés aux textes ; codes `\img[…]`, `\v3[n]`, `\a` non protégés.
 - [ ] Wolf : coupe après un trait d'union (« H- ⏎ scenes ») ; motifs de WF à trancher (`デバフ`, `コンテスト`, `Contest`, `警告！`).

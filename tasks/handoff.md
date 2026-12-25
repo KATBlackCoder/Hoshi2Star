@@ -1,11 +1,11 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB lot 2, écran Noms, poussé, à relire).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #56, plan WB lot 2, écran Noms, relue et fusionnée).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Les noms dans la page (2026-12-25, Claude, session cloud) — plan WB, lot 2, poussé, à relire
+## Les noms dans la page (2026-12-25, Claude, session cloud) — plan WB, lot 2, fusionné, à essayer
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `54f7f50`. Journal : `docs/journal/2026-12-25-wb-lot-2-noms.md` (commits, écarts, mesures).
 - Fait : WB-9. Écran Noms (liste courte, contradictions en haut, corriger, ajouter, retirer, lignes sans le nom), « Relire dans le navigateur », retraduction proposée au retour.
@@ -13,7 +13,9 @@
 - Contrôles cloud verts : 1107 tests Rust avec `--features cli`, 927 sans (12 ignorés), 282 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
 - Essayé avec le menu, Chromium et un modèle simulé, jusqu'au zip puis à la retraduction.
 - **Non vérifié :** vrai modèle, vrai jeu, Wolf, saisie japonaise avec un vrai clavier japonais, Firefox, Windows, app lancée.
-- **Prochaine action :** relecture, puis PR sur accord de l'utilisateur ; il recompile (`pnpm cli:build`) et essaie. Ensuite lot 3 (WB-14 à WB-17).
+- PR #56 relue (rien de bloquant) et fusionnée le 2026-12-25 (`6cdc82c`, commit relu `722510d`). Tests non relancés en local.
+- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`), puis essaie l'export et les noms dans la page (WB-10). En cours dans le cloud : plan GJ
+  (`tasks/todo.md` : contrôle par paquets, ligne corrigée pendant un export, pause dans le menu). Ensuite lot 3 (WB-14 à WB-17), sur son accord.
 
 ## Exporter depuis la page (2026-12-25, Claude, session cloud) — plan WB, lot 1c, fusionné, à essayer
 
