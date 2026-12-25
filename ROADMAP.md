@@ -66,7 +66,7 @@
 - [x] Phase 1 : moteur sans fenêtre, verrou par projet, base en WAL
 - [x] Phase 2 : `hoshi2star-cli`, du dossier du jeu au zip (`docs/cli.md`, `docs/cli-ia.md`)
 - [ ] Phase 3 : essai réel en local, avec Ollama puis un pod
-- [ ] Phase 4 : app allégée (textes, glossaire, réglages, suivi du run), à préciser après l'essai
+- [ ] Phase 4 : page dans le navigateur, servie par le terminal (plan WB, ADR-012), au lieu de l'app allégée
 
 ### Langues
 

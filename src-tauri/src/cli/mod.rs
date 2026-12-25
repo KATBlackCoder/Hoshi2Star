@@ -32,6 +32,8 @@ mod run;
 mod segments;
 mod server;
 mod signals;
+#[allow(dead_code)] // Served from the next step of the plan.
+mod web;
 
 use std::ffi::OsString;
 use std::path::PathBuf;

@@ -24,7 +24,16 @@ path = "src/bin/hoshi2star-cli.rs"
 required-features = ["cli"]
 
 [features]
-cli = ["dep:clap", "dep:console", "dep:dialoguer", "dep:dirs", "dep:indicatif", "dep:rustix"]
+cli = [
+    "dep:axum",
+    "dep:clap",
+    "dep:console",
+    "dep:dialoguer",
+    "dep:dirs",
+    "dep:indicatif",
+    "dep:rust-embed",
+    "dep:rustix",
+]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -68,11 +77,17 @@ unicode-linebreak = "0.1"
 # engines/wolf/unpack.rs (UWF-D11); the library only, without the CLI.
 unwolf = { version = "0.2", default-features = false }
 # Command-line tool only (feature `cli`).
+# The local server of the page (plan WB), only what it uses: no form, no
+# websocket, no HTTP/2.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
 clap = { version = "4.6", features = ["derive", "string"], optional = true }
 console = { version = "0.16", optional = true }
 dialoguer = { version = "0.12", default-features = false, optional = true }
 dirs = { version = "7", optional = true }
 indicatif = { version = "0.18", optional = true }
+# The page inside the program. `debug-embed`: a debug build, the one of the
+# user, never reads the page on the disk either.
+rust-embed = { version = "8.11", features = ["debug-embed"], optional = true }
 
 # To forget the keys typed before a question (`tcflush`), without unsafe code.
 # Already in the dependency tree.
