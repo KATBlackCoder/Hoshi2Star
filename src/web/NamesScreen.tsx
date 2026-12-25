@@ -47,6 +47,8 @@ export function NamesScreen(props: NamesScreenProps) {
     () => !!(newName(status.id).source || newName(status.id).target),
   );
   const { search, offset, round } = asked;
+  const { forget } = names;
+  useEffect(() => forget, [forget]);
 
   const list = useQuery({
     queryKey: ["names", status.id, { search, offset, size, busy: status.busy }],
@@ -208,8 +210,8 @@ function Bar(props: NamesScreenProps & { toRedo: number }) {
         role="status"
         className={
           last
-            ? "text-safe min-w-0 flex-1 max-sm:basis-full"
-            : "min-w-0 flex-1 text-muted-foreground max-sm:hidden"
+            ? "text-safe min-w-0 flex-1 max-sm:basis-full sm:min-w-72"
+            : "min-w-72 flex-1 text-muted-foreground max-sm:hidden"
         }
       >
         {said()}

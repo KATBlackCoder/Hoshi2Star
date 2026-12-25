@@ -145,6 +145,7 @@ Erreurs : `{ "error": { "code", "message" } }`, avec les mêmes codes que `--jso
 409 si la ligne a changé ou attend une traduction.
 
 `check` relit tout le projet : il est appelé à l'ouverture du filtre et selon WB-D10 après des corrections, jamais toutes les 2 s.
+Depuis le 2026-12-25 (essai du petit jeu) : aussi une fois à l'ouverture des lignes, si aucun résultat n'est connu et si rien ne tourne sur le jeu.
 
 ## Écrans
 

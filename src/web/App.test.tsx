@@ -481,9 +481,20 @@ describe("what is shown at a glance", () => {
       ["はい", "Oui"],
       ["いいえ", ""],
     ]);
+    // Not checked while the game is being translated.
+    server.status.busy = true;
     open(server);
     expect(await row("はい")).toHaveTextContent("Traduite");
     expect(await row("\\V[1]枚")).toHaveTextContent("Traduite");
+    expect(await row("いいえ")).toHaveTextContent("Non traduite");
+    expect(checks(server)).toHaveLength(0);
+
+    server.status.busy = false;
+    await waitFor(
+      async () => expect(await row("\\V[1]枚")).toHaveTextContent("À corriger"),
+      { timeout: 4000 },
+    );
+    expect(await row("はい")).toHaveTextContent("Bonne");
     expect(await row("いいえ")).toHaveTextContent("Non traduite");
 
     await userEvent.click(screen.getByRole("button", { name: /^À corriger/ }));
@@ -502,7 +513,7 @@ describe("what is shown at a glance", () => {
     );
   });
 
-  it("counts what is left to correct beside the screens, without any check for it", async () => {
+  it("counts what is left to correct beside the screens, with one check for all of them", async () => {
     const server = fakeServer([
       ["\\V[1]枚", "Des pièces"],
       ["はい", "Oui"],
@@ -513,11 +524,12 @@ describe("what is shown at a glance", () => {
     expect(screen.queryByText("À corriger")).toBeNull();
     // Nothing is known: the export is what comes next.
     expect(screen.getByText(/Tu peux exporter le jeu ici/)).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Lignes" }));
-    await field("はい");
     expect(checks(server)).toHaveLength(0);
-
-    await userEvent.click(screen.getByRole("button", { name: /^À corriger/ }));
+    // The lines ask for it, whatever the list: also once loaded again.
+    await userEvent.click(screen.getByRole("button", { name: "Lignes" }));
+    await waitFor(async () =>
+      expect(await row("\\V[1]枚")).toHaveTextContent("À corriger"),
+    );
     const count = { name: "Lignes · 1 à corriger" };
     expect(await screen.findByRole("button", count)).toBeVisible();
     const before = checks(server).length;

@@ -8,7 +8,8 @@ use crate::cli::entries::Entry;
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::{projects, reasons, Context};
 use crate::commands::export::{
-    export_complete_project_core, zip_content, ExportError, ExportPreflight, RELEASE_ZIP_NAME,
+    export_complete_project_core, zip_content, ExportError, ExportPreflight, MISPLACED_FILE,
+    RELEASE_ZIP_NAME,
 };
 use crate::commands::text_fit::get_text_fit_core;
 use crate::core::qa::QaError;
@@ -259,6 +260,15 @@ async fn warn_about_export(
     }
 }
 
+/// `Export refusé : 1 ligne a une erreur critique.`
+fn refused_lines(lang: Lang, count: i64, fr: (&str, &str), en: (&str, &str)) -> String {
+    let lines = lang.count(usize::try_from(count).unwrap_or_default(), fr, en);
+    lang.tr(
+        format!("Export refusé : {lines}."),
+        format!("Export refused: {lines}."),
+    )
+}
+
 fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
     let lang = context.lang();
     let program = &context.ui.program;
@@ -266,15 +276,11 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
     match error {
         ExportError::Untranslated(count) => refused(
             "export_untranslated",
-            lang.tr(
-                format!(
-                    "Export refusé : {} lignes ne sont pas traduites.",
-                    lang.number(count)
-                ),
-                format!(
-                    "Export refused: {} lines are not translated.",
-                    lang.number(count)
-                ),
+            refused_lines(
+                lang,
+                count,
+                ("ligne n'est pas traduite", "lignes ne sont pas traduites"),
+                ("line is not translated", "lines are not translated"),
             ),
         )
         .hint(context.told(
@@ -298,15 +304,14 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
         .details(json!({ "untranslatedCount": count })),
         ExportError::CriticalQa(count) => refused(
             "export_critical_qa",
-            lang.tr(
-                format!(
-                    "Export refusé : {} lignes ont une erreur critique.",
-                    lang.number(count)
+            refused_lines(
+                lang,
+                count,
+                (
+                    "ligne a une erreur critique",
+                    "lignes ont une erreur critique",
                 ),
-                format!(
-                    "Export refused: {} lines have a critical error.",
-                    lang.number(count)
-                ),
+                ("line has a critical error", "lines have a critical error"),
             ),
         )
         .hint(context.told(
@@ -321,6 +326,16 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
         ))
         .details(json!({ "criticalCount": count })),
         ExportError::Integrity(message) => refused("export_integrity", message),
+        ExportError::Misplaced(message) => {
+            let file = message.strip_prefix(MISPLACED_FILE).unwrap_or(&message);
+            refused(
+                "export_misplaced_file",
+                lang.tr(
+                    format!("Export refusé : ce fichier n'est pas dans le dossier du jeu : {file}"),
+                    format!("Export refused: this file is not in the game folder: {file}"),
+                ),
+            )
+        }
         ExportError::Lock(error) => context.engine_error(error),
         ExportError::Failed(message) => context.engine_error(message),
     }

@@ -129,7 +129,11 @@ fn run_error(context: &Context, error: PipelineError, project: &Project) -> CliE
         PipelineError::ProviderUnavailable { message, processed } => {
             let mut refused = server::provider_error(context, &message);
             if processed > 0 {
-                let count = lang.number(processed as i64);
+                let saved = lang.count(
+                    processed,
+                    ("ligne est enregistrée", "lignes sont enregistrées"),
+                    ("line is saved", "lines are saved"),
+                );
                 let again = context.told(
                     lang.tr("Recommence plus tard", "Start again later"),
                     lang.tr(
@@ -138,10 +142,8 @@ fn run_error(context: &Context, error: PipelineError, project: &Project) -> CliE
                     ),
                 );
                 let kept = lang.tr(
-                    format!(
-                        "{count} lignes sont enregistrées. {again} : seul le reste sera traduit."
-                    ),
-                    format!("{count} lines are saved. {again}: only the rest will be translated."),
+                    format!("{saved}. {again} : seul le reste sera traduit."),
+                    format!("{saved}. {again}: only the rest will be translated."),
                 );
                 let hint = refused.hint.take().unwrap_or_default();
                 refused = refused.hint(format!("{hint}\n{kept}"));
@@ -287,6 +289,7 @@ impl Reporter {
     ) -> Self {
         let lang = context.lang();
         let (model, url, size) = (&config.model, &config.url, config.effective_batch_size());
+        let lines = lang.lines(size);
         Self {
             ui: context.ui.clone(),
             status: RunStatusWriter::new(
@@ -303,11 +306,11 @@ impl Reporter {
             title: projects::project_title(project),
             model: lang.tr(
                 format!(
-                    "{model} ({}, {url}), {size} lignes par requête au plus",
+                    "{model} ({}, {url}), {lines} par requête au plus",
                     config.provider_id
                 ),
                 format!(
-                    "{model} ({}, {url}), {size} lines per request at most",
+                    "{model} ({}, {url}), {lines} per request at most",
                     config.provider_id
                 ),
             ),

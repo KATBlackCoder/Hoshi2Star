@@ -139,6 +139,9 @@ export function useNames(api: Api, drafts: Drafts) {
     [api, drop, run, show, written],
   );
 
+  /** What was done last is said once: not again on coming back. */
+  const forget = useCallback(() => setLast(null), []);
+
   /** The name added, or what prevents it. */
   const add = useCallback(
     async (projectId: string, source: string, target: string) => {
@@ -150,8 +153,8 @@ export function useNames(api: Api, drafts: Drafts) {
   );
 
   return useMemo(
-    () => ({ saving, errors, last, count, save, remove, add, fail }),
-    [saving, errors, last, count, save, remove, add, fail],
+    () => ({ saving, errors, last, count, save, remove, add, fail, forget }),
+    [saving, errors, last, count, save, remove, add, fail, forget],
   );
 }
 

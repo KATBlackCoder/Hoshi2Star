@@ -322,6 +322,9 @@ pub enum ExportError {
     /// The exported files would not match the plan; the text lists them.
     #[error("{0}")]
     Integrity(String),
+    /// A file recorded outside the game folder has no place in the zip.
+    #[error("{0}")]
+    Misplaced(String),
     #[error("{0}")]
     Failed(String),
 }
@@ -330,6 +333,8 @@ impl From<String> for ExportError {
     fn from(message: String) -> Self {
         if message.starts_with(INTEGRITY_REFUSAL) {
             Self::Integrity(message)
+        } else if message.starts_with(MISPLACED_FILE) {
+            Self::Misplaced(message)
         } else {
             Self::Failed(message)
         }
@@ -502,6 +507,21 @@ impl ExportScope {
 /// How the refusal of the integrity gate starts.
 const INTEGRITY_REFUSAL: &str = "Export blocked: the integrity check";
 
+/// How the refusal of a file outside the game folder starts: its path follows.
+pub(crate) const MISPLACED_FILE: &str = "Export blocked: this file is not in the game folder: ";
+
+/// The zip is laid out like the game folder. A file recorded elsewhere would
+/// go to its root under its bare name, where the game never reads it.
+fn refuse_misplaced(game_dir: &Path, files: &[SourceFile]) -> Result<(), String> {
+    match files
+        .iter()
+        .find(|file| !Path::new(&file.file_path).starts_with(game_dir))
+    {
+        Some(file) => Err(format!("{MISPLACED_FILE}{}", file.file_path)),
+        None => Ok(()),
+    }
+}
+
 struct ExportOptions<'a> {
     scope: ExportScope,
     font_size: Option<u32>,
@@ -550,6 +570,13 @@ async fn write_export(
     } = project;
 
     let game_dir = Path::new(&game_path);
+    let has_wolf = files
+        .iter()
+        .any(|f| matches!(classify_file_type(&f.file_type), FileClass::Wolf));
+    // Wolf names its entries from the game folder itself.
+    if !has_wolf {
+        refuse_misplaced(game_dir, &files)?;
+    }
 
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
 
@@ -581,9 +608,6 @@ async fn write_export(
         _ => None,
     };
 
-    let has_wolf = files
-        .iter()
-        .any(|f| matches!(classify_file_type(&f.file_type), FileClass::Wolf));
     if has_wolf {
         // Text fitting of Wolf messages (plan WR), when the project enables it.
         let wolf_fit = WolfExportFit::load(&state.db, &state.game_fonts, project_id).await?;

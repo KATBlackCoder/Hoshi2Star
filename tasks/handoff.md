@@ -1,9 +1,17 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, PR #58, plan WB, lots 3 et 4 : menu plus court, page plus claire ; relue et fusionnée).
+**Mis à jour :** 2026-12-25 — Claude (session locale, petit jeu essayé, quatre petits défauts corrigés ; tests pas encore lancés).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
+
+## Essai du petit jeu, quatre petits défauts (2026-12-25, Claude, session locale) — codé, à vérifier dans le cloud
+
+- Journal : `docs/journal/2026-12-25-essai-petit-jeu-corrections.md` (essai, causes, corrections).
+- Essai de `fa4f351` sur une copie du petit jeu : lignes, noms, export, pauses, tout marche.
+- Corrigé : singulier et pluriel dans le terminal, message « Enregistré… » de l'écran Noms, état des lignes après rechargement (un contrôle part à l'ouverture), export refusé si un fichier est noté hors du dossier du jeu.
+- Vérifié en local : fmt, typecheck, ESLint sur `src/web`, et la page corrigée dans le navigateur. **Non exécuté :** tests Rust, Clippy, Vitest.
+- **Prochaine action :** contrôles complets dans le cloud, puis relecture et fusion, sur l'accord de l'utilisateur. Ensuite, un vrai jeu (WB-10).
 
 ## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, fusionnés, à essayer
 

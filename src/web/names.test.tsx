@@ -67,6 +67,19 @@ describe("names", () => {
     expect(await field("はい")).toBeVisible();
   });
 
+  it("says once what was saved, and not again on coming back", async () => {
+    open([name("リン", "Lynn")]);
+    const rin = await field("リン");
+    fireEvent.change(rin, { target: { value: "Rin" } });
+    fireEvent.keyDown(rin, { key: "Enter" });
+    expect(await screen.findByText(/^Enregistré : リン → Rin/)).toBeVisible();
+    await userEvent.click(await button(/^Lignes/));
+    await field("はい");
+    await userEvent.click(await button("Noms"));
+    expect(await field("リン")).toHaveValue("Rin");
+    expect(screen.queryByText(/^Enregistré/)).toBeNull();
+  });
+
   it("leaves Enter to the Japanese input method, in the list and in the form", async () => {
     const server = open([name("リン", "Lynn")]);
     const rin = await field("リン");

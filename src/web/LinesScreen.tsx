@@ -79,19 +79,31 @@ export function LinesScreen(props: LinesScreenProps) {
   const { filter, search, file, without, place, round, known } = asked;
   const checked = isChecked(filter);
 
-  const { ask } = check;
+  const { ask, running, error: checkError } = check;
   useEffect(() => {
     if (checked) ask();
   }, [ask, checked, filter]);
 
-  // A translation that ends has changed what the last check has seen.
+  // The state of a line comes from the check of the whole game: made once for
+  // the other lists, when nothing else works on the game.
   const hasResult = check.result !== undefined;
+  const isUnknown = !checked && !hasResult && !running && !checkError;
+  useEffect(() => {
+    if (isUnknown && !status.busy) ask();
+  }, [ask, isUnknown, status.busy]);
+
+  // A translation that ends has changed what the last check has seen.
   const isTranslating = status.busy && !props.exporting.isRunning;
   const wasTranslating = useRef(isTranslating);
   useEffect(() => {
     if (wasTranslating.current && !status.busy && hasResult) ask();
     wasTranslating.current = isTranslating;
   }, [ask, hasResult, isTranslating, status.busy]);
+
+  // Outside the lists of the check, only one that has seen every correction
+  // tells about a line: the marks already there stay meanwhile.
+  const judging =
+    check.upToDate && !isTranslating ? check.result?.number : undefined;
 
   // The list keeps its lines until the user, or a check, asks for others.
   const list = useQuery<Lines>({
@@ -306,7 +318,7 @@ export function LinesScreen(props: LinesScreenProps) {
         start={asked.start}
         drafts={drafts}
         corrections={corrections}
-        known={known}
+        known={checked ? known : judging}
         next={next}
         goToLast={goToLast}
         box={box}
