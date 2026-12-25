@@ -124,7 +124,7 @@
 ### Consolidation
 
 - [ ] ADR pour l'usage personnel (fournisseur unique) et les décisions F4/F5 : terminologie, resync et orphelins,
-      export d'essai (dernier ADR : ADR-011, terminal principal)
+      export d'essai (dernier ADR : ADR-012, page dans le navigateur)
 - [ ] `docs/engines.md` : aujourd'hui `docs/engines/` MV/MZ et `wolf-uberwolf.md` ; formats Wolf à documenter
 - [ ] `CONTEXT.md` à jour (terminologie, resync, mise en page, `WolfSources`)
 - [ ] `docs/architecture.md` : retirer la monétisation et le support natif WolfX annoncés

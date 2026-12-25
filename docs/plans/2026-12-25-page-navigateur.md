@@ -198,7 +198,7 @@ Un commit par point. Le code et les documents se relisent à part.
 Fait et fusionné le 2026-12-25 (PR #52) : `docs/journal/2026-12-25-wb-lot-0-rangement.md` (écarts : `save_term_core` ajouté à WB-0a ; un test reste dans `commands/`).
 
 **Lot 1 — Lire et corriger les lignes (une PR)**
-- [ ] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app). Dans
+- [x] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app). Dans
   `tasks/todo.md`, CL-11, CL-12 et CL-D18 renvoient à ce plan.
 - [ ] **WB-2.** Fabrication de la page : `vite.web.config.ts` avec sa propre racine, sortie `dist-web/` (à ajouter à `.gitignore`), incluse par WB-D9. Sans cette
   page, `cargo build` et `cargo test` réussissent, et le programme dit comment la fabriquer. Un seul script pour l'utilisateur, `pnpm cli:build` : la page,
