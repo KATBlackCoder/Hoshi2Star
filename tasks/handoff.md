@@ -1,18 +1,19 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB, lots 3 et 4 : menu plus court, page plus claire ; codés et poussés, à relire).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #58, plan WB, lots 3 et 4 : menu plus court, page plus claire ; relue et fusionnée).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, à relire
+## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, fusionnés, à essayer
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `952c554`, deux commits de code. Journal : `docs/journal/2026-12-25-wb-lots-3-4-menu-page.md` (choix, écarts, essais, captures avant et après).
 - Lot 3 (WB-14 à WB-17) : six entrées, navigateur en premier quand il faut décider, tout se corrige encore sans navigateur, « Tout traduire, et relire dans le navigateur ».
 - Lot 4 (WB-18 à WB-23) : présentation de la page seulement ; aucune route, dépendance ni réglage en plus. App inchangée.
 - Contrôles verts : 1116 tests Rust avec `--features cli`, 931 sans (12 ignorés), 287 Vitest ; fmt, Clippy (deux versions), typecheck, lint (10 avertissements anciens), fabrication de l'app.
 - **Non vérifié :** vrai jeu, vrai modèle, Wolf, Firefox, Windows, lecteur d'écran, app lancée.
-- **Prochaine action :** relire, ouvrir la PR, fusionner sur l'accord de l'utilisateur ; puis il recompile (`pnpm cli:build`) et essaie (WB-10).
+- PR #58 relue en entier, captures comprises (rien de bloquant), et fusionnée le 2026-12-25 (`b5172fc`, commit relu `f297f76`). Contrôles non relancés en local.
+- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`) et essaie (WB-10) : petit jeu, puis vrai jeu (50 lignes, puis entier). Plus aucun lot de code dans le plan WB ; la suite se décide après cet essai.
 
 ## Gros jeux, export et pauses (2026-12-25, Claude, session cloud) — plan GJ, fusionné, à essayer
 
