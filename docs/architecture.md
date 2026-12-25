@@ -4,7 +4,7 @@
 > l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
 > (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL), puis phase 2 (programme
 > `hoshi2star-cli`, `cli/`, ADR-011) ; 2026-12-25, plan WB lot 0 (actions partagées sur les projets, les lignes et les
-> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012).
+> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012) et lot 1b (lignes en tableau).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -96,7 +96,8 @@ Aucune règle métier non plus. Erreurs : `{ "error": { "code", "message" } }`, 
 | `server.rs` | Serveur sur `127.0.0.1`, port libre, dans son propre fil ; routes ; arrêt. |
 | `access.rs` | Sécurité, avant toute route : ticket à usage unique, clé de session, `Host`, `Origin`, tailles, en-têtes. |
 | `read.rs`, `write.rs` | Routes de lecture ; correction, annulation, position. Appellent `core/` et `cli/segments.rs::control`. |
-| `answer.rs`, `link.rs`, `position.rs` | Réponses et erreurs JSON ; jeu sur lequel le terminal attend ; dernière ligne lue (fichier du dossier de données). |
+| `answer.rs`, `link.rs` | Réponses et erreurs JSON ; jeu sur lequel le terminal attend. |
+| `position.rs`, `lines_per_page.rs` | Dernière ligne lue de chaque jeu, lignes par page (et leur limite, 200) : petits fichiers du dossier de données. |
 | `page.rs` | Page incluse dans le programme (`rust-embed`), depuis `dist-web/`. Sans elle, tout compile et le programme dit comment la fabriquer. |
 | `../menu/web.rs`, `../opening.rs` | Entrées du menu, attente de « Tout faire » ; ouverture du navigateur et des dossiers. |
 
@@ -205,7 +206,8 @@ Une seconde entrée Vite (`vite.web.config.ts`, sortie `dist-web/`), fabriquée 
 |---|---|
 | `main.tsx`, `session.ts`, `api.ts` | Ticket échangé contre une session, gardée par l'onglet ; appels HTTP. |
 | `App.tsx`, `Header.tsx` | Jeu et écran montrés, bandeaux, programme arrêté. |
-| `LinesScreen.tsx`, `LineList.tsx`, `LineRow.tsx` | Filtres, recherche, liste relue toutes les 2 s, ligne corrigée sur place. |
+| `LinesScreen.tsx`, `LineList.tsx`, `LineRow.tsx` | Filtres, fichier, recherche et page demandée ; rangées relues toutes les 2 s ; une ligne corrigée sur place. |
+| `PageTable.tsx`, `Pager.tsx`, `rows.ts` | Tableau et choix de la page, sans rien savoir des lignes : à reprendre pour l'écran Noms. |
 | `useDrafts.ts`, `useCorrections.ts`, `useCheck.ts` | Saisies non enregistrées ; enregistrer et annuler, une à la fois ; contrôle de tout le jeu. |
 | `ProgressScreen.tsx`, `ProjectsScreen.tsx`, `locales/` | Avancement ; choix d'un jeu ; textes de la page. |
 

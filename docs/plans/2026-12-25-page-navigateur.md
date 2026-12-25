@@ -221,7 +221,7 @@ Fait et fusionné le 2026-12-25 (PR #52) : `docs/journal/2026-12-25-wb-lot-0-ran
 Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à part des écrans.
 
 **Lot 1b — Un tableau pour les lignes (une PR)**
-- [ ] **WB-11.** Tableau à la place des blocs, sur l'écran Lignes (WB-D16).
+- [x] **WB-11.** Tableau à la place des blocs, sur l'écran Lignes (WB-D16).
   - **Rangées serrées**, titres de colonnes toujours visibles, vrai `<table>`. Numéro : la place de la ligne dans le jeu, la même quel que soit le filtre.
     Le personnage reste visible. Traduction modifiable dans la case ; Entrée enregistre et va à la case du dessous. Dernière rangée : la page suivante, une
     fois la ligne enregistrée. Raison d'une erreur, conflit, refus et « Lignes autour » s'ouvrent sous la rangée. Fenêtre étroite : utilisable sans défilement de côté.
@@ -231,6 +231,7 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
   - **Un fichier à la fois :** liste des fichiers du jeu avec leur nombre de lignes, combinable avec les quatre filtres et la recherche. Le nombre
     de « À corriger » reste celui de tout le jeu (WB-D13), et la page dit quand la liste n'en montre qu'une partie.
   - **Saisies non enregistrées** gardées quand on change de page, de fichier ou de nombre de lignes.
+  - Fait le 2026-12-25 : `docs/journal/2026-12-25-wb-lot-1b-tableau.md` (choix, écarts, mesures). À relire.
   - Mesurer sur environ 20 000 lignes avec 200 lignes affichées : ouverture d'une page, saisie, relecture toutes les 2 s.
 
 **Lot 2 — Noms (une PR)**
