@@ -8,6 +8,11 @@
 ## Rangement avant la page (2026-12-25, Claude, session cloud) — plan WB, lot 0
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `4a48708`. Journal : `docs/journal/2026-12-25-wb-lot-0-rangement.md`. Aucun changement visible.
+- Fait : actions partagées dans `core/projects.rs`, `core/segments.rs` et `core/terminology/save.rs` ; suivi archivé avec un index ; audits dans
+  `docs/audit/` ; carte du code et sa règle.
+- Contrôles cloud verts, nombres inchangés : 1044 tests Rust avec `--features cli`, 916 sans (12 ignorés), 244 Vitest ; fmt, Clippy (deux versions),
+  typecheck et lint sans erreur.
+- **Non vérifié :** app et terminal lancés à la main, Windows.
 - **Prochaine action :** relecture du lot 0 et PR par la session locale, puis lot 1 sur accord de l'utilisateur.
 
 ## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, fusionné, essayé sur le petit jeu
@@ -26,8 +31,7 @@
   export : le zip contient « HP » et plus « Stamina ».
 - **Pas encore essayé :** question sur les noms qui se contredisent (pas de contradiction cette fois), ajout et retrait d'un nom, vrai jeu (CL-10), app, Windows.
 - Défaut vu : deux projets de même titre sont identiques dans la liste. Ajouté au plan WB (WB-4, WB-D14).
-- **Prochaine action :** plan WB, `docs/plans/2026-12-25-page-navigateur.md`, lot 0 (rangement) dans le cloud, sur accord de l'utilisateur ; puis lot 1. Rien n'est
-  codé. Remplace CL-11 et CL-12. En parallèle, l'utilisateur peut essayer un vrai jeu, 50 lignes d'abord.
+- **Prochaine action :** plan WB, `docs/plans/2026-12-25-page-navigateur.md`, lot 0 fait (section précédente) ; puis lot 1, pas codé. Remplace CL-11 et CL-12. En parallèle, l'utilisateur peut essayer un vrai jeu, 50 lignes d'abord.
 
 ## Reste à essayer (relevé le 2026-12-25 dans les sections archivées)
 
