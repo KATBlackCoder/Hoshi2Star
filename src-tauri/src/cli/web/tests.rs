@@ -188,6 +188,45 @@ impl Site {
         )
     }
 
+    /// A name the model translated, if `target` is not empty, in these lines.
+    async fn name(&self, source: &str, target: &str, part: &str, lines: &[&str]) {
+        let mut tx = self.state.db.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO terminology_entries (id, source_language, canonical_text, \
+                normalized_text, part_of_speech, semantic_type, status, origin, confidence) \
+             VALUES ('t-' || ?1, 'ja', ?1, ?1, ?2, 'general', 'active', 'lindera', 0.8)",
+        )
+        .bind(source)
+        .bind(part)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        if !target.is_empty() {
+            sqlx::query(
+                "INSERT INTO terminology_translations (id, entry_id, target_language, project_id, \
+                    target_text, enforcement, confidence, provider_id, model) \
+                 VALUES ('tt-' || ?1, 't-' || ?1, 'fr', 'p', ?2, 'preferred', 0.9, 'x', 'm')",
+            )
+            .bind(source)
+            .bind(target)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        for line in lines {
+            sqlx::query(
+                "INSERT INTO terminology_occurrences (entry_id, project_id, segment_id, \
+                    surface_text, engine_kind) VALUES ('t-' || ?1, 'p', ?2, ?1, 'dialogue')",
+            )
+            .bind(source)
+            .bind(line)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
     async fn target(&self, id: &str) -> String {
         sqlx::query_scalar("SELECT target_text FROM segments WHERE id = ?")
             .bind(id)
@@ -221,6 +260,8 @@ fn routes() -> Vec<(&'static str, Option<Value>)> {
         ("GET /api/projects/p/check?filter=toCorrect", None),
         ("GET /api/projects/p/check?filter=pointedOut", None),
         ("GET /api/projects/p/segments/s1/context", None),
+        ("GET /api/projects/p/segments?term=none", None),
+        ("GET /api/projects/p/terms", None),
         (
             "PUT /api/lines-per-page",
             Some(json!({ "linesPerPage": 100 })),
@@ -234,7 +275,26 @@ fn routes() -> Vec<(&'static str, Option<Value>)> {
             Some(json!({ "target": "Épée", "expected": "Epee" })),
         ),
         ("POST /api/projects/p/segments/s1/undo", None),
+        (
+            "POST /api/projects/p/terms",
+            Some(json!({ "source": "鳥", "target": "Oiseau" })),
+        ),
+        (
+            "PUT /api/projects/p/terms/t-犬",
+            Some(json!({ "target": "Rex", "expected": "Chien" })),
+        ),
+        (
+            "DELETE /api/projects/p/terms/t-犬",
+            Some(json!({ "expected": "Rex" })),
+        ),
     ]
+}
+
+/// What the routes above are about.
+async fn site_of_routes() -> Site {
+    let site = Site::with(&LINES).await;
+    site.name("犬", "Chien", "proper_noun", &["s2"]).await;
+    site
 }
 
 /// The ones that write a zip, or say where it is. With the status of the last
@@ -246,7 +306,7 @@ const EXPORT_ROUTES: [(&str, u16); 2] = [
 
 #[tokio::test]
 async fn nothing_is_answered_without_the_key() {
-    let site = Site::with(&LINES).await;
+    let site = site_of_routes().await;
     let key = site.key();
     let exports = EXPORT_ROUTES.map(|(route, _)| (route, None));
     for (route, body) in routes().into_iter().chain(exports) {
@@ -280,7 +340,7 @@ async fn nothing_is_answered_without_the_key() {
 
 #[tokio::test]
 async fn another_site_or_another_name_is_refused_even_with_the_key() {
-    let site = Site::with(&LINES).await;
+    let site = site_of_routes().await;
     let key = format!("Authorization: Bearer {}", site.key());
     let (port, host) = (site.port, site.host());
     let others = EXPORT_ROUTES.map(|(route, _)| (route, None));
@@ -389,7 +449,7 @@ async fn a_ticket_opens_the_page_once() {
 
 #[tokio::test]
 async fn neither_the_api_key_nor_a_folder_is_given() {
-    let site = Site::with(&LINES).await;
+    let site = site_of_routes().await;
     std::fs::write(
         site.context.data_dir.join("settings.json"),
         json!({ "ollamaUrl": "http://user:password@server.example/v1" }).to_string(),
@@ -844,12 +904,16 @@ async fn the_status_names_the_waiting_game_and_the_last_line_read() {
     let waiting = site.link.wait_for(Waiting {
         project_id: "other".to_string(),
         title: "Autre".to_string(),
+        screen: Screen::PointedOut,
     });
     let body = json!({ "segmentId": "s3" });
     let reply = site.send(&key, "PUT /api/projects/p/position", Some(body));
     assert_eq!(reply.status, 200);
     let status = site.get(&key, "/status");
-    assert_eq!(status["waiting"]["projectId"], "other");
+    assert_eq!(
+        status["waiting"],
+        json!({ "projectId": "other", "title": "Autre", "screen": "pointedOut" })
+    );
     assert_eq!(
         status["position"],
         json!({ "segmentId": "s3", "offset": 2 })
@@ -900,4 +964,273 @@ async fn the_server_stops_with_its_owner() {
     assert!(start.elapsed().as_secs() < 6, "{:?}", start.elapsed());
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     drop(open);
+}
+
+const NAMED: [(&str, &str, &str, &str); 5] = [
+    ("n1", "リンだ", "C'est Lynn", "translated"),
+    ("n2", "魔法使いリンだ", "C'est Rin la mage", "translated"),
+    ("n3", "アオイと剣", "Aoi et l'épée", "translated"),
+    ("n4", "アオイだ", "C'est Aoi", "translated"),
+    ("n5", "アオイ、リン", "", "untranslated"),
+];
+
+async fn site_with_names() -> Site {
+    let site = Site::with(&NAMED).await;
+    let name = "proper_noun";
+    site.name("リン", "Lynn", name, &["n1", "n2"]).await;
+    site.name("魔法使いリン", "Rin la mage", name, &["n2"])
+        .await;
+    site.name("アオイ", "Aoi", name, &["n3", "n4", "n5"]).await;
+    site.name("剣", "", "noun", &["n3"]).await;
+    site
+}
+
+fn sources(answer: &Value, list: &str) -> Vec<String> {
+    let terms = answer[list].as_array().unwrap().iter();
+    let source = |term: &Value| term["source"].as_str().unwrap().to_string();
+    terms.map(source).collect()
+}
+
+#[tokio::test]
+async fn the_names_are_the_short_list_of_the_terminal() {
+    let site = site_with_names().await;
+    let key = site.key();
+    let all = site.get(&key, "/terms");
+    assert_eq!(sources(&all, "terms"), ["アオイ", "リン", "魔法使いリン"]);
+    assert_eq!(
+        (&all["terms"][0]["lines"], &all["terms"][0]["examples"][0]),
+        (&json!(3), &json!("アオイと剣"))
+    );
+    assert_eq!(all["terms"][2]["linkedTo"], "リン");
+    assert_eq!((&all["total"], &all["scanned"]), (&json!(3), &json!(false)));
+    let pair = &all["contradictions"][0];
+    assert_eq!(all["contradictory"], 1);
+    assert_eq!(
+        (&pair["inside"]["target"], &pair["name"]["target"]),
+        (&json!("Lynn"), &json!("Rin la mage"))
+    );
+
+    let page = site.get(&key, "/terms?offset=1&limit=1");
+    assert_eq!(sources(&page, "terms"), ["リン"]);
+    assert_eq!(page["total"], 3);
+    // Whoever searches wants the word, name or not, by either text.
+    for (search, found) in [("剣", "剣"), ("lynn", "リン")] {
+        let page = site.get(&key, &format!("/terms?search={search}"));
+        assert_eq!(sources(&page, "terms"), [found]);
+        assert_eq!(page["contradictory"], 0);
+    }
+}
+
+#[tokio::test]
+async fn the_lines_without_a_name_are_found_exactly() {
+    let site = site_with_names().await;
+    let key = site.key();
+    sqlx::query(
+        "UPDATE terminology_translations SET target_text = 'Rin' WHERE target_text = 'Lynn'",
+    )
+    .execute(&site.state.db)
+    .await
+    .unwrap();
+    let found = site.get(&key, "/segments?term=t-リン");
+    assert_eq!(
+        (&found["total"], &found["lines"][0]["id"]),
+        (&json!(1), &json!("n1"))
+    );
+    assert_eq!(site.get(&key, "/segments?term=t-アオイ")["total"], 0);
+    assert_eq!(
+        site.get(&key, "/segments?term=t-リン&search=mage")["total"],
+        0
+    );
+}
+
+impl Site {
+    fn rename(&self, key: &str, id: &str, expected: Value, target: &str) -> Reply {
+        let line = format!("PUT /api/projects/p/terms/{id}");
+        let body = json!({ "target": target, "expected": expected });
+        self.send(key, &line, Some(body))
+    }
+
+    fn remove(&self, key: &str, id: &str, expected: Value) -> Reply {
+        let line = format!("DELETE /api/projects/p/terms/{id}");
+        self.send(key, &line, Some(json!({ "expected": expected })))
+    }
+
+    fn add(&self, key: &str, source: &str, target: &str) -> Reply {
+        let body = json!({ "source": source, "target": target });
+        self.send(key, "POST /api/projects/p/terms", Some(body))
+    }
+
+    /// The name of the list written `source`.
+    fn term(&self, key: &str, source: &str) -> Value {
+        let list = self.get(key, "/terms");
+        let mut terms = list["terms"].as_array().unwrap().iter();
+        let term = terms.find(|term| term["source"] == source);
+        term.cloned().unwrap_or(Value::Null)
+    }
+}
+
+#[tokio::test]
+async fn a_name_is_corrected_over_the_one_shown_only() {
+    let site = site_with_names().await;
+    let key = site.key();
+    let term = site.rename(&key, "t-リン", json!("Lynn"), "Rin").json()["term"].clone();
+    assert_eq!(
+        (
+            &term["target"],
+            &term["linesToRedo"],
+            &term["linesProtected"]
+        ),
+        (&json!("Rin"), &json!(1), &json!(0))
+    );
+    let list = site.get(&key, "/terms");
+    assert_eq!(
+        (&list["contradictory"], &list["linesToRedo"]),
+        (&json!(0), &json!(1))
+    );
+    // Said until the terminal has asked, also after the page is loaded again.
+    assert_eq!(site.term(&key, "リン")["linesToRedo"], 1);
+    assert!(site.term(&key, "アオイ")["linesToRedo"].is_null());
+
+    let reply = site.rename(&key, "t-リン", json!("Lynn"), "Rinne");
+    assert_eq!((reply.status, reply.code().as_str()), (409, "term_changed"));
+    assert_eq!(reply.json()["error"]["details"]["target"], "Rin");
+    let reply = site.remove(&key, "t-リン", json!("Lynn"));
+    assert_eq!(reply.code(), "term_changed");
+    assert_eq!(site.term(&key, "リン")["target"], "Rin");
+
+    // Put back as it was: nothing to ask for.
+    assert_eq!(
+        site.rename(&key, "t-リン", json!("Rin"), "Lynn").status,
+        200
+    );
+    assert!(site.term(&key, "リン")["linesToRedo"].is_null());
+
+    let blank = site.rename(&key, "t-リン", json!("Lynn"), "  ");
+    assert_eq!((blank.status, blank.code().as_str()), (400, "invalid_term"));
+    let unknown = site.rename(&key, "none", json!(null), "Rin");
+    assert_eq!(
+        (unknown.status, unknown.code().as_str()),
+        (404, "unknown_term")
+    );
+    // What was shown is not an option.
+    let line = "PUT /api/projects/p/terms/t-リン";
+    let reply = site.send(&key, line, Some(json!({ "target": "Rin" })));
+    assert_eq!(reply.status, 422);
+}
+
+#[tokio::test]
+async fn a_name_is_corrected_for_one_game_and_removed_from_all() {
+    let site = site_with_names().await;
+    let key = site.key();
+    let run = |sql: &'static str| sqlx::query(sql).execute(&site.state.db);
+    // The same names in the other game, which shares the translation of one.
+    run(
+        "INSERT INTO segments (id, source_file_id, json_key, source_text) \
+         VALUES ('o1', 'f-other', '/o1', 'アオイとリン')",
+    )
+    .await
+    .unwrap();
+    run(
+        "INSERT INTO terminology_occurrences (entry_id, project_id, segment_id, surface_text, \
+             engine_kind) SELECT id, 'other', 'o1', canonical_text, 'dialogue' \
+         FROM terminology_entries WHERE canonical_text IN ('アオイ', 'リン')",
+    )
+    .await
+    .unwrap();
+    run("UPDATE terminology_translations SET project_id = NULL WHERE target_text = 'Aoi'")
+        .await
+        .unwrap();
+    let other = || {
+        let reply = site
+            .send(&key, "GET /api/projects/other/terms", None)
+            .json();
+        let terms = reply["terms"].as_array().unwrap().clone();
+        let read = |term: Value| format!("{} {}", term["source"], term["target"]);
+        terms.into_iter().map(read).collect::<Vec<_>>()
+    };
+    let before = other();
+    assert_eq!(
+        site.rename(&key, "t-アオイ", json!("Aoi"), "Aoï").status,
+        200
+    );
+    assert_eq!(site.term(&key, "アオイ")["target"], "Aoï");
+    assert_eq!(other(), before);
+
+    assert_eq!(site.remove(&key, "t-アオイ", json!("Aoï")).status, 200);
+    assert!(site.term(&key, "アオイ").is_null());
+    assert_eq!(other().len(), 1);
+    let gone = site.rename(&key, "t-アオイ", json!("Aoï"), "Aoi");
+    assert_eq!((gone.status, gone.code().as_str()), (409, "term_removed"));
+
+    // Adding it again brings it back.
+    let term = site.add(&key, "アオイ", "Aoy").json()["term"].clone();
+    assert_eq!(
+        (&term["id"], &term["lines"]),
+        (&json!("t-アオイ"), &json!(3))
+    );
+    assert_eq!(other(), before);
+}
+
+#[tokio::test]
+async fn a_name_already_there_is_not_written_over_by_an_addition() {
+    let site = site_with_names().await;
+    let key = site.key();
+    let reply = site.add(&key, "リン", "Rinne");
+    assert_eq!((reply.status, reply.code().as_str()), (409, "term_known"));
+    assert!(reply.body.contains("リン → Lynn"), "{}", reply.body);
+    assert_eq!(site.term(&key, "リン")["target"], "Lynn");
+    // A word left out of the list, without a translation, may get one.
+    let term = site.add(&key, "剣", "épée").json()["term"].clone();
+    assert_eq!(
+        (&term["id"], &term["linesToRedo"]),
+        (&json!("t-剣"), &json!(0))
+    );
+    assert_eq!(site.term(&key, "剣")["target"], "épée");
+    let absent = site.add(&key, "猫村", "Village-Chat").json()["term"].clone();
+    assert_eq!(absent["lines"], 0);
+    let sentence = site.add(&key, "アオイは剣を持っている。リンも。", "x");
+    assert_eq!(
+        (sentence.status, sentence.code().as_str()),
+        (400, "invalid_term")
+    );
+}
+
+#[tokio::test]
+async fn no_name_is_written_during_a_run() {
+    let site = site_with_names().await;
+    let key = site.key();
+    let run = ProjectLock::acquire(&site.state.data_dir, "p")
+        .await
+        .unwrap();
+    for reply in [
+        site.rename(&key, "t-リン", json!("Lynn"), "Rin"),
+        site.remove(&key, "t-リン", json!("Lynn")),
+        site.add(&key, "剣", "épée"),
+    ] {
+        assert_eq!((reply.status, reply.code().as_str()), (409, "project_busy"));
+    }
+    assert_eq!(site.term(&key, "リン")["target"], "Lynn");
+    drop(run);
+    assert_eq!(
+        site.rename(&key, "t-リン", json!("Lynn"), "Rin").status,
+        200
+    );
+}
+
+/// The lines a person wrote are counted apart, as in the terminal.
+#[tokio::test]
+async fn a_line_corrected_by_hand_is_not_among_the_lines_to_do_again() {
+    let site = site_with_names().await;
+    let key = site.key();
+    assert_eq!(
+        site.correct(&key, "n1", "C'est Lynn", "C'est Lynn !")
+            .status,
+        200
+    );
+    let term = site.rename(&key, "t-リン", json!("Lynn"), "Rin").json()["term"].clone();
+    assert_eq!(
+        (&term["linesToRedo"], &term["linesProtected"]),
+        (&json!(0), &json!(1))
+    );
+    assert_eq!(site.get(&key, "/segments?term=t-リン")["total"], 0);
 }

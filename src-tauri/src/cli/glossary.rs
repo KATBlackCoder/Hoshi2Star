@@ -1,7 +1,7 @@
 //! `glossary`: the names and words the model must translate the same way
 //! everywhere (CL-D7). A term acts as soon as it has a translation.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -11,13 +11,14 @@ use crate::cli::args::{GlossaryAction, GlossaryListArgs, ModelArgs, ProjectArg, 
 use crate::cli::entries::Entry;
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::progress::Meter;
+use crate::cli::web::link::Link;
 use crate::cli::{projects, server, signals, Context};
 use crate::commands::terminology::{
     scan_terminology_core, terminology_provider, translate_terminology_core,
     TranslateTerminologyCommandInput, TranslateTermsError,
 };
 use crate::core::terminology::names::{self, Name};
-use crate::core::terminology::renamed::outdated_lines;
+use crate::core::terminology::renamed::{outdated_lines, Outdated};
 use crate::core::terminology::repository;
 use crate::core::terminology::save::{save_term_core, TermChange};
 use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
@@ -85,7 +86,7 @@ fn change(options: TermArgs, target: Option<String>) -> TermChange {
     }
 }
 
-fn term_error(context: &Context, error: TerminologyError) -> CliError {
+pub fn term_error(context: &Context, error: TerminologyError) -> CliError {
     match error {
         TerminologyError::InvalidInput(message) => CliError::new(
             exit::USAGE,
@@ -100,17 +101,18 @@ fn term_error(context: &Context, error: TerminologyError) -> CliError {
 }
 
 /// The active terms a query finds.
-async fn all_terms(
+pub async fn all_terms(
     context: &Context,
     state: &AppState,
     query: TerminologyQuery,
 ) -> Result<Vec<TerminologyEntryView>, CliError> {
-    names::all_entries(&state.db, query)
+    repository::list_all(&state.db, &query)
         .await
         .map_err(|error| term_error(context, error))
 }
 
-fn query(project: &Project) -> TerminologyQuery {
+/// The terms of a project that are in service.
+pub fn query(project: &Project) -> TerminologyQuery {
     TerminologyQuery {
         source_language: project.source_lang.clone(),
         target_language: project.target_lang.clone(),
@@ -120,7 +122,7 @@ fn query(project: &Project) -> TerminologyQuery {
     }
 }
 
-fn term_json(term: &TerminologyEntryView) -> Value {
+pub fn term_json(term: &TerminologyEntryView) -> Value {
     let translation = term.translation.as_ref();
     json!({
         "id": term.id,
@@ -141,7 +143,7 @@ fn term_json(term: &TerminologyEntryView) -> Value {
 }
 
 /// The short list of a project: what is shown, translated and counted.
-fn names_of(project: &Project) -> TerminologyQuery {
+pub fn names_of(project: &Project) -> TerminologyQuery {
     TerminologyQuery {
         names_only: true,
         ..query(project)
@@ -149,7 +151,7 @@ fn names_of(project: &Project) -> TerminologyQuery {
 }
 
 /// Names that contradict each other, one inside the other.
-fn contradictions_json(terms: &[TerminologyEntryView]) -> Vec<Value> {
+pub fn contradictions_json(terms: &[TerminologyEntryView]) -> Vec<Value> {
     names::contradictions(terms)
         .into_iter()
         .map(|found| {
@@ -503,6 +505,72 @@ async fn save(
         ));
     }
     Ok(outcome.next(format!("glossary list {}", short(project))))
+}
+
+/// For each of these entries, the lines translated without its name.
+pub async fn outdated_of(
+    context: &Context,
+    state: &AppState,
+    project_id: &str,
+    entries: Vec<String>,
+) -> Result<Vec<(String, Outdated)>, CliError> {
+    let mut found = Vec::new();
+    for entry in entries {
+        let outdated = outdated_lines(&state.db, project_id, &entry)
+            .await
+            .map_err(|error| term_error(context, error))?;
+        found.push((entry, outdated));
+    }
+    Ok(found)
+}
+
+/// A name corrected in the page, and the lines translated without it.
+pub struct Corrected {
+    pub entry_id: String,
+    pub source: String,
+    pub target: String,
+    /// Whether the lines without it prevent the export.
+    pub is_required: bool,
+    pub outdated: Outdated,
+}
+
+/// The names of the project that were corrected in the page since the last
+/// question about their lines. One removed since is no longer one of them.
+pub async fn corrected_in_page(
+    context: &Context,
+    link: &Link,
+    project_id: &str,
+) -> Result<Vec<Corrected>, CliError> {
+    let entries = link.renamed(project_id);
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let state = context.state().await?;
+    let project = projects::find(context, &state, project_id).await?;
+    let mut terms = all_terms(context, &state, query(&project)).await?;
+    let mut corrected = Vec::new();
+    for (entry_id, outdated) in outdated_of(context, &state, project_id, entries).await? {
+        let found = terms.iter().position(|term| term.id == entry_id);
+        let term = found.map(|place| terms.swap_remove(place));
+        match term.and_then(|term| Some((term.canonical_text, term.translation?))) {
+            Some((source, translation)) => corrected.push(Corrected {
+                entry_id,
+                source,
+                target: translation.target_text,
+                is_required: translation.enforcement == Enforcement::Required,
+                outdated,
+            }),
+            None => link.forget_renamed(project_id, &entry_id),
+        }
+    }
+    Ok(corrected)
+}
+
+/// How many different lines, one of them having several names.
+pub fn lines_to_redo<'a>(outdated: impl IntoIterator<Item = &'a Outdated>) -> usize {
+    let lines = outdated.into_iter().flat_map(|outdated| &outdated.lines);
+    let ids: HashSet<&str> = lines.map(|line| line.id.as_str()).collect();
+    ids.len()
 }
 
 /// The entry of a term that must exist.

@@ -5,7 +5,7 @@ use std::process::Stdio;
 
 use serde_json::{json, Value};
 
-use crate::menu::{blocked_menu, file_manager, hold_project, project_menu, ready};
+use crate::menu::{blocked_menu, file_manager, hold_project, project_menu, ready, translated};
 use crate::terminal::{ended, plain, wait_until, Terminal};
 use crate::world::{block_on, finish, World};
 
@@ -46,6 +46,17 @@ impl Page {
         let (status, answer) = self.try_call(method, path, body).unwrap();
         assert_eq!(status, 200, "{path}: {answer}");
         answer
+    }
+
+    /// Give another translation to a name, over the one shown.
+    fn rename(&self, id: &str, source: &str, target: &str) -> Value {
+        let terms = format!("/projects/{id}/terms");
+        let list = self.call("GET", &terms, Value::Null);
+        let mut names = list["terms"].as_array().unwrap().iter();
+        let name = names.find(|name| name["source"] == source).unwrap();
+        let path = format!("{terms}/{}", name["id"].as_str().unwrap());
+        let body = json!({ "target": target, "expected": name["target"] });
+        self.call("PUT", &path, body)["term"].clone()
     }
 
     fn status(&self, id: &str) -> Value {
@@ -419,4 +430,133 @@ fn web_serves_the_page_until_ctrl_c() {
     );
     let unknown = world.run(&["web", "nothing"]);
     assert_eq!(unknown.code, 2);
+}
+
+const IN_PAGE: &str = "Relire dans le navigateur";
+const AGAIN: &str = "Les retraduire maintenant";
+
+fn target_of(world: &World, id: &str, source: &str) -> String {
+    let found = world.data(&["segments", id, "--search", source]);
+    let lines = found["segments"].as_array().unwrap();
+    let line = lines.iter().find(|line| line["source"] == source);
+    line.unwrap()["target"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn names_that_contradict_are_corrected_in_the_page_before_the_lines() {
+    let (world, server, id) = ready();
+    server.answer("リン", "Lynn");
+    server.answer("魔法使いリン", "Rin the Wizard");
+    let asked = file_manager(&world, 0);
+    let mut menu = project_menu(&world);
+    menu.choose(&[ACTIONS], 0);
+    menu.pick(&["se contredisent", IN_PAGE, "Continuer ainsi"], IN_PAGE);
+    menu.read(&["Page ouverte", WAIT, STOP]);
+    let page = Page::enter(&opened(&asked));
+    let target = json!({ "projectId": id, "screen": "names" });
+    assert_eq!(page.session["target"], target);
+    assert_eq!(page.status(&id)["waiting"]["screen"], "names");
+    let list = page.call("GET", &format!("/projects/{id}/terms"), Value::Null);
+    assert_eq!(list["contradictory"], 1, "{list}");
+
+    // Nothing corrected: the question comes back.
+    menu.press("\r");
+    menu.pick(&["se contredisent", IN_PAGE, "Continuer ainsi"], IN_PAGE);
+    menu.read(&["Page ouverte", WAIT, STOP]);
+    page.rename(&id, "リン", "Rin");
+    menu.press("\r");
+    // No line was translated without it yet: nothing to ask.
+    let shown = menu.choose(&["34 lignes à traduire", "Retour"], 0);
+    assert!(!plain(&shown).contains(AGAIN), "{shown}");
+    menu.read(&["34 traduites", "Le jeu est traduit", "Retour au menu"]);
+    assert!(page.status(&id)["waiting"].is_null());
+    assert_eq!(target_of(&world, &id, "魔法使いリン"), "Rin the Wizard");
+}
+
+#[test]
+fn the_lines_without_the_names_of_the_page_are_offered_once() {
+    let (world, server, id, _game) = translated();
+    let asked = file_manager(&world, 0);
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], "Relire et corriger");
+    menu.pick(&["Relire les noms", "Retour"], "Relire les noms");
+    menu.pick(&["Choisis un nom", IN_PAGE], IN_PAGE);
+    menu.read(&["Page ouverte", WAIT, STOP]);
+    let page = Page::enter(&opened(&asked));
+    // Three names, one corrected twice, and one put back as it was.
+    assert!(page.rename(&id, "案内人", "Portier")["linesToRedo"].as_i64() > Some(0));
+    page.rename(&id, "案内人", "Guide du village");
+    let gold = page.rename(&id, "ゴールド", "Or fin");
+    assert!(gold["linesToRedo"].as_i64() > Some(0), "{gold}");
+    page.rename(&id, "リン", "Lynn");
+    // As `translated` made it.
+    page.rename(&id, "リン", "Rin");
+    menu.press("\r");
+    let shown = plain(&menu.read(&["Noms corrigés dans la page", AGAIN, "Non"]));
+    assert!(shown.contains("案内人 → Guide du village : "), "{shown}");
+    assert!(shown.contains("ゴールド → Or fin : "), "{shown}");
+    assert!(!shown.contains("リン →"), "{shown}");
+    let others = "SELECT id || target_text FROM segments WHERE id NOT IN \
+         (SELECT segment_id FROM terminology_occurrences o JOIN terminology_entries e \
+          ON e.id = o.entry_id WHERE e.canonical_text IN ('案内人', 'ゴールド')) ORDER BY id";
+    let untouched = world.query(others);
+    let calls = server.calls().len();
+    menu.pick_in(&shown, "Oui");
+    menu.read(&["Choisis un nom", IN_PAGE, "Retour"]);
+    assert_eq!(target_of(&world, &id, "案内人"), "Guide du village");
+    assert!(server.calls().len() >= calls);
+    assert_eq!(world.query(others), untouched);
+    // Asked once: the page no longer says so either.
+    let list = page.call("GET", &format!("/projects/{id}/terms"), Value::Null);
+    assert_eq!(list["linesToRedo"], 0, "{list}");
+}
+
+/// The tab, and even the program that serves it, may be gone: the menu knows.
+#[test]
+fn names_of_a_closed_page_are_asked_about_later_and_may_be_left() {
+    let (world, server, id, _game) = translated();
+    let asked = file_manager(&world, 0);
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], OPEN);
+    let shown = menu.read(&["Page ouverte", ACTIONS, "Quitter"]);
+    let page = Page::enter(&opened(&asked));
+    page.rename(&id, "案内人", "Portier");
+    drop(page);
+    let texts = "SELECT target_text FROM segments ORDER BY id";
+    let (before, calls) = (world.query(texts), server.calls().len());
+    menu.pick_in(&shown, "Relire et corriger");
+    menu.pick(&["Relire les noms", "Retour"], "Relire les noms");
+    menu.pick(&["案内人 → Portier", AGAIN, "Non"], "Non");
+    menu.pick(&["Laissées telles quelles", "Choisis un nom"], "Retour");
+    menu.pick(&["Relire les noms", "Retour"], "Relire les noms");
+    let shown = menu.read(&["Choisis un nom", IN_PAGE]);
+    assert!(!plain(&shown).contains(AGAIN), "{shown}");
+    assert_eq!(world.query(texts), before);
+    assert_eq!(server.calls().len(), calls);
+}
+
+/// Without the menu, nobody asks: the command is given.
+#[test]
+fn web_says_how_to_translate_again_the_lines_without_a_name() {
+    let (world, _server, id, _game) = translated();
+    let log = world.path().join("log");
+    let file = std::fs::File::create(&log).unwrap();
+    let mut child = world
+        .command(&["web", &id, "--no-open"])
+        .stdout(file.try_clone().unwrap())
+        .stderr(file)
+        .spawn()
+        .unwrap();
+    let read = || std::fs::read_to_string(&log).unwrap();
+    wait_until("the address", || read().contains("Ctrl+C"));
+    let page = Page::enter(&shown_address(&read()));
+    page.rename(&id, "案内人", "Portier");
+    let pid = child.id().to_string();
+    let interrupted = std::process::Command::new("kill")
+        .args(["-INT", &pid])
+        .status();
+    assert!(interrupted.unwrap().success());
+    assert_eq!(ended(&mut child), Some(0));
+    let command = format!("translate {} --again '案内人'", &id[..8]);
+    assert!(plain(&read()).contains(&command), "{}", read());
 }

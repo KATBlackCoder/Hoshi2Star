@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 
-use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{Acquire, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqliteExecutor, SqlitePool};
 
 use crate::db::pool::begin_write;
 
@@ -16,6 +16,8 @@ use super::{Result, TerminologyError};
 
 pub const MAX_PAGE_SIZE: i64 = 200;
 const MAX_DELETE_ENTRIES: usize = 10_000;
+/// Below the limit of variables of SQLite.
+const IDS_PER_QUERY: usize = 10_000;
 const CONTEXTS_PER_ENTRY: i64 = 3;
 
 #[derive(Debug, FromRow)]
@@ -117,8 +119,22 @@ fn push_common_filters<'args>(
             .push(" AND (entry.canonical_text LIKE ")
             .push_bind(pattern.clone())
             .push(" ESCAPE '\\' OR entry.reading LIKE ")
-            .push_bind(pattern)
-            .push(" ESCAPE '\\')");
+            .push_bind(pattern.clone())
+            .push(" ESCAPE '\\'");
+        if query.search_translations {
+            builder
+                .push(
+                    " OR EXISTS (SELECT 1 FROM terminology_translations written \
+                       WHERE written.entry_id = entry.id AND written.target_language = ",
+                )
+                .push_bind(query.target_language.trim().to_lowercase())
+                .push(" AND (written.project_id IS NULL OR written.project_id = ")
+                .push_bind(query.project_id.as_deref())
+                .push(") AND written.target_text LIKE ")
+                .push_bind(pattern)
+                .push(" ESCAPE '\\')");
+        }
+        builder.push(")");
     }
     if let Some(part_of_speech) = query.part_of_speech {
         builder
@@ -183,14 +199,53 @@ fn push_common_filters<'args>(
 }
 
 pub async fn list(pool: &SqlitePool, query: &TerminologyQuery) -> Result<PaginatedTerminology> {
+    list_in(&mut *pool.acquire().await?, query).await
+}
+
+/// [`list`], as a part of a transaction.
+pub async fn list_in(
+    db: &mut SqliteConnection,
+    query: &TerminologyQuery,
+) -> Result<PaginatedTerminology> {
     validate_query(query)?;
 
     let mut count_builder =
         QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM terminology_entries entry");
     push_occurrence_join(&mut count_builder, query.project_id.as_deref());
     push_common_filters(&mut count_builder, query);
-    let total: i64 = count_builder.build_query_scalar().fetch_one(pool).await?;
+    let total: i64 = count_builder
+        .build_query_scalar()
+        .fetch_one(&mut *db)
+        .await?;
 
+    let offset = query.page * query.page_size;
+    let items = entries(db, query, query.page_size, offset).await?;
+
+    Ok(PaginatedTerminology {
+        items,
+        total,
+        page: query.page,
+        page_size: query.page_size,
+    })
+}
+
+/// Every entry a query finds, in the order of [`list`], whatever its page.
+pub async fn list_all(
+    pool: &SqlitePool,
+    query: &TerminologyQuery,
+) -> Result<Vec<TerminologyEntryView>> {
+    validate_query(query)?;
+    let mut db = pool.acquire().await?;
+    // For SQLite, a negative limit is none.
+    entries(&mut db, query, -1, 0).await
+}
+
+async fn entries(
+    db: &mut SqliteConnection,
+    query: &TerminologyQuery,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<TerminologyEntryView>> {
     let mut page_builder = QueryBuilder::<Sqlite>::new(
         "SELECT entry.id, entry.source_language, entry.canonical_text, \
                 entry.normalized_text, entry.reading, entry.part_of_speech, \
@@ -248,34 +303,31 @@ pub async fn list(pool: &SqlitePool, query: &TerminologyQuery) -> Result<Paginat
     push_common_filters(&mut page_builder, query);
     page_builder
         .push(" ORDER BY entry.normalized_text ASC, entry.semantic_type ASC LIMIT ")
-        .push_bind(query.page_size)
+        .push_bind(limit)
         .push(" OFFSET ")
-        .push_bind(query.page * query.page_size);
+        .push_bind(offset);
 
-    let rows: Vec<EntryRow> = page_builder.build_query_as().fetch_all(pool).await?;
+    let rows: Vec<EntryRow> = page_builder.build_query_as().fetch_all(&mut *db).await?;
     let entry_ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
     let translation_ids = rows
         .iter()
         .filter_map(|row| row.translation_id.clone())
         .collect::<Vec<_>>();
-    let contexts = load_contexts(pool, &entry_ids, query.project_id.as_deref()).await?;
-    let variants = load_target_variants(pool, &translation_ids).await?;
+    let (mut contexts, mut variants) = (HashMap::new(), HashMap::new());
+    for ids in entry_ids.chunks(IDS_PER_QUERY) {
+        contexts.extend(load_contexts(db, ids, query.project_id.as_deref()).await?);
+    }
+    for ids in translation_ids.chunks(IDS_PER_QUERY) {
+        variants.extend(load_target_variants(db, ids).await?);
+    }
 
-    let items = rows
-        .into_iter()
+    rows.into_iter()
         .map(|row| row.into_view(&contexts, &variants))
-        .collect::<Result<Vec<_>>>()?;
-
-    Ok(PaginatedTerminology {
-        items,
-        total,
-        page: query.page,
-        page_size: query.page_size,
-    })
+        .collect()
 }
 
 async fn load_contexts(
-    pool: &SqlitePool,
+    db: &mut SqliteConnection,
     entry_ids: &[String],
     project_id: Option<&str>,
 ) -> Result<HashMap<String, Vec<TerminologyContextView>>> {
@@ -312,7 +364,7 @@ async fn load_contexts(
         .push_bind(CONTEXTS_PER_ENTRY)
         .push(" ORDER BY entry_id, context_rank");
 
-    let rows: Vec<ContextRow> = builder.build_query_as().fetch_all(pool).await?;
+    let rows: Vec<ContextRow> = builder.build_query_as().fetch_all(db).await?;
     let mut contexts: HashMap<String, Vec<TerminologyContextView>> = HashMap::new();
     for row in rows {
         contexts
@@ -330,7 +382,7 @@ async fn load_contexts(
 }
 
 async fn load_target_variants(
-    pool: &SqlitePool,
+    db: &mut SqliteConnection,
     translation_ids: &[String],
 ) -> Result<HashMap<String, Vec<String>>> {
     if translation_ids.is_empty() {
@@ -345,7 +397,7 @@ async fn load_target_variants(
     }
     separated.push_unseparated(") ORDER BY translation_id, normalized_text");
 
-    let rows: Vec<(String, String)> = builder.build_query_as().fetch_all(pool).await?;
+    let rows: Vec<(String, String)> = builder.build_query_as().fetch_all(db).await?;
     let mut variants: HashMap<String, Vec<String>> = HashMap::new();
     for (translation_id, text) in rows {
         variants.entry(translation_id).or_default().push(text);
@@ -415,7 +467,7 @@ impl EntryRow {
 }
 
 pub async fn create_entry(
-    pool: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     input: &CreateTermInput,
 ) -> Result<TerminologyEntryView> {
     let source_language = normalize_language(&input.source_language)?;
@@ -446,7 +498,7 @@ pub async fn create_entry(
     .bind(input.part_of_speech.as_str())
     .bind(&semantic_type)
     .bind(sense_key)
-    .execute(pool)
+    .execute(db)
     .await?;
 
     Ok(TerminologyEntryView {
@@ -474,10 +526,18 @@ pub async fn update_entry(
     pool: &SqlitePool,
     input: &UpdateTermInput,
 ) -> Result<TerminologyEntryView> {
+    update_entry_in(&mut *pool.acquire().await?, input).await
+}
+
+/// [`update_entry`], as a part of a transaction.
+pub async fn update_entry_in(
+    db: &mut SqliteConnection,
+    input: &UpdateTermInput,
+) -> Result<TerminologyEntryView> {
     let source_language: String =
         sqlx::query_scalar("SELECT source_language FROM terminology_entries WHERE id = ?")
             .bind(&input.id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *db)
             .await?
             .ok_or_else(|| TerminologyError::NotFound(input.id.clone()))?;
     let canonical_text = input.canonical_text.trim();
@@ -505,7 +565,7 @@ pub async fn update_entry(
     .bind(sense_key)
     .bind(input.status.as_str())
     .bind(&input.id)
-    .execute(pool)
+    .execute(&mut *db)
     .await?;
 
     Ok(TerminologyEntryView {
@@ -518,9 +578,9 @@ pub async fn update_entry(
         semantic_type,
         sense_key: sense_key.to_string(),
         status: input.status,
-        origin: current_origin(pool, &input.id).await?,
-        confidence: current_confidence(pool, &input.id).await?,
-        occurrence_count: occurrence_count(pool, &input.id, None).await?,
+        origin: current_origin(&mut *db, &input.id).await?,
+        confidence: current_confidence(&mut *db, &input.id).await?,
+        occurrence_count: occurrence_count(&mut *db, &input.id, None).await?,
         line_count: 0,
         translation: None,
         has_project_translation: false,
@@ -529,13 +589,13 @@ pub async fn update_entry(
     })
 }
 
-pub async fn archive_entry(pool: &SqlitePool, entry_id: &str) -> Result<()> {
+pub async fn archive_entry(db: impl SqliteExecutor<'_>, entry_id: &str) -> Result<()> {
     let result = sqlx::query(
         "UPDATE terminology_entries SET status = 'archived', updated_at = datetime('now') \
          WHERE id = ?",
     )
     .bind(entry_id)
-    .execute(pool)
+    .execute(db)
     .await?;
     if result.rows_affected() == 0 {
         return Err(TerminologyError::NotFound(entry_id.to_string()));
@@ -589,6 +649,14 @@ pub async fn upsert_translation(
     pool: &SqlitePool,
     input: &UpsertTranslationInput,
 ) -> Result<TerminologyTranslationView> {
+    upsert_translation_in(&mut *pool.acquire().await?, input).await
+}
+
+/// [`upsert_translation`], as a part of a transaction.
+pub async fn upsert_translation_in(
+    db: &mut SqliteConnection,
+    input: &UpsertTranslationInput,
+) -> Result<TerminologyTranslationView> {
     let target_language = normalize_language(&input.target_language)?;
     let target_text = input.target_text.trim();
     if target_text.is_empty() {
@@ -602,7 +670,7 @@ pub async fn upsert_translation(
         ));
     }
 
-    let mut transaction = pool.begin().await?;
+    let mut transaction = db.begin().await?;
     let new_id = uuid::Uuid::new_v4().to_string();
     if let Some(project_id) = input.project_id.as_deref() {
         sqlx::query(
@@ -898,7 +966,7 @@ pub async fn was_scanned(pool: &SqlitePool, project_id: &str) -> Result<bool> {
 /// The entry of a term written `text`, whatever its status: the one the scan
 /// would use when several share the text.
 pub async fn find_entry_id(
-    pool: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     source_language: &str,
     text: &str,
 ) -> Result<Option<String>> {
@@ -912,7 +980,7 @@ pub async fn find_entry_id(
     )
     .bind(&source_language)
     .bind(normalize_term(text, &source_language)?)
-    .fetch_optional(pool)
+    .fetch_optional(db)
     .await?)
 }
 
@@ -923,11 +991,27 @@ pub async fn view_entry(
     target_language: &str,
     project_id: &str,
 ) -> Result<TerminologyEntryView> {
+    view_entry_in(
+        &mut *pool.acquire().await?,
+        entry_id,
+        target_language,
+        project_id,
+    )
+    .await
+}
+
+/// [`view_entry`], as a part of a transaction.
+pub async fn view_entry_in(
+    db: &mut SqliteConnection,
+    entry_id: &str,
+    target_language: &str,
+    project_id: &str,
+) -> Result<TerminologyEntryView> {
     let found: Option<(String, String)> = sqlx::query_as(
         "SELECT source_language, canonical_text FROM terminology_entries WHERE id = ?",
     )
     .bind(entry_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *db)
     .await?;
     let not_found = || TerminologyError::NotFound(entry_id.to_string());
     let (source_language, canonical_text) = found.ok_or_else(not_found)?;
@@ -945,7 +1029,7 @@ pub async fn view_entry(
         query.project_id = project_id;
         query.page = 0;
         loop {
-            let page = list(pool, &query).await?;
+            let page = list_in(&mut *db, &query).await?;
             let last = page.items.len() < MAX_PAGE_SIZE as usize;
             if let Some(entry) = page.items.into_iter().find(|entry| entry.id == entry_id) {
                 return Ok(entry);
@@ -1048,25 +1132,25 @@ fn normalized_semantic_type(value: &str) -> Result<String> {
     Ok(normalized)
 }
 
-async fn current_origin(pool: &SqlitePool, entry_id: &str) -> Result<TermOrigin> {
+async fn current_origin(db: impl SqliteExecutor<'_>, entry_id: &str) -> Result<TermOrigin> {
     let value: String = sqlx::query_scalar("SELECT origin FROM terminology_entries WHERE id = ?")
         .bind(entry_id)
-        .fetch_one(pool)
+        .fetch_one(db)
         .await?;
     TermOrigin::from_str(&value)
 }
 
-async fn current_confidence(pool: &SqlitePool, entry_id: &str) -> Result<f64> {
+async fn current_confidence(db: impl SqliteExecutor<'_>, entry_id: &str) -> Result<f64> {
     Ok(
         sqlx::query_scalar("SELECT confidence FROM terminology_entries WHERE id = ?")
             .bind(entry_id)
-            .fetch_one(pool)
+            .fetch_one(db)
             .await?,
     )
 }
 
 async fn occurrence_count(
-    pool: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
     entry_id: &str,
     project_id: Option<&str>,
 ) -> Result<i64> {
@@ -1077,7 +1161,7 @@ async fn occurrence_count(
         )
         .bind(entry_id)
         .bind(project_id)
-        .fetch_one(pool)
+        .fetch_one(db)
         .await?
     } else {
         sqlx::query_scalar(
@@ -1085,7 +1169,7 @@ async fn occurrence_count(
              WHERE entry_id = ?",
         )
         .bind(entry_id)
-        .fetch_one(pool)
+        .fetch_one(db)
         .await?
     };
     Ok(count)

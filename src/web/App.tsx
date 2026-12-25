@@ -10,15 +10,17 @@ import { useExplain } from "./format";
 import { Header } from "./Header";
 import { createI18n } from "./i18n";
 import { LinesScreen } from "./LinesScreen";
+import { NamesScreen } from "./NamesScreen";
 import { ProgressScreen } from "./ProgressScreen";
 import { ProjectsScreen } from "./ProjectsScreen";
 import { REFRESH } from "./refresh";
 import { keepSession } from "./session";
-import type { Screen, Session } from "./types";
+import type { Session, Target } from "./types";
 import { useCheck } from "./useCheck";
 import { useCorrections } from "./useCorrections";
 import { useDrafts } from "./useDrafts";
 import { useExport } from "./useExport";
+import { useNames } from "./useNames";
 
 function createClient() {
   return new QueryClient({
@@ -106,14 +108,30 @@ function Workspace({ session }: { session: Session }) {
   const [place, setPlace] = useState(session.target);
   const drafts = useDrafts();
   const corrections = useCorrections(api, drafts);
-  const { projectId, screen } = place;
+  const names = useNames(api, drafts);
+  const { projectId, screen, without } = place;
   // Chosen here, before the server says it.
   const [linesPerPage, setLinesPerPage] = useState<number>();
-  const check = useCheck(api, projectId, corrections.count);
+  const check = useCheck(
+    api,
+    projectId,
+    // A name too changes what is right in a line.
+    corrections.count + names.count,
+  );
 
-  const go = (projectId: string | null, screen: Screen) => {
-    setPlace({ projectId, screen });
-    keepSession({ ...session, target: { projectId, screen } });
+  const go = (
+    projectId: string | null,
+    screen: Target["screen"],
+    without?: Target["without"],
+  ) => {
+    const target = { projectId, screen, without };
+    setPlace(target);
+    keepSession({ ...session, target });
+  };
+  const resize = (size: number) => {
+    setLinesPerPage(size);
+    // Lost if it fails: the page already says that nobody answers.
+    api.show(size).catch(() => undefined);
   };
 
   const projects = useQuery({
@@ -180,20 +198,29 @@ function Workspace({ session }: { session: Session }) {
           names={session.names}
           toCorrect={() => go(projectId, "toCorrect")}
         />
+      ) : screen === "names" ? (
+        <NamesScreen
+          key={projectId}
+          api={api}
+          status={status.data}
+          drafts={drafts}
+          names={names}
+          entries={session.names}
+          size={linesPerPage ?? status.data.linesPerPage}
+          resize={resize}
+          showLines={(name) => go(projectId, "lines", name)}
+        />
       ) : (
         <LinesScreen
-          key={`${projectId} ${screen}`}
+          key={`${projectId} ${screen} ${without?.id ?? ""}`}
           api={api}
           status={status.data}
           filter={screen === "lines" ? "all" : screen}
+          without={without}
           drafts={drafts}
           corrections={corrections}
           size={linesPerPage ?? status.data.linesPerPage}
-          resize={(size) => {
-            setLinesPerPage(size);
-            // Lost if it fails: the page already says that nobody answers.
-            api.show(size).catch(() => undefined);
-          }}
+          resize={resize}
           check={check}
           exporting={exporting}
           names={session.names}

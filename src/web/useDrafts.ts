@@ -1,11 +1,9 @@
 import { useCallback, useMemo, useState } from "react";
-import type { Line } from "./types";
-
 /** A text typed and not saved. */
 export interface Draft {
   projectId: string;
   text: string;
-  /** What the line held when the typing began: nothing else is replaced. */
+  /** What the line, or the name, held when the typing began: nothing else is replaced. */
   base: string;
 }
 
@@ -13,6 +11,14 @@ export interface Draft {
 export function shown(text: string): string {
   return text.replace(/\r\n/g, "\n");
 }
+
+/** A name being added. */
+export interface NewName {
+  source: string;
+  target: string;
+}
+
+const NO_NAME: NewName = { source: "", target: "" };
 
 /** The texts not saved, kept while other lines, screens or games are shown. */
 export function useDrafts() {
@@ -26,15 +32,18 @@ export function useDrafts() {
       return next;
     });
   }, []);
-  const type = useCallback((projectId: string, line: Line, text: string) => {
-    setAll((all) => {
-      const next = new Map(all);
-      const base = all.get(line.id)?.base ?? line.target;
-      if (text === shown(line.target)) next.delete(line.id);
-      else next.set(line.id, { projectId, text, base });
-      return next;
-    });
-  }, []);
+  const type = useCallback(
+    (projectId: string, line: { id: string; target: string }, text: string) => {
+      setAll((all) => {
+        const next = new Map(all);
+        const base = all.get(line.id)?.base ?? line.target;
+        if (text === shown(line.target)) next.delete(line.id);
+        else next.set(line.id, { projectId, text, base });
+        return next;
+      });
+    },
+    [],
+  );
 
   /** `saved` was written, and the line holds `target`: what was typed since
    * is another draft. */
@@ -49,18 +58,31 @@ export function useDrafts() {
     });
   }, []);
 
+  /** One by game at most. */
+  const [added, setAdded] = useState<ReadonlyMap<string, NewName>>(new Map());
+  const typeNew = useCallback((projectId: string, name: NewName | null) => {
+    setAdded((added) => {
+      const next = new Map(added);
+      if (name?.source || name?.target) next.set(projectId, name);
+      else next.delete(projectId);
+      return next;
+    });
+  }, []);
+
   return useMemo(
     () => ({
       get: (id: string) => all.get(id),
-      count: all.size,
+      count: all.size + added.size,
       countOf: (projectId: string) =>
         [...all.values()].filter((draft) => draft.projectId === projectId)
-          .length,
+          .length + (added.has(projectId) ? 1 : 0),
       type,
       drop,
       settle,
+      newName: (projectId: string) => added.get(projectId) ?? NO_NAME,
+      typeNew,
     }),
-    [all, type, drop, settle],
+    [all, added, type, drop, settle, typeNew],
   );
 }
 

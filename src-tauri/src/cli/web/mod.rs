@@ -7,7 +7,7 @@
 //! - `access`: tickets, sessions, and what every request must prove;
 //! - `server`: the thread, the routes put together, the headers of every answer;
 //! - `answer`: errors, with the codes of `--json`;
-//! - `read`, `write`, `export`: the routes;
+//! - `read`, `write`, `names`, `export`: the routes;
 //! - `position`, `lines_per_page`: what the page finds again at its next opening;
 //! - `link`: what the terminal and the page tell each other;
 //! - `page`: the files of the page, inside the program;
@@ -19,6 +19,7 @@ mod command;
 mod export;
 mod lines_per_page;
 pub mod link;
+mod names;
 mod page;
 mod position;
 mod read;
@@ -52,6 +53,7 @@ pub enum Screen {
     Lines,
     ToCorrect,
     PointedOut,
+    Names,
     Progress,
 }
 

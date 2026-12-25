@@ -77,7 +77,7 @@ export function useCorrections(api: Api, drafts: Drafts) {
         } catch (error) {
           const target =
             error instanceof ApiError && error.code === "segment_changed"
-              ? error.details?.target
+              ? (error.details?.target ?? undefined)
               : undefined;
           // The line then shows both texts, and lets the user choose.
           if (target !== undefined) await show(projectId, { id, target });

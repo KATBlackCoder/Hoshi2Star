@@ -8,6 +8,7 @@ import { getPlaceholderRegex } from "@/lib/constants";
 import { buildHighlightedNodes } from "@/lib/highlight-utils";
 import { cn } from "@/lib/utils";
 import type { Api } from "./api";
+import { Changed } from "./Changed";
 import { useExplain, useNumber } from "./format";
 import { DetailRow } from "./PageTable";
 import type { Line, Neighbor, Status } from "./types";
@@ -170,32 +171,14 @@ export const LineRow = memo(function LineRow(props: LineRowProps) {
       {hasDetails && (
         <DetailRow columns={COLUMNS} className={color}>
           {isChanged && (
-            <div role="alert" className="grid gap-1.5 rounded-lg border p-2">
-              <p className="font-medium">{t("changed")}</p>
-              <p
-                lang={status.targetLang}
-                className="text-safe text-base whitespace-pre-wrap"
-              >
-                {saved || t("changedEmpty")}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={isSaving}
-                  onClick={() => onSave(line.id, text, line.target)}
-                >
-                  {t("keepMine")}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onDrop(line.id)}
-                >
-                  {t("takeCurrent")}
-                </Button>
-              </div>
-            </div>
+            <Changed
+              title={t("changed")}
+              text={saved}
+              lang={status.targetLang}
+              isSaving={isSaving}
+              keep={() => void onSave(line.id, text, line.target)}
+              drop={() => onDrop(line.id)}
+            />
           )}
           {error && (
             <p role="alert" className="text-destructive">

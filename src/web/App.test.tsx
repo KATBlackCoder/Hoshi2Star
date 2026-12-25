@@ -166,7 +166,7 @@ describe("lines", () => {
     const server = fakeServer(many(230));
     open(server);
     await field("行1");
-    const lines = screen.getByLabelText("Lignes par page");
+    const lines = screen.getByLabelText("Par page");
     const page = screen.getByLabelText("Page");
     await userEvent.type(page, "3{Enter}");
     await field("行130");
@@ -377,7 +377,11 @@ describe("lines", () => {
       ["\\V[1]円", "De l'argent"],
     ]);
     server.session.target.screen = "toCorrect";
-    server.status.waiting = { projectId: "p1", title: "Jeu 1" };
+    server.status.waiting = {
+      projectId: "p1",
+      title: "Jeu 1",
+      screen: "toCorrect",
+    };
     open(server);
     const money = await field("\\V[1]円");
     expect(screen.queryByLabelText("Traduction de : はい")).toBeNull();
@@ -417,7 +421,11 @@ describe("lines", () => {
 
   it("keeps what was typed when the program is stopped, or another game shown", async () => {
     const server = fakeServer([["はい", "Oui"]]);
-    server.status.waiting = { projectId: "p2", title: "Jeu 2" };
+    server.status.waiting = {
+      projectId: "p2",
+      title: "Jeu 2",
+      screen: "toCorrect",
+    };
     open(server);
     fireEvent.change(await field("はい"), { target: { value: "Ouais" } });
     expect(screen.getByText(/Le terminal attend sur « Jeu 2 »/)).toBeVisible();

@@ -1,17 +1,13 @@
 //! The short list of a game's names, as a person reads it: the most used
 //! first, those that share a name together, and those that contradict each
 //! other. What belongs to the list is decided by `names_only`, in
-//! [`repository::list`].
+//! [`super::repository::list`].
 
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
-use sqlx::SqlitePool;
-
-use super::repository::{self, MAX_PAGE_SIZE};
 use super::resolver::respects;
-use super::types::{Enforcement, PartOfSpeech, TerminologyEntryView, TerminologyQuery};
-use super::Result;
+use super::types::{Enforcement, PartOfSpeech, TerminologyEntryView};
 
 /// A name of the list.
 #[derive(Debug, Clone)]
@@ -28,25 +24,6 @@ pub struct Name {
 pub struct Contradiction<'a> {
     pub name: &'a TerminologyEntryView,
     pub inside: &'a TerminologyEntryView,
-}
-
-/// Every entry `query` finds, page after page.
-pub async fn all_entries(
-    pool: &SqlitePool,
-    mut query: TerminologyQuery,
-) -> Result<Vec<TerminologyEntryView>> {
-    query.page = 0;
-    query.page_size = MAX_PAGE_SIZE;
-    let mut entries = Vec::new();
-    loop {
-        let page = repository::list(pool, &query).await?.items;
-        let last = page.len() < MAX_PAGE_SIZE as usize;
-        entries.extend(page);
-        if last {
-            return Ok(entries);
-        }
-        query.page += 1;
-    }
 }
 
 /// The names in reading order: by number of lines, each one followed by those
@@ -84,11 +61,13 @@ pub fn in_order(entries: Vec<TerminologyEntryView>) -> Vec<Name> {
 /// For each entry, the one that leads its group: itself, or the name it holds
 /// that is in the most lines.
 fn heads(entries: &[TerminologyEntryView]) -> Vec<usize> {
+    let known = Known::of(entries.iter().enumerate());
     let inside: Vec<Option<usize>> = entries
         .iter()
         .map(|entry| {
-            (0..entries.len())
-                .filter(|&other| holds(&entry.normalized_text, &entries[other].normalized_text))
+            known
+                .inside(&entry.normalized_text)
+                .into_iter()
                 .max_by_key(|&other| (entries[other].line_count, Reverse(other)))
         })
         .collect();
@@ -113,21 +92,52 @@ pub fn contradictions(entries: &[TerminologyEntryView]) -> Vec<Contradiction<'_>
         .filter_map(|entry| Some((entry, entry.translation.as_ref()?)))
         .filter(|(_, translation)| translation.enforcement != Enforcement::Contextual)
         .collect();
+    let known = Known::of(proper.iter().map(|(entry, _)| *entry).enumerate());
     let mut found = Vec::new();
-    for (inside, expected) in &proper {
-        for (name, translation) in &proper {
-            if holds(&name.normalized_text, &inside.normalized_text)
-                && !respects(
-                    &translation.target_text,
-                    &expected.target_text,
-                    &expected.accepted_variants,
-                )
-            {
-                found.push(Contradiction { name, inside });
+    for (place, (name, translation)) in proper.iter().enumerate() {
+        for other in known.inside(&name.normalized_text) {
+            let (inside, expected) = proper[other];
+            if !respects(
+                &translation.target_text,
+                &expected.target_text,
+                &expected.accepted_variants,
+            ) {
+                found.push((other, place, Contradiction { name, inside }));
             }
         }
     }
-    found
+    // Those of one name together.
+    found.sort_by_key(|&(inside, name, _)| (inside, name));
+    found.into_iter().map(|(.., found)| found).collect()
+}
+
+/// Entries by text: a game has thousands of names, too many to compare each
+/// one with all the others.
+struct Known<'a>(HashMap<&'a str, Vec<usize>>);
+
+impl<'a> Known<'a> {
+    fn of(entries: impl Iterator<Item = (usize, &'a TerminologyEntryView)>) -> Self {
+        let mut known: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (index, entry) in entries {
+            let same = known.entry(&entry.normalized_text).or_default();
+            same.push(index);
+        }
+        Self(known)
+    }
+
+    /// The entries that `name` holds, each one once.
+    fn inside(&self, name: &str) -> BTreeSet<usize> {
+        let ends = |start: usize| {
+            let rest = name[start..].char_indices().skip(1);
+            rest.map(move |(end, _)| start + end).chain([name.len()])
+        };
+        name.char_indices()
+            .flat_map(|(start, _)| ends(start).map(move |end| &name[start..end]))
+            .filter_map(|part| self.0.get(part).filter(|_| holds(name, part)))
+            .flatten()
+            .copied()
+            .collect()
+    }
 }
 
 /// Whether `name` holds `other` as a name of its own. リン is one in

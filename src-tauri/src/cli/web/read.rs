@@ -25,6 +25,7 @@ use crate::core::segments::{
     count_segments, files_with_lines, list_project_segments, segment_ids, segment_numbers,
     segment_place, SegmentFilter,
 };
+use crate::core::terminology::renamed::outdated_lines;
 use crate::domain::types::{Project, ProjectStats, SegmentSearchHit};
 use crate::llm::context::build_context_bundles;
 
@@ -145,10 +146,13 @@ pub async fn status(State(site): State<Arc<Site>>, Path(id): Path<String>) -> An
     let run = run_status::read(&site.state.data_dir, &project.id)
         .filter(|run| busy && run.state == RunState::Running)
         .map(|run| json!({ "done": run.done, "total": run.total }));
-    let waiting = site
-        .link
-        .waiting()
-        .map(|waiting| json!({ "projectId": waiting.project_id, "title": waiting.title }));
+    let waiting = site.link.waiting().map(|waiting| {
+        json!({
+            "projectId": waiting.project_id,
+            "title": waiting.title,
+            "screen": waiting.screen,
+        })
+    });
     let mut place = Value::Null;
     if let Some(segment) = position::read(&site.state.data_dir, &project.id) {
         let offset = segment_place(&site.state.db, &project.id, &segment)
@@ -263,6 +267,8 @@ pub struct Lines {
     file: Option<String>,
     /// Only these lines, separated by commas.
     ids: Option<String>,
+    /// Only the lines translated without the name of this entry.
+    term: Option<String>,
     #[serde(default)]
     offset: u32,
     /// Instead of `offset`, with the identifier of `line`.
@@ -287,6 +293,12 @@ pub async fn segments(
             .map(|ids| ids.split(',').map(str::to_string).collect()),
         until: None,
     };
+    if let Some(term) = &asked.term {
+        let outdated = outdated_lines(&site.state.db, &project.id, term)
+            .await
+            .map_err(|error| site.failed(error))?;
+        filter.ids = Some(outdated.lines.into_iter().map(|line| line.id).collect());
+    }
     let limit = asked.limit.unwrap_or(MOST).min(MOST);
     let mut offset = asked.offset;
     if let (Some(place), Some(line)) = (asked.place, asked.line) {

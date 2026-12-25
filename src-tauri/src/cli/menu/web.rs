@@ -8,7 +8,7 @@ use crate::cli::entries::Entry;
 use crate::cli::guided::{say_error, Correcting, Steps};
 use crate::cli::output::{exit, Mark};
 use crate::cli::runtime;
-use crate::cli::web::link::Waiting;
+use crate::cli::web::link::{Waiting, WaitingFor};
 use crate::cli::web::{open_page, Screen, Server, Target};
 
 impl Menu<'_> {
@@ -76,29 +76,37 @@ impl Menu<'_> {
         page.as_ref().is_some_and(|page| page.is_exporting(id))
     }
 
-    /// Wait for the lines that prevent the export to be corrected in the page.
-    pub(super) fn correct_in_page(&self, id: &str) -> Result<Correcting, dialoguer::Error> {
-        let lang = self.lang();
+    /// Send the user to a screen of the page. The page says that the terminal
+    /// waits, as long as the returned value lives; none if it did not open.
+    pub(super) fn send_to_page(&self, id: &str, screen: Screen) -> Option<InPage<'_>> {
         let known = self.known_projects().unwrap_or_default();
         let title = known
             .into_iter()
             .find_map(|project| (project.id == id).then_some(project.title));
-        let _waiting = self.link.wait_for(Waiting {
+        let waiting = self.link.wait_for(Waiting {
             project_id: id.to_string(),
             title: title.unwrap_or_default(),
+            screen,
         });
         let target = Target {
             project_id: Some(id.to_string()),
-            screen: Screen::ToCorrect,
+            screen,
         };
-        if self.open_page(target.clone()) != exit::OK {
-            return Ok(Correcting::Refused);
-        }
+        (self.open_page(target.clone()) == exit::OK).then_some(InPage {
+            _waiting: waiting,
+            target,
+        })
+    }
+
+    /// Whether to go on after the page; false to stop there.
+    pub(super) fn is_back(&self, page: &InPage<'_>) -> Result<bool, dialoguer::Error> {
+        let lang = self.lang();
         let lines = [
             lang.tr("Continuer", "Go on"),
             lang.tr("Rouvrir la page", "Open the page again"),
             lang.tr("S'arrêter là", "Stop here"),
         ];
+        let id = page.target.project_id.as_deref().unwrap_or_default();
         loop {
             let prompt = lang.tr(
                 "Corrige dans la page, puis appuie sur Entrée pour continuer",
@@ -112,25 +120,43 @@ impl Menu<'_> {
                         "The page is exporting this game: wait for the end, then go on.",
                     ),
                 ),
-                Some(0) => match self.blocked(id) {
-                    Ok(blocked) if blocked.total == 0 => return Ok(Correcting::Done),
-                    Ok(blocked) => {
-                        let left = lang.lines(blocked.total);
-                        self.say_line(
-                            Mark::Warn,
-                            lang.tr(
-                                format!("Reste à corriger : {left}."),
-                                format!("Still to correct: {left}."),
-                            ),
-                        );
-                    }
-                    Err(error) => say_error(self, &error),
-                },
+                Some(0) => return Ok(true),
                 Some(1) => {
-                    self.open_page(target.clone());
+                    self.open_page(page.target.clone());
                 }
-                _ => return Ok(Correcting::Stopped),
+                _ => return Ok(false),
             }
         }
     }
+
+    /// Wait for the lines that prevent the export to be corrected in the page.
+    pub(super) fn correct_in_page(&self, id: &str) -> Result<Correcting, dialoguer::Error> {
+        let lang = self.lang();
+        let Some(page) = self.send_to_page(id, Screen::ToCorrect) else {
+            return Ok(Correcting::Refused);
+        };
+        while self.is_back(&page)? {
+            match self.blocked(id) {
+                Ok(blocked) if blocked.total == 0 => return Ok(Correcting::Done),
+                Ok(blocked) => {
+                    let left = lang.lines(blocked.total);
+                    self.say_line(
+                        Mark::Warn,
+                        lang.tr(
+                            format!("Reste à corriger : {left}."),
+                            format!("Still to correct: {left}."),
+                        ),
+                    );
+                }
+                Err(error) => say_error(self, &error),
+            }
+        }
+        Ok(Correcting::Stopped)
+    }
+}
+
+/// The user is in the page.
+pub(super) struct InPage<'a> {
+    _waiting: WaitingFor<'a>,
+    target: Target,
 }

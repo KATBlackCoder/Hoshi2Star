@@ -29,6 +29,11 @@ impl ApiError {
         }
     }
 
+    pub fn details(mut self, details: Value) -> Self {
+        self.details = Some(details);
+        self
+    }
+
     /// What is answered.
     pub fn body(&self) -> Value {
         let mut error = json!({ "code": self.code, "message": self.message });
@@ -43,7 +48,7 @@ impl Site {
     /// An error of the commands, without the API key if it holds it.
     pub fn refused(&self, error: CliError) -> ApiError {
         let status = match (error.code, error.exit) {
-            ("project_not_found" | "unknown_segment", _) => StatusCode::NOT_FOUND,
+            ("project_not_found" | "unknown_segment" | "unknown_term", _) => StatusCode::NOT_FOUND,
             (_, exit::USAGE) => StatusCode::BAD_REQUEST,
             (_, exit::BUSY | exit::EXPORT_REFUSED) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,

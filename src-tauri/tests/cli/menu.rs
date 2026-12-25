@@ -602,7 +602,7 @@ pub fn file_manager(world: &World, code: u8) -> std::path::PathBuf {
 }
 
 /// A translated game in a folder that a shell would misread.
-fn translated() -> (World, MockServer, String, std::path::PathBuf) {
+pub fn translated() -> (World, MockServer, String, std::path::PathBuf) {
     let world = World::new();
     let server = MockServer::start();
     world.use_server(&server);

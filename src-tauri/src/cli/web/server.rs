@@ -23,7 +23,7 @@ use super::answer::{Answer, ApiError, Json};
 use super::export::Exports;
 use super::link::Link;
 use super::read::Checks;
-use super::{export, page, read, write, Target};
+use super::{export, names, page, read, write, Target};
 use crate::cli::entries::Entry;
 use crate::cli::output::{exit, Block, CliError, Mark};
 use crate::cli::Context;
@@ -199,6 +199,8 @@ fn router(site: Arc<Site>) -> Router {
         .route("/status", get(read::status))
         .route("/files", get(read::files))
         .route("/segments", get(read::segments))
+        .route("/terms", get(names::terms).post(names::add))
+        .route("/terms/{term}", put(names::correct).delete(names::remove))
         .route("/check", get(read::check))
         .route("/position", put(write::position))
         .route("/export", post(export::export))
@@ -308,6 +310,8 @@ async fn enter(State(site): State<Arc<Site>>, Json(asked): Json<Entering>) -> An
         ("everything", Entry::Everything),
         ("correct", Entry::Correct),
         ("pointedOut", Entry::PointedOut),
+        ("names", Entry::Names),
+        ("scan", Entry::Scan),
     ]
     .into_iter()
     .map(|(name, entry)| (name.to_string(), json!(entry.named(lang))))

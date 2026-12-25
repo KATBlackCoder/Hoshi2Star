@@ -76,6 +76,8 @@ Bon à savoir :
   - Après une correction, le programme compte les lignes déjà traduites sans le nouveau nom et propose de les retraduire (Non par défaut).
     Une ligne ne change que si la nouvelle réponse est meilleure. Celles que tu as corrigées toi-même ne sont jamais retraduites.
   - **Retirer un nom vaut pour tous tes jeux.** Les lignes déjà traduites ne changent pas. L'ajouter de nouveau le remet en service.
+  - « Relire dans le navigateur », en haut de la liste, ouvre l'écran [Noms de la page](#la-page-dans-le-navigateur). Cette entrée est proposée aussi quand des noms se
+    contredisent avant une traduction.
 - **« Retirer ce projet de la liste »** demande une confirmation. Perdu : les traductions du projet, ses noms traduits, ses options, la copie des
   fichiers d'origine. Gardé : le dossier du jeu, le zip, les lignes que tu as corrigées toi-même (mémoire de traduction), les noms partagés avec
   tous les projets. Refusé pendant une traduction de ce projet.
@@ -102,6 +104,11 @@ le jeu choisi. Elle ne sort pas de ton PC : le programme la sert lui-même, et r
 - **Pages** : 25, 50, 100 ou 200 lignes à la fois. Ton choix est gardé pour tous les jeux. Pour aller loin, tape un numéro de page puis Entrée.
   Ce que tu as tapé sans l'enregistrer reste, même si tu changes de page ou de fichier.
 - **« Annuler »** remet la dernière correction comme avant, dans la mémoire de traduction aussi. Une seule, la dernière.
+- **Noms** : la liste courte des noms du jeu, les plus utilisés d'abord, avec un exemple. Ceux qui se contredisent sont en haut.
+  Écris la traduction, puis Entrée : c'est enregistré et tu passes au suivant. « Ajouter un nom… » et « Retirer » sont là aussi. La recherche trouve un nom, sa traduction, et les
+  mots laissés de côté.
+  - Corriger un nom ne change que ce jeu. **Le retirer vaut pour tous tes jeux** : la page demande confirmation.
+  - Sous un nom corrigé, elle dit combien de lignes déjà traduites ne l'ont pas, avec un lien vers ces lignes seulement. Elle ne retraduit rien : le terminal le propose.
 - **Avancement** : où en est la traduction, en direct, et quoi faire ensuite.
 - **« Exporter le jeu »** : sur l'écran Avancement, et en bas des lignes quand il ne reste rien à corriger. C'est le même export que dans le terminal, avec les mêmes refus :
   tout doit être traduit, sans erreur critique. La page dit ensuite où est le zip et peut ouvrir son dossier. En cas de refus, elle mène aux lignes à corriger.
@@ -112,16 +119,23 @@ le jeu choisi. Elle ne sort pas de ton PC : le programme la sert lui-même, et r
 elle dit « Reviens au terminal et appuie sur Entrée », fais-le : il contrôle de nouveau, puis écrit le zip. S'il en reste, il le dit et attend encore.
 Tu peux aussi exporter depuis la page, puis appuyer sur Entrée : il dit que rien n'a changé depuis.
 
+**Avec les noms.** Choisis « Relire dans le navigateur » : le terminal attend. Corrige un ou plusieurs noms, reviens et appuie sur Entrée. Il pose une seule question pour tous
+ces noms : retraduire les lignes qui ne les ont pas, ou les laisser (Non par défaut). Un nom remis comme avant n'est pas compté, et tes corrections à la main ne sont jamais retraduites.
+Si tu as fermé l'onglet, ou ouvert la page autrement, la question t'attend dans « Relire les noms ». Quitter le programme l'oublie : les lignes restent parmi les signalées. Avec
+`web`, sans menu, le programme donne à la fin la commande à lancer.
+
 Bon à savoir :
 
 - La page fonctionne tant que le programme tourne. S'il est arrêté, elle le dit et garde tes saisies à l'écran : copie-les avant de fermer l'onglet.
 - L'adresse ne sert qu'une fois. Pour rouvrir la page, passe par le menu. Recharger l'onglet marche.
 - Si la ligne a changé ailleurs pendant que tu tapais, rien n'est remplacé : la page montre les deux textes et tu choisis.
 - Pendant une traduction, une ligne déjà traduite peut être corrigée ; une ligne qui attend encore est refusée.
+- Pendant une traduction, une recherche de noms ou un export du même jeu, aucun nom n'est enregistré : la moitié des lignes auraient l'ancien. Ta saisie reste à l'écran.
+- Un nom changé ailleurs n'est pas remplacé non plus : tu vois les deux et tu choisis.
 - Le contrôle de tout le jeu repart 3 s après ta dernière correction. Il prend quelques secondes sur un gros jeu (4 s pour 20 000 lignes) ; tu peux continuer pendant ce temps.
 - Un export lancé va au bout, même si tu fermes l'onglet. Pendant ce temps, aucune correction n'est enregistrée : elle reste à l'écran, enregistre-la après.
   Si tu quittes le programme avant la fin, il attend ; un second Ctrl+C abandonne l'export et l'ancien zip reste comme il est.
-- La page ne lance pas de traduction et ne montre pas encore les noms : cela reste dans le terminal.
+- La page ne lance pas de traduction : cela reste dans le terminal.
 - Sans navigateur sur la machine (SSH), le programme affiche l'adresse. Elle ne marche que depuis cette machine.
 
 ## Parcours habituel, avec les commandes

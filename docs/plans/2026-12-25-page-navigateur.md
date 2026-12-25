@@ -1,7 +1,7 @@
 # Plan WB — Lire et corriger dans le navigateur, servi par `hoshi2star-cli`
 
 **Date :** 2026-12-25 — Claude (session locale)
-**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) fusionné (PR #55), à essayer, lots 2 (Noms) et 3 (menu) pas commencés.
+**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) fusionné (PR #55), à essayer, lot 2 (Noms) codé et poussé, à relire, lot 3 (menu) pas commencé.
 **Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
@@ -278,8 +278,13 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
   - Fait le 2026-12-25 : `docs/journal/2026-12-25-wb-lot-1c-export.md` (écarts, essais). Une différence : aucune correction n'est enregistrée depuis la page pendant son export.
 
 **Lot 2 — Noms (une PR)**
-- [ ] **WB-9.** Écran Noms : corriger, ajouter, retirer, contradictions en haut. Entrée « Relire dans le navigateur », attente et proposition de
-  retraduire au retour. Documentation complétée.
+- [x] **WB-9.** Écran Noms : corriger, ajouter, retirer, contradictions en haut. Entrée « Relire dans le navigateur », attente et proposition de
+  retraduire au retour. Documentation complétée. Journal : `docs/journal/2026-12-25-wb-lot-2-noms.md`.
+  - **Précisé en codant.** Corriger un nom ne change que ce jeu, l'ajout d'un nom retiré et le retrait valent pour tous : l'écran le dit. Écrire un nom prend le verrou du projet
+    (refus `project_busy`) ; les commandes `glossary` et l'app ne changent pas. Une traduction changée ou retirée ailleurs n'est pas écrasée (`term_changed`, `term_removed`), un
+    nom déjà traduit n'est pas écrasé par un ajout (`term_known`). `GET segments` accepte `term` : les lignes traduites sans ce nom.
+  - **Au retour :** le menu garde les noms corrigés dans la page jusqu'à ce qu'il ait posé sa question, une seule pour tous. Oubliés en quittant le programme.
+  - **Pas fait :** annuler une correction de nom (pas demandé au plan ; retaper l'ancienne suffit).
 
 **Lot 3 — À chacun son rôle (une PR, après le lot 2)**
 

@@ -1,24 +1,33 @@
 //! "Read the names", in the menu: the short list of the names of the game,
 //! to correct one, add one or remove one, and the question about those that
-//! contradict each other. Every change is a command of `glossary`.
+//! contradict each other. Every change is a command of `glossary`, or was
+//! made in the page of the browser: its lines are asked about here.
 
 use serde_json::Value;
 
 use super::Menu;
 use crate::cli::entries::Entry;
+use crate::cli::glossary::{corrected_in_page, lines_to_redo, Corrected};
 use crate::cli::guided::{say_error, Steps};
-use crate::cli::output::{exit, printable, Block, CliError, Mark};
+use crate::cli::output::{exit, printable, Block, CliError, Lang, Mark};
+use crate::cli::runtime;
+use crate::cli::web::Screen;
 
 /// Names read at a time.
 const PAGE: usize = 100;
 /// Contradictions shown at a time: the next ones come once these are settled.
 const PAIRS: usize = 10;
+/// Names corrected in the page shown at a time.
+const CORRECTED: usize = 10;
 
 impl Menu<'_> {
     pub(super) fn names(&self, id: &str) -> Result<u8, dialoguer::Error> {
         let lang = self.lang();
         let (mut first, mut place) = (0, 0);
         loop {
+            if let Err(code) = self.offer_corrected(id)? {
+                return Ok(code);
+            }
             let data = match self.list_names(id, PAGE, first) {
                 Ok(data) => data,
                 Err(error) => {
@@ -34,7 +43,13 @@ impl Menu<'_> {
             }
             let last = first + names.len();
             let total = data["total"].as_u64().unwrap_or(0) as usize;
-            let mut lines: Vec<String> = names.iter().map(|name| self.name_line(name)).collect();
+            // Without any name, the page has nothing to show either.
+            let to_page = usize::from(!names.is_empty());
+            let mut lines = Vec::new();
+            if to_page > 0 {
+                lines.push(in_browser(lang));
+            }
+            lines.extend(names.iter().map(|name| self.name_line(name)));
             let more = last < total;
             if more {
                 lines.push(lang.tr("Voir la suite", "Show the rest"));
@@ -59,7 +74,14 @@ impl Menu<'_> {
                     ),
                 )
             };
-            let Some(chosen) = self.choose(prompt, &lines, place)? else {
+            let Some(chosen) = self.choose(prompt, &lines, to_page + place)? else {
+                return Ok(exit::OK);
+            };
+            let Some(chosen) = chosen.checked_sub(to_page) else {
+                (first, place) = (0, 0);
+                if self.names_in_page(id)? {
+                    continue;
+                }
                 return Ok(exit::OK);
             };
             match chosen.checked_sub(names.len()) {
@@ -186,6 +208,8 @@ impl Menu<'_> {
                 ),
             );
         }
+        // Asked here, also if it was corrected in the page before.
+        self.link.forget_renamed(id, text(&saved["term"], "id"));
         if outdated == 0 {
             return Ok(());
         }
@@ -202,8 +226,15 @@ impl Menu<'_> {
             }
             return Ok(());
         }
+        self.say_left(saved["term"]["enforcement"] == "required");
+        Ok(())
+    }
+
+    /// Where the lines without a name are, once left as they are.
+    fn say_left(&self, is_required: bool) {
+        let lang = self.lang();
         // A required name prevents the export of the lines without it.
-        let entry = if saved["term"]["enforcement"] == "required" {
+        let entry = if is_required {
             Entry::Correct
         } else {
             Entry::PointedOut
@@ -216,7 +247,105 @@ impl Menu<'_> {
                 format!("Left as they are. To read them: {entry}."),
             ),
         );
-        Ok(())
+    }
+
+    /// Correct the names in the page. False to stop there.
+    fn names_in_page(&self, id: &str) -> Result<bool, dialoguer::Error> {
+        match self.send_to_page(id, Screen::Names) {
+            Some(page) => self.is_back(&page),
+            // Said: the names can still be corrected here.
+            None => Ok(true),
+        }
+    }
+
+    /// One question for all the names corrected in the page: their lines again,
+    /// or not. The error is the exit code of what went wrong, already explained;
+    /// the names not done yet are then asked about again.
+    fn offer_corrected(&self, id: &str) -> Result<Result<(), u8>, dialoguer::Error> {
+        let lang = self.lang();
+        let read = || {
+            runtime().and_then(|runtime| {
+                runtime.block_on(corrected_in_page(self.context, &self.link, id))
+            })
+        };
+        let refuse = |error: CliError| {
+            say_error(self, &error);
+            error.exit
+        };
+        let names = match read() {
+            Ok(names) => names,
+            Err(error) => return Ok(Err(refuse(error))),
+        };
+        let is_settled =
+            |name: &Corrected| name.outdated.lines.is_empty() && name.outdated.protected == 0;
+        let (settled, names): (Vec<_>, Vec<_>) = names.into_iter().partition(is_settled);
+        for name in &settled {
+            self.link.forget_renamed(id, &name.entry_id);
+        }
+        if names.is_empty() {
+            return Ok(Ok(()));
+        }
+        let title = lang.tr("Noms corrigés dans la page", "Names corrected in the page");
+        self.say(Block::Title(title));
+        for name in names.iter().take(CORRECTED) {
+            self.say_line(Mark::Plain, corrected_line(lang, name));
+        }
+        if let Some(hidden @ 1..) = names.len().checked_sub(CORRECTED) {
+            self.say_hidden(hidden);
+        }
+        let lines = lines_to_redo(names.iter().map(|name| &name.outdated));
+        let mut is_wanted = false;
+        if lines > 0 {
+            let lines = lang.lines(lines);
+            let question = lang.tr(
+                format!("Déjà traduites sans ces noms : {lines}. Les retraduire maintenant ?"),
+                format!(
+                    "Already translated without these names: {lines}. Translate them again now?"
+                ),
+            );
+            is_wanted = self.yes_or_no(question, false)?;
+            if !is_wanted {
+                self.say_left(names.iter().any(|name| name.is_required));
+            }
+        }
+        if is_wanted {
+            if let Err(code) = Steps::server_ready(self)? {
+                return Ok(Err(code));
+            }
+        }
+        for name in names {
+            // A line with several of them is translated with all of them.
+            let is_left =
+                |now: &Corrected| now.entry_id == name.entry_id && !now.outdated.lines.is_empty();
+            if is_wanted && !name.outdated.lines.is_empty() {
+                let now = match read() {
+                    Ok(now) => now,
+                    Err(error) => return Ok(Err(refuse(error))),
+                };
+                if now.iter().any(is_left) {
+                    let again = format!("--again={}", name.source);
+                    let reply = self.run(&["translate", &again, id]);
+                    // Some lines may be left for the user to read: done too.
+                    if reply.stopped || !matches!(reply.exit, exit::OK | exit::TO_REVIEW) {
+                        return Ok(Err(reply.exit));
+                    }
+                }
+            }
+            self.link.forget_renamed(id, &name.entry_id);
+        }
+        Ok(Ok(()))
+    }
+
+    fn say_hidden(&self, hidden: usize) {
+        let lang = self.lang();
+        let hidden = lang.number(hidden as i64);
+        self.say_line(
+            Mark::Plain,
+            lang.tr(
+                format!("… et {hidden} de plus."),
+                format!("… and {hidden} more."),
+            ),
+        );
     }
 
     fn remove_name(&self, id: &str, source: &str) -> Result<(), dialoguer::Error> {
@@ -247,6 +376,9 @@ impl Menu<'_> {
     pub(super) fn names_agree(&self, id: &str) -> Result<Result<bool, u8>, dialoguer::Error> {
         let lang = self.lang();
         loop {
+            if let Err(code) = self.offer_corrected(id)? {
+                return Ok(Err(code));
+            }
             let data = match self.list_names(id, 1, 0) {
                 Ok(data) => data,
                 Err(error) => {
@@ -276,14 +408,7 @@ impl Menu<'_> {
                 }
             }
             if let Some(hidden @ 1..) = pairs.len().checked_sub(PAIRS) {
-                let hidden = lang.number(hidden as i64);
-                self.say_line(
-                    Mark::Plain,
-                    lang.tr(
-                        format!("… et {hidden} de plus."),
-                        format!("… and {hidden} more."),
-                    ),
-                );
+                self.say_hidden(hidden);
             }
             let mut lines: Vec<String> = names
                 .iter()
@@ -295,6 +420,7 @@ impl Menu<'_> {
                     )
                 })
                 .collect();
+            lines.push(in_browser(lang));
             lines.push(lang.tr("Continuer ainsi", "Go on like this"));
             lines.push(lang.tr("Retour", "Back"));
             let question = lang.tr(
@@ -303,11 +429,38 @@ impl Menu<'_> {
             );
             match self.choose(question, &lines, 0)? {
                 Some(chosen) if chosen < names.len() => self.correct_name(id, names[chosen])?,
-                Some(chosen) if chosen == names.len() => return Ok(Ok(true)),
+                Some(chosen) if chosen == names.len() => {
+                    if !self.names_in_page(id)? {
+                        return Ok(Ok(false));
+                    }
+                }
+                Some(chosen) if chosen == names.len() + 1 => return Ok(Ok(true)),
                 _ => return Ok(Ok(false)),
             }
         }
     }
+}
+
+fn in_browser(lang: Lang) -> String {
+    lang.tr("Relire dans le navigateur", "Read in the browser")
+}
+
+/// `リン → Rin: 3 lines to translate again, 1 maybe written by hand`.
+fn corrected_line(lang: Lang, name: &Corrected) -> String {
+    let (source, target) = (printable(&name.source), printable(&name.target));
+    let lines = lang.lines(name.outdated.lines.len());
+    let mut line = lang.tr(
+        format!("{source} → {target} : {lines} sans ce nom"),
+        format!("{source} → {target}: {lines} without this name"),
+    );
+    if name.outdated.protected > 0 {
+        let by_hand = lang.lines(name.outdated.protected);
+        line += &lang.tr(
+            format!(" ; peut-être écrites à la main, et laissées : {by_hand}"),
+            format!("; maybe written by hand, and left: {by_hand}"),
+        );
+    }
+    line
 }
 
 fn text<'a>(name: &'a Value, field: &str) -> &'a str {

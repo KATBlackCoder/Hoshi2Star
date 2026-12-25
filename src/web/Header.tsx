@@ -23,6 +23,7 @@ export function Header(props: HeaderProps) {
   const number = useNumber();
   const theme = useTheme(props.theme);
   const isProgress = screen === "progress";
+  const current = isProgress || screen === "names" ? screen : "lines";
   const waiting = status?.waiting;
   return (
     <header className="border-b bg-card">
@@ -46,15 +47,18 @@ export function Header(props: HeaderProps) {
           )}
         </select>
         {projectId && (
-          <nav aria-label={t("screens.label")} className="flex gap-1">
-            {(["lines", "progress"] as const).map((name) => {
-              const current = isProgress === (name === "progress");
+          <nav
+            aria-label={t("screens.label")}
+            className="flex gap-1 max-sm:order-last max-sm:basis-full"
+          >
+            {(["lines", "names", "progress"] as const).map((name) => {
+              const isCurrent = name === current;
               return (
                 <Button
                   key={name}
-                  variant={current ? "secondary" : "ghost"}
-                  aria-current={current ? "page" : undefined}
-                  onClick={() => !current && go(projectId, name)}
+                  variant={isCurrent ? "secondary" : "ghost"}
+                  aria-current={isCurrent ? "page" : undefined}
+                  onClick={() => !isCurrent && go(projectId, name)}
                 >
                   {t(`screens.${name}`)}
                 </Button>
@@ -97,7 +101,7 @@ export function Header(props: HeaderProps) {
           </span>
           <Button
             variant="link"
-            onClick={() => go(waiting.projectId, "toCorrect")}
+            onClick={() => go(waiting.projectId, waiting.screen)}
           >
             {t("goThere")}
           </Button>

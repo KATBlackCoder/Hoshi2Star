@@ -9,8 +9,9 @@ use super::access::OPENING;
 use super::link::Link;
 use super::{page, Server, Target};
 use crate::cli::args::WebArgs;
-use crate::cli::output::{exit, Block, CliError, CommandResult, Mark, Outcome};
-use crate::cli::{opening, projects, signals, Context};
+use crate::cli::glossary::corrected_in_page;
+use crate::cli::output::{exit, printable, Block, CliError, CommandResult, Mark, Outcome};
+use crate::cli::{opening, projects, shell_quoted, signals, Context};
 
 /// Show the page in the browser, or say where it is.
 pub fn open_page(context: &Context, server: &Server, target: Target) {
@@ -90,7 +91,8 @@ pub async fn web(context: &Context, args: WebArgs) -> CommandResult {
     let on_stop = Arc::clone(&stop);
     let _listening = signals::listen(move || on_stop.notify_one())
         .map_err(|error| context.engine_error(error))?;
-    let server = Server::start(context, Arc::new(Link::default())).await?;
+    let link = Arc::new(Link::default());
+    let server = Server::start(context, Arc::clone(&link)).await?;
     if args.no_open {
         say_address(context, &server, target);
     } else {
@@ -105,5 +107,33 @@ pub async fn web(context: &Context, args: WebArgs) -> CommandResult {
     ));
     stop.notified().await;
     drop(server);
-    Ok(Outcome::new(json!({})).line(Mark::Ok, lang.tr("Page arrêtée.", "Page stopped.")))
+    let mut outcome =
+        Outcome::new(json!({})).line(Mark::Ok, lang.tr("Page arrêtée.", "Page stopped."));
+    // The menu asks about it instead.
+    for project_id in link.renamed_projects() {
+        let corrected = corrected_in_page(context, &link, &project_id).await?;
+        let mut lines = Vec::new();
+        for name in corrected {
+            if !name.outdated.lines.is_empty() {
+                lines.push((name.source, name.outdated.lines.len()));
+            }
+        }
+        let short = project_id.get(..8).unwrap_or(&project_id);
+        for (source, count) in lines {
+            let (name, count) = (printable(&source), lang.lines(count));
+            outcome = outcome
+                .line(
+                    Mark::Plain,
+                    lang.tr(
+                        format!("Déjà traduites sans le nouveau {name} : {count}."),
+                        format!("Already translated without the new {name}: {count}."),
+                    ),
+                )
+                .next(format!(
+                    "translate {short} --again {}",
+                    shell_quoted(&source)
+                ));
+        }
+    }
+    Ok(outcome)
 }
