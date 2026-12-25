@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
-use crate::cli::{projects, Context};
+use crate::cli::{projects, reasons, Context};
 use crate::commands::export::{export_complete_project_core, ExportError, ExportPreflight};
 use crate::commands::text_fit::get_text_fit_core;
 use crate::core::qa::QaError;
@@ -91,7 +91,10 @@ pub async fn qa(context: &Context, asked: &str) -> CommandResult {
     if !errors.is_empty() {
         let rows = errors
             .iter()
-            .map(|(kind, count)| vec![kind.to_string(), number(**count as i64)])
+            .map(|(kind, count)| {
+                let kind = context.told(reasons::kind(lang, kind), kind.to_string());
+                vec![kind, number(**count as i64)]
+            })
             .collect();
         outcome = outcome.table(
             vec![lang.tr("Erreur", "Error"), lang.tr("Lignes", "Lines")],
@@ -249,9 +252,17 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
                 ),
             ),
         )
-        .hint(lang.tr(
-            format!("Traduis le reste : {program} translate {id}"),
-            format!("Translate the rest: {program} translate {id}"),
+        .hint(context.told(
+            lang.tr(
+                "Choisis « Traduire tout ce qui reste », ou écris-les avec « Corriger les lignes \
+                 bloquées ».",
+                "Choose \"Translate all that is left\", or write them with \"Correct the lines \
+                 that block\".",
+            ),
+            lang.tr(
+                format!("Traduis le reste : {program} translate {id}"),
+                format!("Translate the rest: {program} translate {id}"),
+            ),
         ))
         .details(json!({ "untranslatedCount": count })),
         ExportError::CriticalQa(count) => refused(
@@ -267,9 +278,15 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
                 ),
             ),
         )
-        .hint(lang.tr(
-            format!("Vois-les : {program} segments {id} --critical"),
-            format!("See them: {program} segments {id} --critical"),
+        .hint(context.told(
+            lang.tr(
+                "Choisis « Corriger les lignes bloquées ».",
+                "Choose \"Correct the lines that block\".",
+            ),
+            lang.tr(
+                format!("Vois-les : {program} segments {id} --critical"),
+                format!("See them: {program} segments {id} --critical"),
+            ),
         ))
         .details(json!({ "criticalCount": count })),
         ExportError::Integrity(message) => refused("export_integrity", message),

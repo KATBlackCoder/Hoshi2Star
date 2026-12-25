@@ -162,7 +162,8 @@ describe("settings changed by another program", () => {
   });
 
   it("saveSettings keeps them, and the keys the app does not know", async () => {
-    await changedElsewhere({ batch_size: 4, cli_only: "kept" });
+    // `games_dir`: the games folder of the menu of hoshi2star-cli.
+    await changedElsewhere({ batch_size: 4, games_dir: "/home/me/Games" });
     const draft = {
       ...useSettingsStore.getState().settings,
       theme: "light" as const,
@@ -172,7 +173,7 @@ describe("settings changed by another program", () => {
     expect(disk).toMatchObject({
       theme: "light",
       batch_size: 4,
-      cli_only: "kept",
+      games_dir: "/home/me/Games",
     });
     expect(useSettingsStore.getState().settings.batchSize).toBe(4);
     expect(useLlmStore.getState().providerConfig.batchSize).toBe(4);

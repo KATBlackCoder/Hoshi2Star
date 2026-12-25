@@ -9,10 +9,12 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark};
-use crate::cli::segments::one_line;
+use crate::cli::segments::{one_line, Blocked};
 
 /// Lines of a batch shown at most, to be judged by the user.
 const SHOWN: usize = 20;
+/// Lines that prevent the export shown at most, before they are corrected.
+const SHOWN_BLOCKED: usize = 10;
 /// Lines read at a time, the most `segments` gives.
 const PAGE: usize = 500;
 
@@ -80,6 +82,10 @@ pub trait Steps {
     fn server_ready(&self) -> Result<Result<(), u8>, dialoguer::Error>;
     /// How many of the `left` lines; none to stop. `again` after a batch.
     fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error>;
+    /// What prevents the export of the project.
+    fn blocked(&self, id: &str) -> Result<Blocked, CliError>;
+    /// Offer to correct these lines now. Whether at least one was written.
+    fn correct(&self, id: &str) -> Result<bool, dialoguer::Error>;
 }
 
 /// Why the sequence ended before the zip. The user has already been told.
@@ -104,6 +110,82 @@ pub fn translate_everything(steps: &dyn Steps, id: &str) -> Result<u8, dialoguer
         Err(Halt::Stopped(code)) => Ok(code),
         Err(Halt::Prompt(error)) => Err(error),
     }
+}
+
+/// "Check", and the lines that prevent the export. Returns the exit code.
+pub fn check(steps: &dyn Steps, id: &str) -> u8 {
+    let lang = steps.lang();
+    let qa = steps.run(&["qa", id]);
+    if qa.exit != exit::OK || !is_blocked(&qa.data) {
+        return qa.exit;
+    }
+    if let Err(error) = show_blocked(steps, id) {
+        say_error(steps, &error);
+        return error.exit;
+    }
+    steps.say(Block::Line(
+        Mark::Plain,
+        lang.tr(
+            "Pour les corriger ici : « Corriger les lignes bloquées ».",
+            "To correct them here: \"Correct the lines that block\".",
+        ),
+    ));
+    qa.exit
+}
+
+/// Whether the export would be refused, from the data of `qa`.
+fn is_blocked(qa: &Value) -> bool {
+    count(qa, "/untranslatedCount") > 0 || count(qa, "/report/criticalCount") > 0
+}
+
+/// Show the lines whose translation prevents the export, and why.
+fn show_blocked(steps: &dyn Steps, id: &str) -> Result<(), CliError> {
+    let lang = steps.lang();
+    let blocked = steps.blocked(id)?;
+    let critical: Vec<_> = blocked
+        .lines
+        .iter()
+        .filter(|line| !line.errors.is_empty())
+        .collect();
+    if !critical.is_empty() {
+        steps.say(Block::Title(lang.tr(
+            "Lignes à corriger avant l'export",
+            "Lines to correct before the export",
+        )));
+        for line in critical.iter().take(SHOWN_BLOCKED) {
+            let mut lines = vec![(Mark::Plain, one_line(&line.target))];
+            lines.extend(
+                line.reasons(lang)
+                    .into_iter()
+                    .map(|text| (Mark::Fail, text)),
+            );
+            steps.say(Block::Entry {
+                title: one_line(&line.source),
+                lines,
+            });
+        }
+        if let Some(hidden @ 1..) = critical.len().checked_sub(SHOWN_BLOCKED) {
+            let hidden = lang.lines(hidden);
+            steps.say(Block::Line(
+                Mark::Plain,
+                lang.tr(
+                    format!("… et {hidden} de plus."),
+                    format!("… and {hidden} more."),
+                ),
+            ));
+        }
+    }
+    if blocked.remarks > 0 {
+        let others = lang.lines(blocked.remarks);
+        steps.say(Block::Line(
+            Mark::Plain,
+            lang.tr(
+                format!("Seulement signalé, sans bloquer l'export : {others}."),
+                format!("Only pointed out, without blocking the export: {others}."),
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// An error of a command, said without ending the menu.
@@ -291,9 +373,10 @@ impl Sequence<'_> {
         self.steps.say(Block::Line(
             Mark::Plain,
             lang.tr(
-                "Pour corriger un nom ou une ligne, utilise l'app, de préférence avant de \
-                 continuer.",
-                "To correct a name or a line, use the app, preferably before you go on.",
+                "Une ligne qui bloque l'export pourra être corrigée ici, après le contrôle. Pour un \
+                 nom ou une autre ligne, utilise l'app, de préférence avant de continuer.",
+                "A line that blocks the export can be corrected here, after the check. For a name \
+                 or another line, use the app, preferably before you go on.",
             ),
         ));
     }
@@ -301,12 +384,18 @@ impl Sequence<'_> {
     /// The same check as the export, to say what is left to do.
     fn check(&self) -> Result<(), Halt> {
         let lang = self.lang;
-        let qa = self.step(lang.tr("Contrôler", "Check"), &["qa", self.id])?;
+        let qa = loop {
+            let qa = self.step(lang.tr("Contrôler", "Check"), &["qa", self.id])?;
+            if !is_blocked(&qa.data) {
+                return Ok(());
+            }
+            show_blocked(self.steps, self.id).map_err(|error| self.refuse(&error))?;
+            if !self.steps.correct(self.id)? {
+                break qa;
+            }
+        };
         let untranslated = count(&qa.data, "/untranslatedCount");
         let critical = count(&qa.data, "/report/criticalCount");
-        if untranslated == 0 && critical == 0 {
-            return Ok(());
-        }
         let mut reasons = Vec::new();
         if untranslated > 0 {
             let lines = lang.lines(untranslated as usize);
@@ -330,8 +419,10 @@ impl Sequence<'_> {
                 format!("Stopped before the export: {reasons}."),
             ),
             lang.tr(
-                "Corrige-les dans l'app, puis choisis de nouveau « Tout faire » pour finir.",
-                "Correct them in the app, then choose \"Do everything\" again to finish.",
+                "Corrige-les avec « Corriger les lignes bloquées » ou dans l'app, puis choisis de \
+                 nouveau « Tout faire » pour finir.",
+                "Correct them with \"Correct the lines that block\" or in the app, then choose \
+                 \"Do everything\" again to finish.",
             ),
         )
     }
@@ -414,6 +505,8 @@ mod tests {
 
     use super::*;
     use crate::cli::output::Outcome;
+    use crate::cli::segments::BlockedLine;
+    use crate::core::qa::QaError;
 
     /// A project and its server, reduced to counts.
     struct Fake {
@@ -422,7 +515,9 @@ mod tests {
         names: Cell<i64>,
         names_failing: i64,
         lines_failing: i64,
-        critical: i64,
+        critical: Cell<i64>,
+        /// Critical lines corrected each time it is offered.
+        corrects: i64,
         /// What is wrong with the server, as an exit code.
         server: Result<(), u8>,
         /// Answers to come; everything once there is none left.
@@ -445,7 +540,8 @@ mod tests {
                 names: Cell::new(3),
                 names_failing: 0,
                 lines_failing: 0,
-                critical: 0,
+                critical: Cell::new(0),
+                corrects: 0,
                 server: Ok(()),
                 amounts: RefCell::default(),
                 written: Cell::new(0),
@@ -546,7 +642,7 @@ mod tests {
                     exit::OK,
                     json!({
                         "untranslatedCount": self.left.get(),
-                        "report": { "criticalCount": self.critical },
+                        "report": { "criticalCount": self.critical.get() },
                     }),
                 ),
                 "export" => (exit::OK, json!({ "zipPath": "/jeu/hoshi2star.zip" })),
@@ -572,6 +668,27 @@ mod tests {
 
         fn server_ready(&self) -> Result<Result<(), u8>, dialoguer::Error> {
             Ok(self.server)
+        }
+
+        fn blocked(&self, _: &str) -> Result<Blocked, CliError> {
+            let line = |id| BlockedLine {
+                id: format!("{id}"),
+                source: format!("猫{id}."),
+                target: format!("Chat {id}."),
+                errors: vec![QaError::MissingPlaceholder {
+                    placeholder: "\\V[1]".to_string(),
+                }],
+            };
+            Ok(Blocked {
+                lines: (0..self.critical.get()).map(line).collect(),
+                remarks: 4,
+            })
+        }
+
+        fn correct(&self, _: &str) -> Result<bool, dialoguer::Error> {
+            self.ran.borrow_mut().push("correct".to_string());
+            self.critical.set(self.critical.get() - self.corrects);
+            Ok(self.corrects > 0)
         }
 
         fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error> {
@@ -735,19 +852,45 @@ mod tests {
         let (code, ran) = lines.play();
         assert_eq!(
             (code, ran.last().unwrap().as_str()),
-            (exit::TO_REVIEW, "qa")
+            (exit::TO_REVIEW, "correct")
         );
         assert_eq!(ran.iter().filter(|step| *step == "translate").count(), 1);
         assert!(lines.says("4 lignes sans traduction"));
 
-        let mut critical = Fake::new(100);
-        critical.critical = 1;
+        let critical = Fake::new(100);
+        critical.critical.set(1);
         let (code, ran) = critical.play();
         assert_eq!(
             (code, ran.last().unwrap().as_str()),
-            (exit::TO_REVIEW, "qa")
+            (exit::TO_REVIEW, "correct")
         );
         assert!(critical.says("1 ligne avec une erreur critique"));
+    }
+
+    #[test]
+    fn corrected_lines_are_checked_again_then_exported() {
+        let mut game = Fake::new(0);
+        game.critical.set(12);
+        game.corrects = 6;
+        let (code, ran) = game.play();
+        assert_eq!(code, exit::OK);
+        assert_eq!(ran, ["qa", "correct", "qa", "correct", "qa", "export"]);
+        // In plain words, and in part.
+        assert!(game.says("Chat 9.") && !game.says("Chat 10."));
+        assert!(game.says("2 lignes de plus"));
+        assert!(game.says("Il manque le code du jeu") && !game.says("missing_placeholder"));
+        assert!(game.says("sans bloquer l'export : 4 lignes"));
+    }
+
+    #[test]
+    fn the_check_alone_names_the_entry_that_corrects() {
+        let game = Fake::new(0);
+        assert_eq!(check(&game, "id"), exit::OK);
+        assert!(!game.says("Corriger"));
+        game.critical.set(1);
+        assert_eq!(check(&game, "id"), exit::OK);
+        assert!(game.says("Chat 0.") && game.says("Corriger les lignes bloquées"));
+        assert_eq!(game.ran.take(), ["qa", "qa"]);
     }
 
     #[test]

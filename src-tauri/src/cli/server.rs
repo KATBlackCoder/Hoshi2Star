@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::cli::args::{ConfigAction, ModelArgs, ServerArgs};
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Notice, Outcome};
-use crate::cli::{api_key, Context, API_KEY_VARIABLE};
+use crate::cli::{api_key, games, Context, API_KEY_VARIABLE};
 use crate::commands::translate::get_provider_models;
 use crate::core::settings::{
     check_batch_size, is_plain_server_url, provider_preset, Settings, SettingsError, SETTING_KEYS,
@@ -62,6 +62,9 @@ fn shown(context: &Context, settings: &Settings, lang: Lang) -> Outcome {
     if !settings.provider_url.is_empty() && !is_plain_server_url(&settings.provider_url) {
         values["provider_url"] = json!("***");
     }
+    // The usual folder is not written in the file.
+    let games_dir = games::folder(&settings.games_dir, dirs::home_dir().as_deref());
+    values["games_dir"] = json!(games_dir.map(|dir| dir.to_string_lossy().into_owned()));
     let fields = values
         .as_object()
         .into_iter()
@@ -209,9 +212,15 @@ pub fn provider_error(context: &Context, message: &str) -> CliError {
             format!("The server denies access: check the key in {API_KEY_VARIABLE}."),
         )
     } else {
-        lang.tr(
-            "Vérifie que le serveur est lancé, son adresse (config) et le modèle (models).",
-            "Check that the server is running, its address (config) and the model (models).",
+        context.told(
+            lang.tr(
+                "Vérifie que le serveur est lancé, puis son adresse et le modèle dans « Réglages ».",
+                "Check that the server is running, then its address and the model in \"Settings\".",
+            ),
+            lang.tr(
+                "Vérifie que le serveur est lancé, son adresse (config) et le modèle (models).",
+                "Check that the server is running, its address (config) and the model (models).",
+            ),
         )
     };
     CliError::new(
@@ -351,6 +360,13 @@ pub fn resolve(
         .model
         .clone()
         .unwrap_or_else(|| usual(&settings.provider_model, preset.map(|preset| preset.model)));
+    if url.trim().is_empty() && context.in_menu {
+        return Err(usage(
+            "missing_url",
+            "Ce serveur n'a pas d'adresse : donne-la dans « Réglages ».",
+            "This server has no address: give it in \"Settings\".",
+        ));
+    }
     if url.trim().is_empty() {
         return Err(usage(
             "missing_url",
@@ -365,6 +381,13 @@ pub fn resolve(
              mot de passe ni paramètre.",
             "Invalid server address. Expected: http(s)://host[:port]/v1, without user, password \
              or parameter.",
+        ));
+    }
+    if needs_model && model.trim().is_empty() && context.in_menu {
+        return Err(usage(
+            "missing_model",
+            "Aucun modèle choisi : choisis-en un dans « Réglages ».",
+            "No model chosen: choose one in \"Settings\".",
         ));
     }
     if needs_model && model.trim().is_empty() {

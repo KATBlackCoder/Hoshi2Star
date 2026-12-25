@@ -7,7 +7,7 @@
 //! output.
 
 use crate::core::{qa, terminology::resolver::QaTerminologyRule};
-use crate::llm::context::{QaNeighborContext, SegmentPromptContext};
+use crate::llm::context::SegmentPromptContext;
 use crate::llm::provider::{LlmProvider, TranslationContext};
 use crate::llm::split::{llm_translate_with_split, PipelineBatchMetrics};
 use crate::llm::tokenizer::Tokenized;
@@ -20,12 +20,8 @@ pub(crate) struct SemanticRetryRequest<'a> {
     pub segment_id: &'a str,
     pub terminology_rules: &'a [QaTerminologyRule],
     pub prompt_context: Option<&'a SegmentPromptContext>,
-    /// Persisted kind/context (independent of the prompt policy) so the retry
-    /// is judged by the same placeholder rule as the first attempt.
-    pub segment_kind: &'a str,
-    pub context_json: Option<&'a str>,
-    pub json_key: Option<&'a str>,
-    pub qa_neighbors: &'a QaNeighborContext,
+    /// What the first answer was judged with.
+    pub qa_context: qa::QaSemanticContext<'a>,
 }
 
 pub(crate) struct SemanticRetryOutcome {
@@ -38,15 +34,6 @@ pub(crate) async fn retry<P: LlmProvider>(
     provider: &P,
     db: &SqlitePool,
 ) -> SemanticRetryOutcome {
-    let qa_context = qa::QaSemanticContext {
-        source_language: &request.translation_context.source_lang,
-        target_language: &request.translation_context.target_lang,
-        segment_kind: request.segment_kind,
-        context_json: request.context_json,
-        json_key: request.json_key,
-        neighbor_sources: &request.qa_neighbors.sources,
-        neighbor_targets: &request.qa_neighbors.targets,
-    };
     let reduced_context = request.prompt_context.cloned().map(|mut context| {
         context.previous.clear();
         context.following.clear();
@@ -81,7 +68,7 @@ pub(crate) async fn retry<P: LlmProvider>(
             &candidate,
             request.terminology_rules,
             &request.translation_context.engine,
-            &qa_context,
+            &request.qa_context,
         );
         if !qa_result.has_critical_errors() {
             metrics.semantic_recoveries += 1;

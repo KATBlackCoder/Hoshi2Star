@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, PR #48 « menu complet » relue et fusionnée ; ensuite, essai par l'utilisateur).
+**Mis à jour :** 2026-12-25 — Claude (session cloud, plan CU : fuite de contexte, corrections dans le menu, dossier des jeux ; pas encore fusionné).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -16,6 +16,16 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
+## Corrections du menu et dossier des jeux (2026-12-25, Claude, session cloud) — plan CU, à relire
+
+- Demande : corriger ce que l'utilisateur a rencontré au premier essai du menu (Ollama 0.40.25, `gemma4:e4b`), et ajouter un dossier des jeux.
+- Branche `claude/relaxed-bohr-io4l63`, depuis `main` @ `8a603d0`. Journal : `docs/journal/2026-12-25-cli-corrections-et-dossier-jeux.md`.
+- Fait : phrase voisine refusée à la réception et redemandée seule (`llm/reception.rs`, app comprise) ; « Corriger les lignes bloquées » ;
+  « Quitter » ; `Hoshi2Star/Jeux` (`cli/games.rs`, réglage `games_dir`).
+- Contrôles cloud verts : 1015 tests Rust avec `--features cli`, 902 sans, 244 Vitest.
+- **Non vérifié :** vrai modèle, vrai jeu, app lancée, Windows.
+- **Prochaine action :** ouvrir et relire la PR, puis essai par l'utilisateur sur une copie neuve de `mv_mz/mz` et sur un vrai jeu (CL-10).
+
 ## Menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — plan CM, fusionné, à essayer
 
 - Demande : traduire un jeu entier depuis le menu, sans commande et sans IA. Branche `feat/cli-menu-complet`, depuis `main` @ `de6a482`,
@@ -26,7 +36,7 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - Contrôles cloud verts : 997 tests Rust avec `--features cli`, 897 sans, 244 Vitest.
 - **Non vérifié :** vrai Ollama (dont le téléchargement), vrai jeu, Windows.
 - **Prochaine action :** l'utilisateur recompile le CLI et essaie lui-même « Tout faire » avec Ollama sur une copie d'un vrai jeu
-  (CL-10). `context_leak` pendant la traduction reste à décider avec lui (section suivante).
+  (CL-10). Essai fait sur `mv_mz/mz` ; suites au plan CU, section précédente.
 
 ## Marques inventées par le modèle (2026-12-24, Claude, session cloud) — plan MI, fusionné
 

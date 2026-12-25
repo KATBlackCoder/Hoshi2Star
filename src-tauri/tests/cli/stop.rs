@@ -69,13 +69,14 @@ fn ctrl_c_in_the_menu_stops_the_command_after_a_scan() {
     world.open(&world.game("mz"));
     let other = world.game_named("mv", "other");
     let mut menu = Terminal::menu(&world);
-    menu.choose(&["Quitter"], 0);
+    menu.choose(&["Réglages"], 0);
     // Look for the names.
     menu.choose(&["Changer de projet"], 3);
-    menu.read(&["glossary translate", "Changer de projet"]);
+    menu.read(&["Changer de projet"]);
     menu.press("q");
     // Open a game…
-    menu.choose(&["Quitter"], 1);
+    menu.choose(&["Réglages"], 1);
+    menu.choose(&["Créer ce dossier", "Retour"], 1);
     menu.answer(&["Dossier du jeu"], other.to_str().unwrap());
     menu.choose(&["Langue du jeu", "zh"], 0);
     let held = hold_database(&world);

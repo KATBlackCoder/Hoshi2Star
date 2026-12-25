@@ -58,8 +58,37 @@ pub struct SegmentPromptContext {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QaNeighborContext {
+    pub ids: Vec<String>,
+    /// In the order of `ids`, like `known_targets`.
     pub sources: Vec<String>,
-    pub targets: Vec<String>,
+    /// Translations in the database, empty without one.
+    pub known_targets: Vec<String>,
+}
+
+impl QaNeighborContext {
+    /// Translations of the neighbours, as the database holds them.
+    pub fn targets(&self) -> Vec<String> {
+        self.targets_with(|_| None)
+    }
+
+    /// The same, but for the neighbours `newer` knows (by id).
+    pub fn targets_with(&self, newer: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        self.ids
+            .iter()
+            .zip(&self.known_targets)
+            .map(|(id, known)| newer(id).unwrap_or_else(|| known.clone()))
+            .filter(|target| !target.trim().is_empty())
+            .collect()
+    }
+
+    /// Ids of the neighbours that have a translation in the database.
+    pub fn translated(&self) -> impl Iterator<Item = &str> {
+        self.ids
+            .iter()
+            .zip(&self.known_targets)
+            .filter(|(_, target)| !target.trim().is_empty())
+            .map(|(id, _)| id.as_str())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -20,6 +20,8 @@ pub struct Call {
     pub system: String,
     /// Source texts of the request, placeholders already replaced by tokens.
     pub texts: Vec<String>,
+    /// The whole message, neighbours included.
+    pub user: String,
     pub authorization: Option<String>,
 }
 
@@ -268,6 +270,7 @@ fn chat(request: &Value, authorization: Option<String>, shared: &Shared) -> (u16
         texts: (units.iter().map(|(_, text)| text.clone()))
             .chain(terms.iter().map(|term| text(&term["source"])))
             .collect(),
+        user: message(1).to_string(),
         authorization,
     };
     shared.calls.lock().unwrap().push(call.clone());

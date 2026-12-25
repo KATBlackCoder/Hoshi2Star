@@ -155,6 +155,7 @@ async fn evaluate_project(
     let mut updates = Vec::with_capacity(total_checked);
     for (index, row) in rows.into_iter().enumerate() {
         let qa_neighbors = &context_bundles[index].qa_neighbors;
+        let neighbor_targets = qa_neighbors.targets();
         let semantic_context = QaSemanticContext {
             source_language: &row.source_language,
             target_language: &row.target_language,
@@ -162,7 +163,7 @@ async fn evaluate_project(
             context_json: row.context_json.as_deref(),
             json_key: Some(row.json_key.as_str()),
             neighbor_sources: &qa_neighbors.sources,
-            neighbor_targets: &qa_neighbors.targets,
+            neighbor_targets: &neighbor_targets,
         };
         let mut result = qa::check_with_context(
             &row.source_text,

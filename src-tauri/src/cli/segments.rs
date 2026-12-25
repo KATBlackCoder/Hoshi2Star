@@ -180,9 +180,76 @@ fn read_edits(context: &Context) -> Result<Vec<SegmentEdit>, CliError> {
     Ok(edits)
 }
 
+/// A line that prevents the export.
+#[derive(Debug, Clone)]
+pub struct BlockedLine {
+    pub id: String,
+    pub source: String,
+    pub target: String,
+    /// Empty when the line has no translation.
+    pub errors: Vec<QaError>,
+}
+
+#[derive(Debug, Default)]
+pub struct Blocked {
+    /// Critical errors first, then the first lines without a translation.
+    pub lines: Vec<BlockedLine>,
+    /// Lines with errors that do not prevent the export.
+    pub remarks: usize,
+}
+
+/// Lines without a translation read at a time: they are typed one by one.
+const UNTRANSLATED: i64 = 500;
+
+/// What prevents the export of a project, by the rules of the export.
+pub async fn blocked(context: &Context, asked: &str) -> Result<Blocked, CliError> {
+    let state = context.state().await?;
+    let project = projects::find(context, &state, asked).await?;
+    let (_, details) = preview_project(&state.db, &project.id)
+        .await
+        .map_err(|error| context.engine_error(error))?;
+    let checked = details.len();
+    let mut lines: Vec<BlockedLine> = details
+        .into_iter()
+        .filter(|detail| is_critical(&detail.errors))
+        .map(|detail| BlockedLine {
+            id: detail.segment_id,
+            source: detail.source_text,
+            target: detail.target_text,
+            errors: detail.errors,
+        })
+        .collect();
+    let remarks = checked - lines.len();
+    let filter = SegmentFilter {
+        status: Some("untranslated".to_string()),
+        search: None,
+        ids: None,
+    };
+    let untranslated = list_project_segments(&state.db, &project.id, &filter, UNTRANSLATED, 0)
+        .await
+        .map_err(|error| context.engine_error(error))?;
+    for segment in untranslated.items {
+        // Counted above if it holds a text all the same.
+        if !lines.iter().any(|line| line.id == segment.id) {
+            lines.push(BlockedLine {
+                id: segment.id,
+                source: segment.source_text,
+                target: segment.target_text,
+                errors: Vec::new(),
+            });
+        }
+    }
+    Ok(Blocked { lines, remarks })
+}
+
 pub async fn set(context: &Context, asked: &str) -> CommandResult {
-    let lang = context.lang();
     let edits = read_edits(context)?;
+    write(context, asked, edits).await
+}
+
+/// Save translations given by the user.
+pub async fn write(context: &Context, asked: &str, edits: Vec<SegmentEdit>) -> CommandResult {
+    let lang = context.lang();
     let state = context.state().await?;
     let project = projects::find(context, &state, asked).await?;
     let written = update_segments_core(&state, &project.id, edits)

@@ -123,6 +123,9 @@ pub struct Settings {
     pub rest_every_mins: u64,
     /// Length of a rest; 0 disables it.
     pub rest_mins: u64,
+    /// Folder of the games to translate, empty for the usual one. Only the
+    /// menu of the command-line tool uses it: the app keeps it untouched.
+    pub games_dir: String,
 }
 
 impl Default for Settings {
@@ -140,6 +143,7 @@ impl Default for Settings {
             developer_tools: false,
             rest_every_mins: 20,
             rest_mins: 3,
+            games_dir: String::new(),
         }
     }
 }
@@ -170,7 +174,7 @@ pub enum SettingsError {
 }
 
 /// The keys [`SettingsFile::set`] accepts, and what each one takes.
-pub const SETTING_KEYS: [(&str, &str); 12] = [
+pub const SETTING_KEYS: [(&str, &str); 13] = [
     ("provider_id", "ollama|lmstudio|huggingface|openai|custom"),
     ("provider_url", "http(s)://…/v1"),
     ("provider_model", "…"),
@@ -183,6 +187,7 @@ pub const SETTING_KEYS: [(&str, &str); 12] = [
     ("developer_tools", "true|false"),
     ("rest_every_mins", "1-1440"),
     ("rest_mins", "0-1440"),
+    ("games_dir", "/…"),
 ];
 
 /// Full key of a setting, from the key itself or its short name.
@@ -197,6 +202,7 @@ fn canonical_key(name: &str) -> Result<&'static str, SettingsError> {
         "to" => "default_target_lang",
         "rest_every" => "rest_every_mins",
         "rest" => "rest_mins",
+        "games" => "games_dir",
         other => other,
     };
     if let Some((key, _)) = SETTING_KEYS.into_iter().find(|(key, _)| *key == full) {
@@ -304,6 +310,7 @@ impl SettingsFile {
                 .unwrap_or(default.developer_tools),
             rest_every_mins: number("rest_every_mins", default.rest_every_mins),
             rest_mins: number("rest_mins", default.rest_mins),
+            games_dir: text(&["games_dir"], default.games_dir),
         }
     }
 
@@ -409,6 +416,10 @@ fn set_one(settings: &mut Settings, key: &'static str, value: &str) -> Result<()
         "developer_tools" => settings.developer_tools = one_of(&["true", "false"])? == "true",
         "rest_every_mins" => settings.rest_every_mins = number(1, 1440)?,
         "rest_mins" => settings.rest_mins = number(0, 1440)?,
+        // Read from any current folder, so never a relative one.
+        "games_dir" if value.is_empty() || Path::new(value).is_absolute() => {
+            settings.games_dir = value.into();
+        }
         _ => return Err(invalid()),
     }
     Ok(())
@@ -438,6 +449,10 @@ mod tests {
     #[test]
     fn keys_and_defaults_match_the_app() {
         for (key, _) in SETTING_KEYS {
+            // Unknown to the app, which keeps it (`settings.test.ts`).
+            if key == "games_dir" {
+                continue;
+            }
             assert!(APP_SETTINGS.contains(&format!("\"{key}\"")), "{key}");
         }
         for line in [
@@ -540,6 +555,7 @@ mod tests {
             ("language", "de"),
             ("to", "français"),
             ("rest", "-1"),
+            ("games", "Jeux"),
         ] {
             let error = file
                 .set(&pairs(&[("theme", "light"), (key, value)]))

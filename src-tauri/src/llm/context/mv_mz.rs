@@ -57,11 +57,12 @@ pub(super) async fn build(
             }
         });
 
-        let Some((neighbor_sequence, neighbor_kind, neighbor_text)) = row
-            .neighbor_sequence
+        let Some((neighbor_id, neighbor_sequence, neighbor_kind, neighbor_text)) = row
+            .neighbor_id
+            .zip(row.neighbor_sequence)
             .zip(row.neighbor_kind)
             .zip(row.neighbor_text)
-            .map(|((sequence, kind), text)| (sequence, kind, text))
+            .map(|(((id, sequence), kind), text)| (id, sequence, kind, text))
         else {
             continue;
         };
@@ -73,13 +74,11 @@ pub(super) async fn build(
             speaker: row.neighbor_speaker,
             text: neighbor_text,
         };
-        context.qa_neighbors.sources.push(line.text.clone());
-        if let Some(target) = row
-            .neighbor_target
-            .filter(|target| !target.trim().is_empty())
-        {
-            context.qa_neighbors.targets.push(target);
-        }
+        let neighbors = &mut context.qa_neighbors;
+        neighbors.ids.push(neighbor_id);
+        neighbors.sources.push(line.text.clone());
+        let target = row.neighbor_target.unwrap_or_default();
+        neighbors.known_targets.push(target);
         let prompt = context
             .prompt
             .as_mut()
@@ -106,7 +105,7 @@ async fn fetch_rows(
                 c.scene_id AS center_scene_id, c.sequence_index AS center_sequence, \
                 c.speaker AS center_speaker, c.branch_path AS center_branch_path, \
                 c.context_json AS center_context_json, \
-                n.segment_kind AS neighbor_kind, n.sequence_index AS neighbor_sequence, \
+                n.id AS neighbor_id, n.segment_kind AS neighbor_kind, n.sequence_index AS neighbor_sequence, \
                 n.speaker AS neighbor_speaker, n.source_text AS neighbor_text, \
                 n.target_text AS neighbor_target \
          FROM segments c \
@@ -144,6 +143,7 @@ struct JoinedRow {
     center_speaker: Option<String>,
     center_branch_path: Option<String>,
     center_context_json: Option<String>,
+    neighbor_id: Option<String>,
     neighbor_kind: Option<String>,
     neighbor_sequence: Option<i64>,
     neighbor_speaker: Option<String>,
@@ -231,7 +231,7 @@ mod tests {
             .chain(&center.following)
             .all(|line| line.text != "other branch" && line.text != "遠すぎる"));
         assert_eq!(
-            contexts[0].qa_neighbors.targets,
+            contexts[0].qa_neighbors.targets(),
             vec!["Translated following line"]
         );
     }

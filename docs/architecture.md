@@ -69,7 +69,9 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `output.rs`, `progress.rs` | `Outcome` et `CliError`, affichés en texte ou en JSON ; couleurs, tableaux, clé masquée ; barre d'un run. |
 | `projects.rs`, `segments.rs`, `options.rs`, `glossary.rs`, `server.rs`, `quality.rs` | Une famille de commandes chacun. |
 | `run.rs` | `translate` : reçoit les `RunEvents`, tient l'état du run et l'affichage. |
-| `menu.rs` | Menu sans argument, dans un terminal : questions (dossier, langues, nombre de lignes) ; il ne fait que construire des lignes de commande. |
+| `menu.rs` | Menu sans argument, dans un terminal : questions (langues, nombre de lignes) ; il construit des lignes de commande, sauf pour les corrections. |
+| `menu/games.rs`, `games.rs` | « Ouvrir un jeu… » et choix du dossier des jeux ; recherche des jeux de ce dossier, en lecture seule. |
+| `menu/correct.rs`, `reasons.rs` | « Corriger les lignes bloquées », par le code de `set` et la liste de l'export ; erreurs QA en mots simples, pour le menu seul. |
 | `menu/setup.rs` | Serveur et modèle choisis dans le menu : premier lancement, « Réglages », « Tout faire ». |
 | `ollama.rs` | Ollama dans le menu : trouvé ou non, comment l'installer ou le démarrer, téléchargement d'un modèle avec sa barre. |
 | `guided.rs` | « Tout faire » du menu : ordre des commandes d'un jeu entier, décidé sur les données qu'elles rendent. Sans question ni terminal (trait `Steps`). |
@@ -126,7 +128,8 @@ mise en page.
 | `ollama.rs` | Propre à Ollama : télécharger un modèle (`/api/pull`), modèles conseillés et leur taille. |
 | `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). `unknown_marks` : règle unique des marques inventées par le modèle, pour la réception, la QA et la TM. |
 | `gateway.rs` | Délais dépassés (HTTP 524) : taille de lot qui passe, panne après trois lignes ou termes seuls. |
-| `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai segment par segment si la QA sémantique refuse. |
+| `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai d'un seul segment, sans ses voisines. |
+| `reception.rs` | Dernier contrôle avant l'écriture : règle de `core/qa.rs`, avec les traductions des voisines du même lot ; redemande la ligne fautive seule. |
 | `batch.rs`, `progress.rs`, `prompts.rs` | Lots et dédoublonnage ; événements `h2s://llm/*` (`RunEvent`, trait `RunEvents` : le pipeline ne connaît pas Tauri) ; gabarits (`src-tauri/prompts/`). |
 | `context/` | Contexte envoyé au LLM, par moteur (`mv_mz.rs`, `wolf.rs`). |
 
