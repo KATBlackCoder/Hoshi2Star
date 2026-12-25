@@ -5,6 +5,16 @@
 
 ---
 
+## Terminal pour un nouveau venu (2026-12-25)
+
+> Reporté par l'utilisateur : d'abord un terminal utilisable pour lui, ensuite on améliore. Aujourd'hui, il faut compiler.
+
+- [ ] `hoshi2star-cli` prêt à télécharger dans chaque version, Linux et Windows (jamais essayé sous Windows)
+- [ ] README : deux parcours courts, sans IA et avec une IA ; modèle conseillé aligné sur celui du menu (`gemma4:e4b`)
+- [ ] Commande `hoshi2star-cli guide` : le mode d'emploi pour une IA, sans télécharger le dépôt
+
+---
+
 ## TM Panel — améliorations rapides
 
 > Avant le TM Browser complet : couvre 80% du besoin en 20% de l'effort.

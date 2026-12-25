@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan CU : fuite de contexte, corrections dans le menu, dossier des jeux ; pas encore fusionné).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #50 « une fin visible, et relire dans le menu » relue et fusionnée ; ensuite, essai par l'utilisateur, puis plan WB).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -16,7 +16,7 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Une fin visible, et relire dans le menu (2026-12-25, Claude, session cloud) — plan CV, à relire
+## Une fin visible, et relire dans le menu (2026-12-25, Claude, session cloud) — plan CV, fusionné, à essayer
 
 - Demande : huit corrections après le second essai de l'utilisateur (il ne voyait pas que son zip était fait). La PR #49 (plan CU) est fusionnée (`37d8a9c`).
 - Branche `claude/relaxed-bohr-io4l63`, depuis `37d8a9c`. Journal : `docs/journal/2026-12-25-cli-fin-visible.md`.
@@ -24,9 +24,14 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   introuvable, `linesByType`.
 - Contrôles cloud verts : 1022 tests Rust avec `--features cli`, 902 sans, 244 Vitest ; fmt, Clippy (deux versions), typecheck et lint sans erreur.
 - **Non vérifié :** vrai modèle, vrai jeu, ouverture d'un vrai gestionnaire de fichiers, Windows, app lancée.
-- **Prochaine action :** ouvrir et relire la PR, puis essai par l'utilisateur.
+- PR #50 relue (rien de bloquant) et fusionnée le 2026-12-25 (`ffdc7e5`, contenu identique au commit relu `4fd3d1a`). Tests non relancés en local.
+- Petit défaut noté : dans `commands/export.rs`, le commentaire de `write_zip` est au-dessus de `zip_content`. À corriger avec le plan WB.
+- **Prochaine action :** l'utilisateur recompile le CLI, retire dans le menu le projet `669d3ee6` (dossier supprimé exprès), puis fait « Tout faire » sur
+  une copie neuve de `mv_mz/mz` dans `~/Hoshi2Star/Jeux`, puis sur un vrai jeu (CL-10).
+- **Ensuite :** page dans le navigateur servie par `hoshi2star-cli`, plan WB, `docs/plans/2026-12-25-page-navigateur.md`. Direction choisie par
+  l'utilisateur, rien n'est codé. Remplace CL-11 et CL-12.
 
-## Corrections du menu et dossier des jeux (2026-12-25, Claude, session cloud) — plan CU, à relire
+## Corrections du menu et dossier des jeux (2026-12-25, Claude, session cloud) — plan CU, fusionné, à essayer
 
 - Demande : corriger ce que l'utilisateur a rencontré au premier essai du menu (Ollama 0.40.25, `gemma4:e4b`), et ajouter un dossier des jeux.
 - Branche `claude/relaxed-bohr-io4l63`, depuis `main` @ `8a603d0`. Journal : `docs/journal/2026-12-25-cli-corrections-et-dossier-jeux.md`.
@@ -34,7 +39,11 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
   « Quitter » ; `Hoshi2Star/Jeux` (`cli/games.rs`, réglage `games_dir`).
 - Contrôles cloud verts : 1015 tests Rust avec `--features cli`, 902 sans, 244 Vitest.
 - **Non vérifié :** vrai modèle, vrai jeu, app lancée, Windows.
-- **Prochaine action :** ouvrir et relire la PR, puis essai par l'utilisateur sur une copie neuve de `mv_mz/mz` et sur un vrai jeu (CL-10).
+- PR #49 relue (rien de bloquant) et fusionnée le 2026-12-25 (`37d8a9c`, contenu identique au commit relu `d066731`). Tests non relancés en local.
+- Premier essai du menu par l'utilisateur (avant ce lot, Ollama, `gemma4:e4b`, copie de `mv_mz/mz`) : 25 noms et 34/34 lignes traduits,
+  arrêt avant le zip sur 1 `context_leak`.
+- Second essai (2026-12-25) : ligne bloquée corrigée dans le menu, zip créé et valide, mais l'utilisateur ne l'a pas vu. Suites au plan CV, section
+  précédente. Dossier des jeux et traduction neuve pas encore essayés.
 
 ## Menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — plan CM, fusionné, à essayer
 
