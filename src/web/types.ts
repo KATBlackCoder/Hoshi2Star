@@ -36,6 +36,8 @@ export interface Status {
   /** The game "Do everything" waits on, in the terminal. */
   waiting: { projectId: string; title: string } | null;
   position: { segmentId: string; offset: number } | null;
+  /** The choice of the user, for every game. */
+  linesPerPage: number;
 }
 
 export interface Verdict {
@@ -45,18 +47,28 @@ export interface Verdict {
 
 export interface Line {
   id: string;
+  /** Its place in the whole game, from 1. */
+  number: number;
   file: string;
   speaker: string | null;
   source: string;
   target: string;
   status: string;
   verdict?: Verdict;
+  /** Among the lines to correct: listed because it has no translation. */
+  untranslated?: boolean;
 }
 
 export interface Lines {
   total: number;
   offset: number;
   lines: Line[];
+}
+
+export interface GameFile {
+  id: string;
+  name: string;
+  lines: number;
 }
 
 export interface Check extends Lines {

@@ -106,6 +106,8 @@ function Workspace({ session }: { session: Session }) {
   const drafts = useDrafts();
   const corrections = useCorrections(api, drafts);
   const { projectId, screen } = place;
+  // Chosen here, before the server says it.
+  const [linesPerPage, setLinesPerPage] = useState<number>();
   const check = useCheck(api, projectId, corrections.count);
 
   const go = (projectId: string | null, screen: Screen) => {
@@ -174,6 +176,12 @@ function Workspace({ session }: { session: Session }) {
           filter={screen === "lines" ? "all" : screen}
           drafts={drafts}
           corrections={corrections}
+          size={linesPerPage ?? status.data.linesPerPage}
+          resize={(size) => {
+            setLinesPerPage(size);
+            // Lost if it fails: the page already says that nobody answers.
+            api.show(size).catch(() => undefined);
+          }}
           check={check}
         />
       )}

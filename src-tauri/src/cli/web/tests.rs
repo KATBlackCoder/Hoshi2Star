@@ -216,10 +216,15 @@ fn routes() -> Vec<(&'static str, Option<Value>)> {
     vec![
         ("GET /api/projects", None),
         ("GET /api/projects/p/status", None),
+        ("GET /api/projects/p/files", None),
         ("GET /api/projects/p/segments", None),
         ("GET /api/projects/p/check?filter=toCorrect", None),
         ("GET /api/projects/p/check?filter=pointedOut", None),
         ("GET /api/projects/p/segments/s1/context", None),
+        (
+            "PUT /api/lines-per-page",
+            Some(json!({ "linesPerPage": 100 })),
+        ),
         (
             "PUT /api/projects/p/position",
             Some(json!({ "segmentId": "s1" })),
@@ -407,7 +412,7 @@ async fn what_is_asked_and_given_is_limited() {
     ] {
         let found = site.get(&key, path);
         assert_eq!(found["total"], 250, "{path}");
-        assert_eq!(found["lines"].as_array().unwrap().len(), 100, "{path}");
+        assert_eq!(found["lines"].as_array().unwrap().len(), 200, "{path}");
     }
     let last = site.get(&key, "/check?filter=toCorrect&known=1&offset=200");
     assert_eq!(last["number"], 1, "the same check");
@@ -616,6 +621,184 @@ async fn more_than_the_lines_of_the_menu_are_counted_once() {
     assert_eq!(menu.total, 600);
     let check = site.get(&site.key(), "/check?filter=toCorrect");
     assert_eq!(check["toCorrect"], 600);
+}
+
+#[tokio::test]
+async fn a_file_goes_with_every_filter_and_a_number_never_changes() {
+    let site = Site::with(&LINES).await;
+    sqlx::query(
+        "INSERT INTO source_files (id, project_id, file_name, file_path, file_type) VALUES \
+             ('f-a', 'p', 'Actors.json', '/home/someone/games/rin-p/data/Actors.json', 'data'), \
+             ('f-e', 'p', 'Empty.json', '/home/someone/games/rin-p/data/Empty.json', 'data'); \
+         INSERT INTO segments (id, source_file_id, json_key, source_text, target_text, status) \
+         VALUES ('a1', 'f-a', '/a1', '犬', '', 'untranslated'), \
+                ('a2', 'f-a', '/a2', '\\C[1]猫', 'Chat', 'translated')",
+    )
+    .execute(&site.state.db)
+    .await
+    .unwrap();
+    let key = site.key();
+    assert_eq!(
+        site.get(&key, "/files"),
+        json!({ "files": [
+            { "id": "f-a", "name": "Actors.json", "lines": 2 },
+            { "id": "f-p", "name": "Map001.json", "lines": 4 },
+        ] })
+    );
+    let numbers = |path: &str| -> (Value, Vec<(String, i64)>) {
+        let found = site.get(&key, path);
+        let lines = found["lines"].as_array().unwrap().iter();
+        let lines = lines.map(|line| {
+            let id = line["id"].as_str().unwrap().to_string();
+            (id, line["number"].as_i64().unwrap())
+        });
+        (found["total"].clone(), lines.collect())
+    };
+    let dog = "%E7%8A%AC";
+    for (path, total, lines) in [
+        (
+            "/segments",
+            6,
+            &[
+                ("a1", 1),
+                ("a2", 2),
+                ("s1", 3),
+                ("s2", 4),
+                ("s3", 5),
+                ("s4", 6),
+            ][..],
+        ),
+        (
+            "/segments?file=f-p&offset=1&limit=2",
+            4,
+            &[("s2", 4), ("s3", 5)],
+        ),
+        ("/segments?file=f-p&untranslated=true", 1, &[("s3", 5)]),
+        (&format!("/segments?file=f-p&search={dog}"), 1, &[("s2", 4)]),
+        ("/segments?ids=s4,a2", 2, &[("a2", 2), ("s4", 6)]),
+        ("/segments?file=f-other", 0, &[]),
+        // The errors first, as in the terminal.
+        (
+            "/check?filter=toCorrect",
+            4,
+            &[("a2", 2), ("s2", 4), ("a1", 1), ("s3", 5)],
+        ),
+        (
+            "/check?filter=toCorrect&file=f-p",
+            2,
+            &[("s2", 4), ("s3", 5)],
+        ),
+        ("/check?filter=toCorrect&file=f-p&offset=1", 2, &[("s3", 5)]),
+        (
+            &format!("/check?filter=toCorrect&search={dog}"),
+            2,
+            &[("s2", 4), ("a1", 1)],
+        ),
+        (
+            &format!("/check?filter=toCorrect&file=f-a&search={dog}"),
+            1,
+            &[("a1", 1)],
+        ),
+        ("/check?filter=pointedOut&file=f-a", 0, &[]),
+    ] {
+        let (found, shown) = numbers(path);
+        let lines: Vec<_> = lines.iter().map(|(id, n)| (id.to_string(), *n)).collect();
+        assert_eq!((found, shown), (json!(total), lines), "{path}");
+    }
+    // The number of the whole game, whatever the list shows (WB-D13).
+    let check = site.get(&key, "/check?filter=toCorrect&file=f-a");
+    assert_eq!(check["toCorrect"], 4);
+    let reply = site.correct(&key, "s4", "Oiseau", "Moineau");
+    assert_eq!(reply.json()["line"]["number"], 6);
+}
+
+#[tokio::test]
+async fn a_page_follows_a_line_that_has_left_the_list() {
+    // Two errors last in the game, and first in the lines to correct.
+    let site = Site::with(&[
+        ("n1", "猫", "", "untranslated"),
+        ("n2", "犬", "", "untranslated"),
+        ("n3", "鳥", "", "untranslated"),
+        ("n4", "魚", "", "untranslated"),
+        ("n5", "馬", "", "untranslated"),
+        ("e1", "\\C[1]剣", "Epee", "translated"),
+        ("e2", "\\C[1]盾", "Bouclier", "translated"),
+    ])
+    .await;
+    let key = site.key();
+    let page = |path: &str| -> (u64, u64, Vec<String>) {
+        let found = site.get(&key, path);
+        let lines = found["lines"].as_array().unwrap().iter();
+        let ids = lines.map(|line| line["id"].as_str().unwrap().to_string());
+        let number = |name: &str| found[name].as_u64().unwrap();
+        (number("offset"), number("total"), ids.collect())
+    };
+    let found = |offset, total, ids: &[&str]| {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        (offset, total, ids)
+    };
+    let left = "/segments?untranslated=true&limit=2";
+    assert_eq!(page(left), found(0, 5, &["n1", "n2"]));
+    assert_eq!(site.correct(&key, "n1", "", "Chat").status, 200);
+    assert_eq!(site.correct(&key, "n2", "", "Chien").status, 200);
+    for (place, expected) in [
+        ("after&line=n2", found(0, 3, &["n3", "n4"])),
+        ("after&line=n3", found(1, 3, &["n4", "n5"])),
+        ("from&line=n4", found(1, 3, &["n4", "n5"])),
+        ("before&line=n5", found(0, 3, &["n3", "n4"])),
+        ("before&line=n4", found(0, 3, &["n3", "n4"])),
+        ("around&line=n5", found(2, 3, &["n5"])),
+        ("after&line=n5", found(3, 3, &[])),
+        ("after&line=unknown", found(0, 3, &["n3", "n4"])),
+    ] {
+        assert_eq!(page(&format!("{left}&place={place}")), expected, "{place}");
+    }
+    // The same among the lines to correct, after a new check.
+    let left = "/check?filter=toCorrect&limit=2";
+    assert_eq!(page(left), found(0, 5, &["e1", "e2"]));
+    assert_eq!(site.correct(&key, "e1", "Epee", "\\C[1]Épée").status, 200);
+    for (place, expected) in [
+        ("after&line=e1", found(0, 4, &["e2", "n3"])),
+        ("after&line=e2", found(1, 4, &["n3", "n4"])),
+        (
+            "from&line=n4&lineUntranslated=true",
+            found(2, 4, &["n4", "n5"]),
+        ),
+        (
+            "after&line=n2&lineUntranslated=true",
+            found(1, 4, &["n3", "n4"]),
+        ),
+        (
+            "before&line=n4&lineUntranslated=true",
+            found(0, 4, &["e2", "n3"]),
+        ),
+        (
+            "around&line=n5&lineUntranslated=true",
+            found(2, 4, &["n4", "n5"]),
+        ),
+    ] {
+        assert_eq!(page(&format!("{left}&place={place}")), expected, "{place}");
+    }
+}
+
+#[tokio::test]
+async fn the_lines_per_page_are_kept_for_every_game() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    assert_eq!(site.get(&key, "/status")["linesPerPage"], 50);
+    let choose = |lines: Value| {
+        let body = Some(json!({ "linesPerPage": lines }));
+        site.send(&key, "PUT /api/lines-per-page", body)
+    };
+    assert_eq!(choose(json!(200)).status, 200);
+    for wrong in [json!(0), json!(75), json!(20_000), json!("50")] {
+        assert_eq!(choose(wrong).code(), "invalid_input");
+    }
+    let other = site.send(&key, "GET /api/projects/other/status", None);
+    assert_eq!(other.json()["linesPerPage"], 200);
+    // In the data folder: the next program finds it, on another port.
+    let kept = super::lines_per_page::read(&site.state.data_dir);
+    assert_eq!(usize::from(kept), 200);
 }
 
 #[tokio::test]

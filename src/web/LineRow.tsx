@@ -1,45 +1,57 @@
-import { useState, type KeyboardEvent } from "react";
+import { memo, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { TableCell, TableRow } from "@/components/ui/table";
 import { getPlaceholderRegex } from "@/lib/constants";
 import { buildHighlightedNodes } from "@/lib/highlight-utils";
+import { cn } from "@/lib/utils";
 import type { Api } from "./api";
-import { useExplain } from "./format";
-import type { Line, Neighbor, Status, Verdict } from "./types";
+import { useExplain, useNumber } from "./format";
+import { DetailRow } from "./PageTable";
+import type { Line, Neighbor, Status } from "./types";
 import { shown, type Draft } from "./useDrafts";
+
+/** Number, file, text of the game, translation, state. */
+const COLUMNS = 5;
 
 interface LineRowProps {
   api: Api;
   status: Status;
   line: Line;
   draft: Draft | undefined;
+  /** The last one edited. */
+  isActive: boolean;
   isSaving: boolean;
   error: string | undefined;
-  field: (field: HTMLTextAreaElement | null) => void;
-  onFocus: () => void;
-  onType: (text: string) => void;
-  onDrop: () => void;
-  onSave: (text: string, expected: string) => Promise<boolean>;
+  field: (id: string, field: HTMLTextAreaElement | null) => void;
+  onFocus: (id: string) => void;
+  onType: (line: Line, text: string) => void;
+  onDrop: (id: string) => void;
+  onSave: (id: string, text: string, expected: string) => Promise<boolean>;
   /** Once what was typed here is saved. */
-  onNext: (saved: Promise<boolean>) => void;
+  onNext: (id: string, saved: Promise<boolean>) => void;
 }
 
-export function LineRow(props: LineRowProps) {
-  const { api, status, line, draft, isSaving, error } = props;
+/** Drawn again only when one of its values changes: a page holds up to 200. */
+export const LineRow = memo(function LineRow(props: LineRowProps) {
+  const { api, status, line, draft, isActive, isSaving, error } = props;
   const { field, onFocus, onType, onDrop, onSave, onNext } = props;
   const { t } = useTranslation();
+  const number = useNumber();
   const [isAround, setAround] = useState(false);
   const saved = shown(line.target);
   const text = draft?.text ?? saved;
   const isDirty = text !== saved;
   // Written elsewhere since the typing began (WB-D6): both are shown.
   const isChanged = isDirty && draft?.base !== line.target;
-  const rows = Math.max(...[line.source, text].map((of) => lineCount(of)));
+  const verdict = isDirty ? undefined : line.verdict;
 
   const save = () =>
-    isDirty ? onSave(text, draft?.base ?? line.target) : Promise.resolve(true);
+    isDirty
+      ? onSave(line.id, text, draft?.base ?? line.target)
+      : Promise.resolve(true);
   const onKeyDown = (event: KeyboardEvent) => {
     // A Japanese input method takes these keys for itself. Safari has already
     // ended the composition: it only leaves this code.
@@ -47,102 +59,196 @@ export function LineRow(props: LineRowProps) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (isChanged || isSaving) return;
-      onNext(save());
+      onNext(line.id, save());
     } else if (event.key === "Escape" && draft) {
       event.preventDefault();
-      onDrop();
+      onDrop(line.id);
     }
   };
 
+  // An empty translation needs no other reason than its state.
+  const reasons = line.target && verdict ? verdict.reasons : [];
+  const hasDetails =
+    isChanged || error !== undefined || reasons.length > 0 || isAround;
+  const color = isActive
+    ? "bg-accent/40 hover:bg-accent/40"
+    : "hover:bg-transparent";
+
   return (
-    <li className="grid gap-x-6 gap-y-2 px-4 py-3 focus-within:bg-accent/40 md:grid-cols-2">
-      <div className="min-w-0">
-        <div className="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-          {line.speaker && <Badge variant="secondary">{line.speaker}</Badge>}
-          <span className="text-safe">{line.file}</span>
+    <>
+      <TableRow
+        role="row"
+        data-line={line.id}
+        data-active={isActive || undefined}
+        className={cn(
+          "grid grid-cols-[auto_1fr_auto] items-center max-md:px-3 max-md:py-1.5 md:table-row",
+          hasDetails && "border-b-0",
+          color,
+        )}
+      >
+        <TableCell
+          role="cell"
+          className="text-muted-foreground tabular-nums max-md:p-0 max-md:pr-3 md:py-1 md:align-top"
+        >
+          <span className="md:hidden">{t("columns.number")} </span>
+          {number(line.number)}
+        </TableCell>
+        <TableCell
+          role="cell"
+          className="text-xs text-muted-foreground max-md:flex max-md:min-w-0 max-md:flex-wrap max-md:items-center max-md:gap-x-2 max-md:p-0 md:py-1 md:align-top"
+        >
+          <span className="text-safe block">{line.file}</span>
           <Button
             variant="link"
             size="xs"
-            className="min-h-6"
+            className="min-h-6 px-0"
             aria-expanded={isAround}
             onClick={() => setAround(!isAround)}
           >
             {t("around")}
           </Button>
-        </div>
-        <p lang={status.sourceLang} className="text-safe whitespace-pre-wrap">
-          {buildHighlightedNodes(
-            shown(line.source),
-            [],
-            getPlaceholderRegex(status.engine),
-          )}
-        </p>
-      </div>
-      <div className="grid min-w-0 content-start gap-1.5">
-        <textarea
-          ref={field}
-          lang={status.targetLang}
-          aria-label={t("translationOf", { source: line.source })}
-          aria-invalid={line.verdict?.kind === "toCorrect" && !isDirty}
-          className="field-sizing-content w-full resize-none rounded-lg border border-input bg-background px-2.5 py-2 aria-invalid:border-destructive dark:bg-input/30"
-          rows={rows}
-          value={text}
-          onFocus={onFocus}
-          onChange={(event) => onType(event.target.value)}
-          onKeyDown={onKeyDown}
-        />
-        {isChanged && (
-          <div role="alert" className="grid gap-1.5 rounded-lg border p-2">
-            <p className="text-sm font-medium">{t("changed")}</p>
-            <p
-              lang={status.targetLang}
-              className="text-safe whitespace-pre-wrap"
-            >
-              {saved || t("changedEmpty")}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={isSaving}
-                onClick={() => onSave(text, line.target)}
-              >
-                {t("keepMine")}
+        </TableCell>
+        <TableCell
+          role="cell"
+          className="max-md:order-1 max-md:col-span-3 max-md:px-0 md:py-1 md:align-top"
+        >
+          <p
+            lang={status.sourceLang}
+            className="text-safe text-base whitespace-pre-wrap"
+          >
+            {line.speaker && (
+              <Badge variant="secondary" className="mr-2 align-middle">
+                {line.speaker}
+              </Badge>
+            )}
+            {buildHighlightedNodes(
+              shown(line.source),
+              [],
+              getPlaceholderRegex(status.engine),
+            )}
+          </p>
+        </TableCell>
+        <TableCell
+          role="cell"
+          className="max-md:order-1 max-md:col-span-3 max-md:p-0 md:py-1 md:align-top"
+        >
+          <textarea
+            ref={(element) => field(line.id, element)}
+            lang={status.targetLang}
+            aria-label={t("translationOf", { source: line.source })}
+            aria-invalid={verdict?.kind === "toCorrect"}
+            className="field-sizing-content block w-full resize-none rounded-lg border border-input bg-background px-2 py-1 text-base aria-invalid:border-destructive dark:bg-input/30"
+            rows={lineCount(text)}
+            value={text}
+            onFocus={() => onFocus(line.id)}
+            onChange={(event) => onType(line, event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </TableCell>
+        <TableCell role="cell" className="max-md:p-0 md:py-1 md:align-top">
+          {isSaving ? (
+            t("saving")
+          ) : isDirty && !isChanged ? (
+            <div className="flex flex-wrap gap-1">
+              <Button size="xs" className="min-h-6" onClick={save}>
+                {t("save")}
               </Button>
-              <Button size="sm" variant="outline" onClick={onDrop}>
-                {t("takeCurrent")}
+              <Button
+                size="xs"
+                variant="outline"
+                className="min-h-6"
+                onClick={() => onDrop(line.id)}
+              >
+                {t("dropDraft")}
               </Button>
             </div>
-          </div>
-        )}
-        {isDirty && !isChanged && (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-muted-foreground">
-              {t(isSaving ? "saving" : "unsaved")}
-            </span>
-            {!isSaving && (
-              <>
-                <Button size="sm" variant="outline" onClick={save}>
-                  {t("save")}
+          ) : (
+            <State line={line} isDirty={isDirty} />
+          )}
+        </TableCell>
+      </TableRow>
+      {hasDetails && (
+        <DetailRow columns={COLUMNS} className={color}>
+          {isChanged && (
+            <div role="alert" className="grid gap-1.5 rounded-lg border p-2">
+              <p className="font-medium">{t("changed")}</p>
+              <p
+                lang={status.targetLang}
+                className="text-safe text-base whitespace-pre-wrap"
+              >
+                {saved || t("changedEmpty")}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={isSaving}
+                  onClick={() => onSave(line.id, text, line.target)}
+                >
+                  {t("keepMine")}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={onDrop}>
-                  {t("dropDraft")}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => onDrop(line.id)}
+                >
+                  {t("takeCurrent")}
                 </Button>
-              </>
-            )}
-          </div>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
-        {!isDirty && line.verdict && <Reasons verdict={line.verdict} />}
-      </div>
-      {isAround && (
-        <Around api={api} status={status} id={line.id} source={line.source} />
+              </div>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+          {reasons.length > 0 && (
+            <ul>
+              {reasons.map((reason) => (
+                <li
+                  key={reason}
+                  className={cn(
+                    "text-safe",
+                    verdict?.kind === "toCorrect" && "text-destructive",
+                  )}
+                >
+                  {reason}
+                </li>
+              ))}
+            </ul>
+          )}
+          {isAround && (
+            <Around
+              api={api}
+              status={status}
+              id={line.id}
+              source={line.source}
+            />
+          )}
+        </DetailRow>
       )}
-    </li>
+    </>
+  );
+});
+
+/** What is known of the text saved, in one word or two. */
+function State({ line, isDirty }: { line: Line; isDirty: boolean }) {
+  const { t } = useTranslation();
+  // Another text was written meanwhile: the choice is under the row.
+  if (isDirty) return <span className="text-xs">{t("unsaved")}</span>;
+  if (!line.target || line.status === "untranslated") {
+    return <Badge variant="destructive">{t("states.untranslated")}</Badge>;
+  }
+  if (line.verdict?.kind === "toCorrect") {
+    return <Badge variant="destructive">{t("filters.toCorrect")}</Badge>;
+  }
+  if (line.verdict?.kind === "pointedOut") {
+    return <Badge variant="outline">{t("states.pointedOut")}</Badge>;
+  }
+  return (
+    <span className="text-xs text-muted-foreground">
+      {t("states.translated")}
+    </span>
   );
 }
 
@@ -151,27 +257,6 @@ function lineCount(text: string): number {
   return text
     .split("\n")
     .reduce((count, line) => count + 1 + Math.floor(line.length / 70), 0);
-}
-
-/** Why a line is pointed out, in the words of the terminal. */
-function Reasons({ verdict }: { verdict: Verdict }) {
-  const { t } = useTranslation();
-  if (verdict.kind === "ok") return null;
-  const isBlocked = verdict.kind === "toCorrect";
-  return (
-    <div className="flex items-start gap-2 text-sm">
-      <Badge variant={isBlocked ? "destructive" : "outline"}>
-        {t(isBlocked ? "filters.toCorrect" : "filters.pointedOut")}
-      </Badge>
-      <ul className="min-w-0">
-        {verdict.reasons.map((reason) => (
-          <li key={reason} className="text-safe">
-            {reason}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
 }
 
 function Around({
@@ -194,18 +279,14 @@ function Around({
   });
   if (around.isPending || around.error) {
     return (
-      <p className="text-sm text-muted-foreground md:col-span-2">
+      <p className="text-sm text-muted-foreground">
         {around.error ? explain(around.error) : t("loading")}
       </p>
     );
   }
   const { previous, following } = around.data;
   if (previous.length + following.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground md:col-span-2">
-        {t("aroundNone")}
-      </p>
-    );
+    return <p className="text-sm text-muted-foreground">{t("aroundNone")}</p>;
   }
   const neighbor = (line: Neighbor, index: number) => (
     <li key={index} className="grid gap-x-6 md:grid-cols-2">
@@ -222,7 +303,7 @@ function Around({
     </li>
   );
   return (
-    <ol className="grid gap-1.5 rounded-lg border bg-card p-3 text-sm md:col-span-2">
+    <ol className="grid gap-1.5 rounded-lg border bg-card p-3 text-sm">
       {previous.map(neighbor)}
       <li lang={status.sourceLang} className="text-safe font-semibold">
         ▸ {source}

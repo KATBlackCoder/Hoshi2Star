@@ -1,9 +1,19 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, PR #53, plan WB lot 1, relue et fusionnée).
+**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB lot 1b codé, à relire).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
+
+## Les lignes dans un tableau (2026-12-25, Claude, session cloud) — plan WB, lot 1b, à relire
+
+- Branche `claude/relaxed-bohr-io4l63`, depuis `8d4f2af`. Journal : `docs/journal/2026-12-25-wb-lot-1b-tableau.md` (choix, écarts, mesures).
+- Fait : WB-11. Tableau, 25 à 200 lignes par page (choix gardé), numéro de page à taper, un fichier à la fois avec tous les filtres et la recherche.
+- Écriture, conflit, annulation, sécurité, nombre « À corriger » et export : inchangés. Aucune dépendance ajoutée.
+- PR #54 relue ; corrigé ensuite (`c49eff5`) : des lignes étaient sautées à la page suivante quand la liste avait raccourci. À relire.
+- Contrôles cloud verts : 1091 tests Rust avec `--features cli`, 926 sans (12 ignorés), 267 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
+- **Non vérifié :** vrai jeu, page pendant une vraie traduction, Firefox, Windows, app lancée.
+- **Prochaine action :** relire cette correction, puis fusionner. Ensuite l'essai de l'utilisateur, et le lot 2 (Noms) sur son accord : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
 
 ## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, fusionné, essayé ; lot 1b lancé
 
@@ -17,7 +27,7 @@
 - **Essai de l'utilisateur (2026-12-25, petit jeu, `gemma4:e4b`) :** `pnpm cli:build` en 1 min 14 ; 34/34 lignes, 0 erreur, zip écrit ; page ouverte, position gardée. Une ligne
   réécrite puis revenue à son texte, sans entrée de mémoire : compatible avec une correction annulée. Non essayé : corriger puis exporter, vrai jeu.
 - **Son retour :** « le web passe mais je le pensai comme un tableau », pour gérer plus de 10 000 lignes. Maquette acceptée : WB-D16 et WB-11.
-- **Prochaine action :** lot 1b (tableau) lancé dans la session cloud le 2026-12-25 ; à relire, puis PR. Lot 2 (Noms) ensuite, sur son accord : il reprendra le tableau.
+- **Suite :** lot 1b (section précédente).
 
 ## Rangement avant la page (2026-12-25, Claude, session cloud) — plan WB, lot 0, fusionné
 

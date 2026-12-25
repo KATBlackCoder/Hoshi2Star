@@ -20,6 +20,7 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - After a name is changed, the lines already translated without it can be translated again, on request (`translate --again`). Lines you corrected are never touched, and a line only changes for a better answer.
   - A project can be removed from the menu after a confirmation that says what is lost and what is kept. A project whose game folder is gone is marked in `list`, `status` and the menu, and never removed on its own.
   - The lines can be read and corrected in a page of your browser, opened from the menu or with `hoshi2star-cli web`: filters (to correct, pointed out, not translated), search, lines around, reason of each error, undo, live progress of a translation. "Do everything" waits while you correct there, then goes on to the zip. The page is served by the program, to this computer only, and downloads nothing.
+  - In that page, the lines are in a table: number in the game, file, text, translation and state. Choose 25, 50, 100 or 200 lines per page (kept for the next time), type a page number, or show one file at a time, with any filter and search.
   - A correction made in the page never replaces a text that changed in the meantime: both are shown, and you choose. Undoing one restores the translation memory too.
   - Two projects with the same title are told apart by the name of their folder.
   - The menu of a game has two levels: the usual entries first, the others behind "Read and correct…" and "More options…".

@@ -1,20 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Api } from "./api";
 import { useExplain, useNumber } from "./format";
 import { LineList, type Start } from "./LineList";
-import { PAGE } from "./rows";
-import type { Filter, Status } from "./types";
+import { Pager } from "./Pager";
+import { pageStart, placeOf, seenLine, type Place } from "./rows";
+import type { Filter, Lines, Status } from "./types";
 import type { CheckState } from "./useCheck";
-import type { Corrections } from "./useCorrections";
+import type { Corrections, Written } from "./useCorrections";
 import type { Drafts } from "./useDrafts";
 
 const FILTERS: Filter[] = ["all", "toCorrect", "pointedOut", "untranslated"];
 
 const isChecked = (filter: Filter) =>
   filter === "toCorrect" || filter === "pointedOut";
+
+const FIRST: Start = { line: undefined, isFocused: true };
 
 interface LinesScreenProps {
   api: Api;
@@ -24,19 +28,28 @@ interface LinesScreenProps {
   drafts: Drafts;
   corrections: Corrections;
   check: CheckState;
+  /** Lines per page. */
+  size: number;
+  resize: (size: number) => void;
 }
 
 interface Asked {
   filter: Filter;
   search: string;
-  offset: number;
+  /** Identifier of the only file shown; empty for all of them. */
+  file: string;
+  place: Place;
   start: Start;
-  /** Goes up to read the same list again. */
+  /** Goes up with each page: its lines are then new ones. */
   round: number;
+  /** What the lines of the same page were last read after: a check, and a
+   * correction undone. */
+  known: number | undefined;
+  undone: Written | null;
 }
 
 export function LinesScreen(props: LinesScreenProps) {
-  const { api, status, drafts, corrections, check } = props;
+  const { api, status, drafts, corrections, check, size, resize } = props;
   const { t } = useTranslation();
   const number = useNumber();
   const [asked, setAsked] = useState<Asked>(() => {
@@ -45,18 +58,22 @@ export function LinesScreen(props: LinesScreenProps) {
     return {
       filter: props.filter,
       search: "",
-      offset: position ? Math.floor(position.offset / PAGE) * PAGE : 0,
-      start: position ? position.segmentId : "first",
+      file: "",
+      place: { offset: position ? pageStart(position.offset, size) : 0 },
+      start: { line: position?.segmentId, isFocused: true },
       round: 0,
+      known: undefined,
+      undone: null,
     };
   });
   const [typed, setTyped] = useState("");
-  const { filter, search } = asked;
+  const { filter, search, file, place, round, known } = asked;
+  const checked = isChecked(filter);
 
   const { ask } = check;
   useEffect(() => {
-    if (isChecked(filter)) ask();
-  }, [ask, filter]);
+    if (checked) ask();
+  }, [ask, checked, filter]);
 
   // A translation that ends has changed what the last check has seen.
   const hasResult = check.result !== undefined;
@@ -66,36 +83,111 @@ export function LinesScreen(props: LinesScreenProps) {
     wasBusy.current = status.busy;
   }, [ask, hasResult, status.busy]);
 
-  const show = (filter: Filter) => {
-    // The control has no search.
-    const search = isChecked(filter) ? "" : typed;
-    if (isChecked(filter)) setTyped("");
-    // The same one again: read it again.
-    if (filter === asked.filter && isChecked(filter)) ask();
-    const round = asked.round + 1;
-    setAsked({ filter, search, offset: 0, start: null, round });
-  };
+  // The list keeps its lines until the user, or a check, asks for others.
+  const list = useQuery<Lines>({
+    queryKey: [
+      "lines",
+      status.id,
+      { filter, search, file, place, size, round, known, undone: asked.undone },
+    ],
+    queryFn: ({ signal }) => {
+      const part = { search, file, ...place, limit: size };
+      return checked
+        ? api.check(status.id, { ...part, filter, known }, signal)
+        : api.lines(
+            status.id,
+            { ...part, untranslated: filter === "untranslated" || undefined },
+            signal,
+          );
+    },
+    enabled: !checked || known !== undefined,
+    staleTime: Infinity,
+    gcTime: 0,
+    // The number of pages stays in place while another one is read.
+    placeholderData: (last) => last,
+  });
+  const found = list.isPlaceholderData ? undefined : list.data;
+
+  // A check, or a line back in the list, moves the lines: the page still starts
+  // where it did. A correction undone on this page changes nothing here.
+  const lastKnown = checked ? check.result?.number : undefined;
+  const { last } = corrections;
+  const undone =
+    last?.undone &&
+    last !== asked.undone &&
+    found &&
+    !checked &&
+    !found.lines.some(({ id }) => id === last.line.id)
+      ? last
+      : asked.undone;
+  if (lastKnown !== known || undone !== asked.undone) {
+    const first = found?.lines[0];
+    setAsked({
+      ...asked,
+      known: lastKnown,
+      undone,
+      place: first ? placeOf("from", first) : place,
+    });
+  }
+  const files = useQuery({
+    queryKey: ["files", status.id, status.stats.totalSegments],
+    queryFn: ({ signal }) => api.files(status.id, signal),
+    staleTime: Infinity,
+  });
+
+  /** Another list, from its first line. */
+  const show = (part: Partial<Pick<Asked, "filter" | "search" | "file">>) =>
+    setAsked((asked) => ({
+      ...asked,
+      ...part,
+      place: { offset: 0 },
+      start: null,
+      round: asked.round + 1,
+    }));
   // Once the typing pauses.
   useEffect(() => {
     if (typed === search) return;
-    const timer = setTimeout(() => {
-      setAsked((asked) => ({
-        filter: isChecked(asked.filter) ? "all" : asked.filter,
-        search: typed,
-        offset: 0,
-        start: null,
-        round: asked.round + 1,
-      }));
-    }, 300);
+    const timer = setTimeout(() => show({ search: typed }), 300);
     return () => clearTimeout(timer);
   }, [typed, search]);
 
+  const turn = useCallback((place: Place, start: Start = FIRST) => {
+    setAsked((asked) => ({
+      ...asked,
+      place,
+      start,
+      round: asked.round + 1,
+    }));
+  }, []);
+  const box = useRef<HTMLDivElement>(null);
+
+  const total = list.data?.total ?? 0;
+  const offset = list.data?.offset ?? 0;
+  const lines = list.data?.lines ?? [];
+  const end = offset + lines.length;
+  // A page may start anywhere: the ones before and after are counted apart.
+  const page = Math.ceil(offset / size) + 1;
+  const pages = page + Math.ceil(Math.max(0, total - end) / size);
+  const [first, final] = [lines[0], lines[lines.length - 1]];
+  const previous =
+    first && offset > 0 ? () => turn(placeOf("before", first)) : undefined;
+  const next = useMemo(
+    () =>
+      final && end < total ? () => turn(placeOf("after", final)) : undefined,
+    [final, end, total, turn],
+  );
+  const goToLast = useCallback(
+    () => turn({ offset: pageStart(total - 1, size) }, null),
+    [total, size, turn],
+  );
   const counts: Record<Filter, number | undefined> = {
     all: status.stats.totalSegments,
     toCorrect: check.result?.toCorrect,
     pointedOut: check.result?.pointedOut,
     untranslated: status.stats.untranslatedCount,
   };
+  const whole = counts[filter];
+  const isNarrowed = search !== "" || file !== "";
 
   return (
     <main className="flex min-h-0 flex-1 flex-col">
@@ -113,7 +205,11 @@ export function LinesScreen(props: LinesScreenProps) {
                 key={name}
                 variant={name === filter ? "default" : "outline"}
                 aria-pressed={name === filter}
-                onClick={() => show(name)}
+                onClick={() => {
+                  // The same one again: read it again.
+                  if (name === filter && checked) ask();
+                  show({ filter: name, search: typed });
+                }}
               >
                 {t(`filters.${name}`)}
                 {count !== undefined && ` (${number(count)})`}
@@ -121,9 +217,26 @@ export function LinesScreen(props: LinesScreenProps) {
             );
           })}
         </div>
+        <select
+          aria-label={t("files.label")}
+          className="h-10 max-w-full min-w-0 truncate rounded-lg border border-input bg-background px-2 text-sm max-sm:flex-1 sm:max-w-64"
+          value={file}
+          onChange={(event) =>
+            show({ file: event.target.value, search: typed })
+          }
+        >
+          <option value="">
+            {t("files.all", { number: number(status.stats.totalSegments) })}
+          </option>
+          {files.data?.files.map(({ id, name, lines }) => (
+            <option key={id} value={id}>
+              {t("files.one", { name, number: number(lines) })}
+            </option>
+          ))}
+        </select>
         <Input
           type="search"
-          className="min-w-48 flex-1 sm:max-w-sm"
+          className="min-w-40 flex-1 sm:max-w-sm"
           aria-label={t("search")}
           placeholder={t("search")}
           value={typed}
@@ -131,18 +244,89 @@ export function LinesScreen(props: LinesScreenProps) {
         />
       </div>
       <LineList
-        key={`${filter} ${search} ${asked.offset} ${asked.round}`}
+        key={round}
         api={api}
         status={status}
-        filter={filter}
-        search={search}
-        offset={asked.offset}
+        found={found}
+        // The check of the first opening, or a list being read.
+        waiting={
+          checked && !known && !check.error
+            ? "checking"
+            : list.isFetching
+              ? "loading"
+              : null
+        }
+        error={list.error ?? (checked && !known ? check.error : null)}
+        retry={() => (checked && !known ? ask() : void list.refetch())}
+        empty={t(isNarrowed ? "empty.narrowed" : `empty.${filter}`)}
+        // Only the order of the game tells where the user is in it.
+        isInOrder={filter === "all" && search === ""}
         start={asked.start}
         drafts={drafts}
         corrections={corrections}
-        check={check}
-        turn={(offset, start) => setAsked({ ...asked, offset, start })}
+        known={known}
+        next={next}
+        goToLast={goToLast}
+        box={box}
       />
+      {(total > 0 || isNarrowed) && (
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t px-4 py-2 text-sm">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            {total > 0 && (
+              <span className="tabular-nums">
+                {t("range", {
+                  first: number(Math.min(offset + 1, total)),
+                  last: number(end),
+                  total: number(total),
+                })}
+              </span>
+            )}
+            {isNarrowed && whole !== undefined && (
+              <>
+                <span className="text-muted-foreground">
+                  {t("narrowed", {
+                    total: number(total),
+                    all: number(whole),
+                  })}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setTyped("");
+                    show({ file: "", search: "" });
+                  }}
+                >
+                  {t("showAll")}
+                </Button>
+              </>
+            )}
+          </div>
+          <Pager
+            page={page}
+            pages={pages}
+            size={size}
+            previous={previous}
+            next={next}
+            go={(page) =>
+              // Too far leads to the last one.
+              turn({
+                offset: Math.min((page - 1) * size, pageStart(total - 1, size)),
+              })
+            }
+            resize={(size) => {
+              // The same line stays in sight.
+              const id = seenLine(box.current);
+              const line = lines.find((line) => line.id === id) ?? first;
+              turn(line ? placeOf("around", line) : { offset: 0 }, {
+                line: id ?? undefined,
+                isFocused: false,
+              });
+              resize(size);
+            }}
+          />
+        </div>
+      )}
       <Bar {...props} />
     </main>
   );
@@ -163,8 +347,11 @@ function Bar({ status, drafts, corrections, check }: LinesScreenProps) {
     left === 0 &&
     status.stats.untranslatedCount === 0;
   return (
-    <div className="flex min-h-12 flex-wrap items-center gap-x-6 gap-y-1 border-t bg-card px-4 py-1 text-sm">
-      <div className="flex min-w-0 flex-1 items-center gap-2" role="status">
+    <div className="flex flex-wrap items-center gap-x-6 sm:min-h-12 gap-y-1 border-t bg-card px-4 py-1 text-sm">
+      <div
+        className="flex min-w-0 flex-1 items-center gap-2 max-sm:basis-full"
+        role="status"
+      >
         {last ? (
           <>
             <span className="min-w-0 truncate">
@@ -182,7 +369,9 @@ function Bar({ status, drafts, corrections, check }: LinesScreenProps) {
             )}
           </>
         ) : (
-          <span className="text-muted-foreground">{t("keys")}</span>
+          <span className="text-muted-foreground max-sm:hidden">
+            {t("keys")}
+          </span>
         )}
       </div>
       {drafts.count > 0 && (

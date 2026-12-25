@@ -56,6 +56,8 @@ pub async fn segments(context: &Context, args: SegmentsArgs) -> CommandResult {
     let filter = SegmentFilter {
         status: args.status.clone(),
         search: args.search.clone(),
+        file: None,
+        until: None,
         ids: args.critical.then(|| errors.keys().cloned().collect()),
     };
     let found = list_project_segments(

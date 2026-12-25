@@ -8,7 +8,7 @@
 //! - `server`: the thread, the routes put together, the headers of every answer;
 //! - `answer`: errors, with the codes of `--json`;
 //! - `read`, `write`: the routes;
-//! - `position`: the last line read of each project;
+//! - `position`, `lines_per_page`: what the page finds again at its next opening;
 //! - `link`: what the terminal and the page tell each other;
 //! - `page`: the files of the page, inside the program;
 //! - `command`: `web`, and what the terminal says when it opens the page.
@@ -16,6 +16,7 @@
 mod access;
 mod answer;
 mod command;
+mod lines_per_page;
 pub mod link;
 mod page;
 mod position;

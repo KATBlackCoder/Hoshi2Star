@@ -93,10 +93,14 @@ Bon à savoir :
 Pour lire et corriger les lignes plus facilement que dans le terminal. « Ouvrir dans le navigateur », dans le menu, ouvre la page sur
 le jeu choisi. Elle ne sort pas de ton PC : le programme la sert lui-même, et rien n'est installé ni envoyé ailleurs.
 
-- **Lignes** : le texte du jeu à gauche, la traduction à droite. Clique, corrige, Entrée : c'est enregistré et tu passes à la suivante.
+- **Lignes** : un tableau, avec le numéro de la ligne dans le jeu, le fichier, le texte du jeu, la traduction et l'état. Clique dans la traduction,
+  corrige, Entrée : c'est enregistré et tu passes à la case du dessous, ou à la page suivante après la dernière.
   Maj+Entrée fait un retour à la ligne, Échap abandonne la saisie.
 - **Filtres** : « Toutes », « À corriger » (ce qui bloque l'export, avec la raison), « Signalées », « Non traduites ». La recherche porte
-  sur les deux textes. « Lignes autour » montre ce qui se dit avant et après, quand le jeu en donne l'ordre.
+  sur les deux textes, et la liste des fichiers n'en montre qu'un. Les trois vont ensemble : par exemple, les lignes à corriger d'un seul fichier.
+  La page dit alors que la liste ne montre qu'une partie ; le nombre « À corriger » reste celui de tout le jeu. « Lignes autour » montre ce qui se dit avant et après, quand le jeu en donne l'ordre.
+- **Pages** : 25, 50, 100 ou 200 lignes à la fois. Ton choix est gardé pour tous les jeux. Pour aller loin, tape un numéro de page puis Entrée.
+  Ce que tu as tapé sans l'enregistrer reste, même si tu changes de page ou de fichier.
 - **« Annuler »** remet la dernière correction comme avant, dans la mémoire de traduction aussi. Une seule, la dernière.
 - **Avancement** : où en est la traduction, en direct, et quoi faire ensuite dans le terminal.
 - La page se rouvre sur la dernière ligne lue. Le bouton en haut à droite passe du clair au sombre, pour cet onglet seulement.
