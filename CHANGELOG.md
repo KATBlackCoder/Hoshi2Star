@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 - Remember the work and rest durations chosen in "Translate all".
 - Add `hoshi2star-cli`, a program for the terminal that goes from the game folder to the translated zip: open a game, prepare the glossary, translate, check, correct and export. It shares the database and settings of the app.
   - Output is readable and coloured, with a progress bar and a menu, or a single JSON object with `--json` for another program or an AI.
+  - Without a command, its menu translates a whole game with nothing to type: open a game with its languages, then "Do everything" looks for the names, translates them, asks how many lines to translate (all of them, or a number, whose lines are shown before it asks again), checks and builds the zip. It can be stopped and goes on from there; it stops before the zip when something is left to correct in the app.
+  - On the first launch, or when the server or its model is missing, the menu explains how to install or start Ollama, offers to download a model with a progress bar, or lets you choose another server. It never installs Ollama itself.
   - The export is refused while a line is untranslated or has a critical QA error.
   - The API key is read from `HOSHI2STAR_API_KEY` only, and is never written or shown.
   - Linux only for now, built by hand from the "CLI" workflow; it is not in the installers. See `docs/cli.md`, and `docs/cli-ia.md` for an AI.

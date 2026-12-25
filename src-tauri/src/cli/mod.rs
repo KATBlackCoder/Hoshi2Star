@@ -8,11 +8,15 @@
 //! - `output`, `progress`: answers and errors, readable or JSON, and the bar;
 //! - `projects`, `server`, `options`, `glossary`, `run`, `segments`, `quality`: the commands;
 //! - `menu`: without a command, in a terminal; it only calls the commands;
+//! - `ollama`: whether Ollama is there, and the download of a model, for the menu;
+//! - `guided`: the commands of a whole game, one after the other, for the menu;
 //! - `signals`: Ctrl+C and the end of the terminal.
 
 mod args;
 mod glossary;
+mod guided;
 mod menu;
+mod ollama;
 mod options;
 mod output;
 mod progress;
@@ -136,15 +140,21 @@ pub fn main() -> ExitCode {
     let context = Context { ui, data_dir };
 
     if args::has_only_global_options(&argv) && context.ui.is_interactive() {
-        let run = |command: &[OsString]| run_once(&context, &[&argv, command].concat());
-        return ExitCode::from(menu::show(&context, &run));
+        let ask = |command: &[OsString]| answer(&context, &[&argv, command].concat());
+        return ExitCode::from(menu::show(&context, &ask));
     }
     ExitCode::from(run_once(&context, &argv))
 }
 
 /// Run one command line, print its answer and return its exit code.
 fn run_once(context: &Context, argv: &[OsString]) -> u8 {
-    let (name, result) = match args::parse(argv, context.lang()) {
+    let (name, result) = answer(context, argv);
+    context.ui.finish(name, result)
+}
+
+/// Run one command line: its name, if it has one, and its answer.
+fn answer(context: &Context, argv: &[OsString]) -> (Option<&'static str>, CommandResult) {
+    match args::parse(argv, context.lang()) {
         Ok(Request::Run(command)) => {
             let name = command.name();
             (Some(name), execute(context, command))
@@ -152,8 +162,7 @@ fn run_once(context: &Context, argv: &[OsString]) -> u8 {
         Ok(Request::Show(name, text)) => (Some(name), Ok(shown(name, text))),
         Ok(Request::Nothing) => (None, Err(no_command(context))),
         Err(error) => (None, Err(error)),
-    };
-    context.ui.finish(name, result)
+    }
 }
 
 fn api_key() -> Option<String> {

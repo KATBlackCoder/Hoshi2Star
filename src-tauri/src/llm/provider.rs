@@ -831,7 +831,7 @@ fn render_translation_units(
 /// for translations prevents small local models from surrounding the answer
 /// with prose or silently changing the requested line protocol.
 /// Ollama lists `name:latest` for a model pulled or configured as `name`.
-fn model_matches(listed: &str, configured: &str) -> bool {
+pub(crate) fn model_matches(listed: &str, configured: &str) -> bool {
     let configured = configured.trim();
     listed == configured || listed.strip_suffix(":latest") == Some(configured)
 }

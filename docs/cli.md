@@ -20,7 +20,39 @@ cargo build --release --locked --features cli --bin hoshi2star-cli --manifest-pa
 Le programme se trouve dans `src-tauri/target/release/`. Il n'est pas dans l'installateur de l'app.
 Compile l'app et le programme depuis le même commit : une version de l'app antérieure aux verrous les ignore.
 
-## Parcours habituel
+## Sans commande : le menu
+
+Lance le programme seul, dans un terminal. Il pose les questions, tu réponds avec les flèches et Entrée. Aucune commande à
+taper, aucune IA nécessaire.
+
+```bash
+./hoshi2star-cli
+```
+
+1. **La première fois**, le programme vérifie qu'un modèle est prêt. Sinon, il te guide (tu peux passer cette étape et y revenir par
+   « Réglages ») :
+   - Ollama pas trouvé : il montre la page de téléchargement et, sous Linux, la commande officielle. C'est toi qui l'installes, puis
+     « C'est fait, réessayer ».
+   - Ollama arrêté : il dit comment le démarrer, puis « Réessayer ».
+   - Pas de modèle : il propose de télécharger `gemma4:e4b` (environ 6,6 Go, conseillé) ou `gemma4:e2b` (environ 4,6 Go, moins fiable).
+     Il demande ton accord. Ctrl+C arrête le téléchargement, qui reprend au même endroit la fois suivante.
+   - « Choisir un autre serveur » : LM Studio, OpenAI, Hugging Face, ou l'adresse d'un serveur que tu as déjà (un pod RunPod par exemple).
+2. **« Ouvrir un jeu… »** : colle le dossier du jeu, puis choisis la langue du jeu et celle de la traduction.
+3. **« Tout faire »** : le programme cherche les noms, les traduit, puis demande combien de lignes traduire.
+   - « Tout traduire directement » : il traduit tout, contrôle, et écrit le zip dans le dossier du jeu, sans autre question.
+   - « Choisir un nombre… » : il traduit ce nombre de lignes, te les montre (20 au plus), puis repose la question pour le reste.
+
+Bon à savoir :
+
+- Un jeu entier peut prendre des heures. **Ctrl+C** arrête proprement ; « Tout faire » reprend là où tu en étais.
+- Si des noms, des lignes ou des erreurs critiques restent, le programme dit combien et s'arrête avant le zip. Corrige-les dans
+  l'app, puis choisis de nouveau « Tout faire ». Le menu ne corrige pas les traductions.
+- Pour un jeu Wolf RPG empaqueté, il demande l'accord avant de déchiffrer, car cela change le dossier : travaille sur une copie.
+- Hugging Face, OpenAI ou un serveur protégé demandent une clé API, à donner avant de lancer le programme
+  ([Serveur et pauses](#serveur-et-pauses)).
+- Échap revient en arrière. Une touche tapée pendant une longue étape est oubliée (Linux, macOS). Les autres lignes du menu font une seule étape à la fois.
+
+## Parcours habituel, avec les commandes
 
 ```text
 hoshi2star-cli config set provider ollama model gemma4:e4b
@@ -35,8 +67,7 @@ hoshi2star-cli qa 3fa94c21
 hoshi2star-cli export 3fa94c21                   écrit hoshi2star.zip dans le dossier du jeu
 ```
 
-`<projet>` est l'identifiant, son début, ou le nom. Chaque commande finit par la prochaine commande utile. Sans aucun
-argument, dans un terminal, un menu propose les projets et les actions.
+`<projet>` est l'identifiant, son début, ou le nom. Chaque commande finit par la prochaine commande utile.
 
 ## Commandes
 

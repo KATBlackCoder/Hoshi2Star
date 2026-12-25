@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// The command that wants a clean stop, if any.
 static LISTENER: Mutex<Option<Arc<Listener>>> = Mutex::new(None);
 static WATCHING: Mutex<bool> = Mutex::new(false);
+/// A stop was asked for since the last [`take_stop`].
+static STOPPED: AtomicBool = AtomicBool::new(false);
 
 /// What the shell shows for a program ended by Ctrl+C: 128 + SIGINT.
 const INTERRUPT: i32 = super::exit::INTERRUPTED as i32;
@@ -67,12 +69,19 @@ pub fn listen(on_stop: impl Fn() + Send + Sync + 'static) -> std::io::Result<Lis
     Ok(listening)
 }
 
+/// Whether a stop was asked for since the last call, even too late for the
+/// command under way to be cut: what follows it must not start.
+pub fn take_stop() -> bool {
+    STOPPED.swap(false, Ordering::SeqCst)
+}
+
 /// A signal came; `code` is the exit code of a program it ends.
 fn received(code: i32) {
     let listener = held(&LISTENER).clone();
     let Some(listener) = listener else {
         std::process::exit(code);
     };
+    STOPPED.store(true, Ordering::SeqCst);
     if code == INTERRUPT && listener.interrupts.fetch_add(1, Ordering::SeqCst) > 0 {
         std::process::exit(code);
     }

@@ -1,5 +1,35 @@
 # Tasks — Hoshi2Star
 
+## Plan — CM : menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — périmètre approuvé par l'utilisateur (« Lance l'amélioration », puis « oui envoie » pour CM-6 à CM-10) ; PR à relire
+
+**But (utilisateur).** « il faut que je puisse le faire aussi sans toi » : traduire un jeu entier depuis le menu, sans taper de
+commande et sans IA. Le menu ne corrige pas les traductions : l'app le fait.
+
+**Règle.** Le menu construit des lignes de commande ; toute action est une commande existante. L'enchaînement « Tout faire » lit les
+données que ces commandes rendent déjà (celles de `--json`) et vit dans `cli/guided.rs`, sans terminal, donc testable seul.
+
+- [x] **CM-1** Ouvrir un jeu : dossier (guillemets, `~`), langues du jeu et de la traduction, puis `open --from --to`. Jeu Wolf
+  empaqueté : explication, confirmation (non par défaut), `--unpack`.
+- [x] **CM-2** « Réglages » : voir, serveur, adresse si besoin, modèle choisi dans la liste du serveur. Sans réponse : rien n'est changé.
+- [x] **CM-3** « Tout faire » : serveur et modèle vérifiés, noms, lignes (voir CM-8), contrôle, export. Reprise après arrêt ;
+  arrêt avant l'export s'il reste des échecs ou des erreurs critiques.
+- [x] **CM-4** Tests : enchaînement sans terminal, puis vrai menu dans un pseudo-terminal avec le faux serveur (dont Ctrl+C puis reprise).
+- [x] **CM-5** Contrôles complets, `docs/cli.md`, architecture, journal, PR (non fusionnée).
+
+Suite demandée le 2026-12-24 : « il est possible que je ne possede pas ollama pour la premiere fois », « je doit lui indiquer le nombre a
+traduire ou bien dire de tout traduire directement ». Remplace l'essai fixe de CM-3.
+
+- [x] **CM-6** Premier lancement et serveur (`cli/menu/setup.rs`) : Ollama pas trouvé, arrêté, sans modèle, modèle absent. Réessayer, autre
+  serveur ou retour. Même parcours au premier lancement, dans « Réglages » et dans « Tout faire ». Le programme n'installe jamais Ollama.
+- [x] **CM-7** Télécharger un modèle (`llm/ollama.rs`, API `/api/pull`) : accord (non par défaut), barre, Ctrl+C, erreurs en mots simples.
+  Réglages écrits seulement quand le modèle est là.
+- [x] **CM-8** « N lignes à traduire. Combien ? » dans « Tout faire » : tout, ou un nombre ; lignes du lot montrées ; question reposée pour le
+  reste. Action seule « Traduire un nombre de lignes… ».
+- [x] **CM-9** Touches tapées pendant une longue étape oubliées avant chaque question.
+- [x] **CM-10** Tests avec le faux serveur (aucun vrai téléchargement), contrôles complets, docs, PR (non fusionnée).
+
+Hors périmètre : correction depuis le menu, `context_leak` pendant la traduction, `--json`, codes de sortie, app, base.
+
 ## Plan — MI : marques inventées par le modèle (2026-12-24, Claude, session cloud) — approuvé par l'utilisateur (« Lance la correction »)
 
 **Défaut (CL-10).** `セーブしますか？` → `Save? ⟦ph_N⟧` : enregistré traduit, score 100. Rien n'arrête la marque avant le jeu.

@@ -267,7 +267,7 @@ fn colours(stream: Stream, no_color: bool) -> bool {
 
 /// `text` without the control characters a game could hold: they would give
 /// orders to the terminal.
-fn printable(text: &str) -> String {
+pub fn printable(text: &str) -> String {
     text.chars()
         .map(|character| match character {
             '\n' => '\n',

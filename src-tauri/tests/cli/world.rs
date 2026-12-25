@@ -126,6 +126,13 @@ impl World {
         ]);
     }
 
+    /// Point the settings at an Ollama on this computer, whatever is on `port`.
+    pub fn use_ollama(&self, port: u16, model: &str) {
+        let url = format!("http://127.0.0.1:{port}/v1");
+        let pairs = ["provider", "ollama", "url", &url, "model", model];
+        self.data(&[&["config", "set"], &pairs[..]].concat());
+    }
+
     /// Rows of the database, read as another program would.
     pub fn query(&self, sql: &str) -> Vec<String> {
         let path = self.data_dir().join("hoshi2star.db");

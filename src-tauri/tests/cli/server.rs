@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -35,6 +35,23 @@ struct Shared {
     next_answers: Mutex<HashMap<String, String>>,
     status: Mutex<Option<StatusRule>>,
     delay_ms: AtomicU64,
+    models: Mutex<Vec<String>>,
+    download: Mutex<Download>,
+    /// Models asked to `/api/pull`.
+    downloads: Mutex<Vec<String>>,
+    /// The client left before the end of a download.
+    left: AtomicBool,
+    stopped: AtomicBool,
+}
+
+/// How a download ends. No byte of a model is ever sent.
+#[derive(Clone, Copy, Default)]
+pub enum Download {
+    #[default]
+    Succeeds,
+    /// Goes on until the client leaves.
+    NeverEnds,
+    Fails(&'static str),
 }
 
 pub struct MockServer {
@@ -53,6 +70,11 @@ impl MockServer {
             next_answers: Mutex::default(),
             status: Mutex::default(),
             delay_ms: AtomicU64::new(0),
+            models: Mutex::new(vec![MODEL.to_string()]),
+            download: Mutex::default(),
+            downloads: Mutex::default(),
+            left: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
         });
         let served = Arc::clone(&shared);
         std::thread::spawn(move || {
@@ -64,8 +86,39 @@ impl MockServer {
         Self { port, shared }
     }
 
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}/v1", self.port)
+    }
+
+    /// Every connection is closed at once, as if nothing was there.
+    pub fn stop(&self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+    }
+
+    pub fn restart(&self) {
+        self.shared.stopped.store(false, Ordering::SeqCst);
+    }
+
+    /// The models listed from now on.
+    pub fn list(&self, models: &[&str]) {
+        let models = models.iter().map(|model| model.to_string()).collect();
+        *self.shared.models.lock().unwrap() = models;
+    }
+
+    pub fn download(&self, download: Download) {
+        *self.shared.download.lock().unwrap() = download;
+    }
+
+    pub fn downloads(&self) -> Vec<String> {
+        self.shared.downloads.lock().unwrap().clone()
+    }
+
+    pub fn download_was_left(&self) -> bool {
+        self.shared.left.load(Ordering::SeqCst)
     }
 
     pub fn calls(&self) -> Vec<Call> {
@@ -104,6 +157,9 @@ impl MockServer {
 }
 
 fn serve(stream: TcpStream, shared: &Shared) {
+    if shared.stopped.load(Ordering::SeqCst) {
+        return;
+    }
     let mut reader = BufReader::new(stream);
     let mut request_line = String::new();
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
@@ -127,8 +183,14 @@ fn serve(stream: TcpStream, shared: &Shared) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
 
+    if request_line.starts_with("POST /api/pull") {
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        return pull(reader.into_inner(), &body, shared);
+    }
     let (status, answer) = if request_line.starts_with("GET /v1/models") {
-        (200, json!({ "data": [{ "id": MODEL }] }))
+        let models = shared.models.lock().unwrap();
+        let models: Vec<Value> = models.iter().map(|id| json!({ "id": id })).collect();
+        (200, json!({ "data": models }))
     } else {
         chat(
             &serde_json::from_slice(&body).unwrap(),
@@ -144,6 +206,48 @@ fn serve(stream: TcpStream, shared: &Shared) {
          Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
         answer.len()
     );
+}
+
+/// The answer of Ollama to `/api/pull`: a line of JSON at a time.
+fn pull(mut stream: TcpStream, request: &Value, shared: &Shared) {
+    const TOTAL: u64 = 6_600_000_000;
+    let model = request["model"].as_str().unwrap().to_string();
+    shared.downloads.lock().unwrap().push(model.clone());
+    let download = *shared.download.lock().unwrap();
+    // No length: the end of the connection is the end of the answer.
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n"
+    );
+    let mut send = |line: Value| {
+        let sent = writeln!(stream, "{line}").and_then(|()| stream.flush());
+        std::thread::sleep(Duration::from_millis(60));
+        sent.is_ok()
+    };
+    let part = |done: u64| {
+        json!({
+            "status": "pulling 1234",
+            "digest": "sha256:1234",
+            "total": TOTAL,
+            "completed": done,
+        })
+    };
+    send(json!({ "status": "pulling manifest" }));
+    send(part(TOTAL / 4));
+    match download {
+        Download::Fails(error) => {
+            send(json!({ "error": error }));
+        }
+        Download::NeverEnds => {
+            while send(part(TOTAL / 2)) {}
+            shared.left.store(true, Ordering::SeqCst);
+        }
+        Download::Succeeds => {
+            send(part(TOTAL));
+            shared.models.lock().unwrap().push(model);
+            send(json!({ "status": "success" }));
+        }
+    }
 }
 
 fn chat(request: &Value, authorization: Option<String>, shared: &Shared) -> (u16, Value) {
