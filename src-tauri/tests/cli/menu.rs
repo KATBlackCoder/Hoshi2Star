@@ -759,12 +759,7 @@ fn a_project_is_removed_only_after_a_yes() {
 
 /// As a translation holds it.
 pub fn hold_project(world: &World, id: &str) -> std::fs::File {
-    let folder = world.data_dir().join("locks");
-    let path = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.to_string_lossy().contains(id))
-        .unwrap();
+    let path = world.data_dir().join(format!("locks/{id}.lock"));
     let file = std::fs::File::open(path).unwrap();
     file.lock().unwrap();
     file
