@@ -4,7 +4,7 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 
 | Quoi | État |
 |---|---|
-| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) codé, à relire ; lot 2 non démarré ; remplace CL-11 et CL-12 |
+| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54), à essayer ; lot 2 non démarré, avec un défaut mineur du numéro de page à corriger (`tasks/handoff.md`) ; remplace CL-11 et CL-12 |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |

@@ -1,21 +1,23 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB lot 1b codé, à relire).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #54, plan WB lot 1b, relue et fusionnée).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Les lignes dans un tableau (2026-12-25, Claude, session cloud) — plan WB, lot 1b, à relire
+## Les lignes dans un tableau (2026-12-25, Claude, session cloud) — plan WB, lot 1b, fusionné, à essayer
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `8d4f2af`. Journal : `docs/journal/2026-12-25-wb-lot-1b-tableau.md` (choix, écarts, mesures).
 - Fait : WB-11. Tableau, 25 à 200 lignes par page (choix gardé), numéro de page à taper, un fichier à la fois avec tous les filtres et la recherche.
 - Écriture, conflit, annulation, sécurité, nombre « À corriger » et export : inchangés. Aucune dépendance ajoutée.
-- PR #54 relue ; corrigé ensuite (`c49eff5`) : des lignes étaient sautées à la page suivante quand la liste avait raccourci. À relire.
+- PR #54 relue et fusionnée le 2026-12-25 (`887f2a8`, commit relu `cfd26f6`). Corrigé avant la fusion (`c49eff5`) : des lignes étaient sautées à la page suivante quand la liste avait raccourci. Tests non relancés en local.
+- **Défaut mineur restant**, trouvé à la lecture, pas reproduit : recherche sans résultat, puis Entrée dans le numéro de page : position négative, donc une erreur au lieu de la liste vide
+  (`src/web/LinesScreen.tsx`, `go` du `Pager`, quand `total` vaut 0). À corriger avec le lot 2, avec un test.
 - Contrôles cloud verts : 1091 tests Rust avec `--features cli`, 926 sans (12 ignorés), 267 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
 - **Non vérifié :** vrai jeu, page pendant une vraie traduction, Firefox, Windows, app lancée.
-- **Prochaine action :** relire cette correction, puis fusionner. Ensuite l'essai de l'utilisateur, et le lot 2 (Noms) sur son accord : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
+- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`) et essaie le tableau. Ensuite le lot 2 (Noms) sur son accord : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
 
-## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, fusionné, essayé ; lot 1b lancé
+## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, fusionné, essayé
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `a1e3df2`. Journal : `docs/journal/2026-12-25-wb-lot-1-page.md` (commits, écarts, mesures).
 - Fait : WB-1 à WB-8. Page Lignes et Avancement (`src/web/`), serveur local (`cli/web/`), menu et commande `web`, `pnpm cli:build`.
