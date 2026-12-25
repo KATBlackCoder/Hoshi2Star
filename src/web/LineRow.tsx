@@ -10,7 +10,8 @@ import { cn } from "@/lib/utils";
 import type { Api } from "./api";
 import { Changed } from "./Changed";
 import { useExplain, useNumber } from "./format";
-import { DetailRow } from "./PageTable";
+import { CURRENT_ROW, DetailRow } from "./PageTable";
+import { StateMark } from "./StateMark";
 import type { Line, Neighbor, Status } from "./types";
 import { shown, type Draft } from "./useDrafts";
 
@@ -71,9 +72,7 @@ export const LineRow = memo(function LineRow(props: LineRowProps) {
   const reasons = line.target && verdict ? verdict.reasons : [];
   const hasDetails =
     isChanged || error !== undefined || reasons.length > 0 || isAround;
-  const color = isActive
-    ? "bg-accent/40 hover:bg-accent/40"
-    : "hover:bg-transparent";
+  const color = isActive ? CURRENT_ROW : "hover:bg-transparent";
 
   return (
     <>
@@ -89,7 +88,7 @@ export const LineRow = memo(function LineRow(props: LineRowProps) {
       >
         <TableCell
           role="cell"
-          className="text-muted-foreground tabular-nums max-md:p-0 max-md:pr-3 md:py-1 md:align-top"
+          className="text-xs text-muted-foreground tabular-nums max-md:p-0 max-md:pr-3 md:py-1 md:align-top"
         >
           <span className="md:hidden">{t("columns.number")} </span>
           {number(line.number)}
@@ -102,7 +101,7 @@ export const LineRow = memo(function LineRow(props: LineRowProps) {
           <Button
             variant="link"
             size="xs"
-            className="min-h-6 px-0"
+            className="min-h-6 px-0 font-normal text-muted-foreground"
             aria-expanded={isAround}
             onClick={() => setAround(!isAround)}
           >
@@ -137,8 +136,9 @@ export const LineRow = memo(function LineRow(props: LineRowProps) {
             ref={(element) => field(line.id, element)}
             lang={status.targetLang}
             aria-label={t("translationOf", { source: line.source })}
-            aria-invalid={verdict?.kind === "toCorrect"}
-            className="field-sizing-content block w-full resize-none rounded-lg border border-input bg-background px-2 py-1 text-base aria-invalid:border-destructive dark:bg-input/30"
+            // Without a text, there is nothing wrong yet.
+            aria-invalid={!!line.target && verdict?.kind === "toCorrect"}
+            className="field-sizing-content block w-full resize-none rounded-lg border border-input bg-card px-2 py-1 text-base font-medium aria-invalid:border-destructive dark:bg-input/30"
             rows={lineCount(text)}
             value={text}
             onFocus={() => onFocus(line.id)}
@@ -164,7 +164,7 @@ export const LineRow = memo(function LineRow(props: LineRowProps) {
               </Button>
             </div>
           ) : (
-            <State line={line} isDirty={isDirty} />
+            <LineState line={line} isDirty={isDirty} />
           )}
         </TableCell>
       </TableRow>
@@ -215,24 +215,24 @@ export const LineRow = memo(function LineRow(props: LineRowProps) {
 });
 
 /** What is known of the text saved, in one word or two. */
-function State({ line, isDirty }: { line: Line; isDirty: boolean }) {
+function LineState({ line, isDirty }: { line: Line; isDirty: boolean }) {
   const { t } = useTranslation();
   // Another text was written meanwhile: the choice is under the row.
   if (isDirty) return <span className="text-xs">{t("unsaved")}</span>;
   if (!line.target || line.status === "untranslated") {
-    return <Badge variant="destructive">{t("states.untranslated")}</Badge>;
+    return <StateMark state="untranslated" word={t("states.untranslated")} />;
   }
-  if (line.verdict?.kind === "toCorrect") {
-    return <Badge variant="destructive">{t("filters.toCorrect")}</Badge>;
+  switch (line.verdict?.kind) {
+    case "toCorrect":
+      return <StateMark state="toCorrect" word={t("filters.toCorrect")} />;
+    case "pointedOut":
+      return <StateMark state="pointedOut" word={t("states.pointedOut")} />;
+    case "ok":
+      return <StateMark state="good" word={t("states.good")} />;
+    // Not checked in this list: nothing says that it is right.
+    default:
+      return <StateMark state="translated" word={t("states.translated")} />;
   }
-  if (line.verdict?.kind === "pointedOut") {
-    return <Badge variant="outline">{t("states.pointedOut")}</Badge>;
-  }
-  return (
-    <span className="text-xs text-muted-foreground">
-      {t("states.translated")}
-    </span>
-  );
 }
 
 /** Close enough for a browser that does not fit the field to its text. */

@@ -4,7 +4,7 @@
 > l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
 > (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL), puis phase 2 (programme
 > `hoshi2star-cli`, `cli/`, ADR-011) ; 2026-12-25, plan WB lot 0 (actions partagées sur les projets, les lignes et les
-> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012) lot 1b (lignes en tableau), lot 1c (exporter depuis la page) et lot 2 (noms dans la page).
+> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012) lot 1b (lignes en tableau), lot 1c (exporter depuis la page) lot 2 (noms dans la page), lots 3 et 4 (menu plus court, page plus claire).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -211,6 +211,7 @@ Une seconde entrée Vite (`vite.web.config.ts`, sortie `dist-web/`), fabriquée 
 | `LinesScreen.tsx`, `LineList.tsx`, `LineRow.tsx` | Filtres, fichier, recherche et page demandée ; rangées relues toutes les 2 s ; une ligne corrigée sur place. |
 | `PageTable.tsx`, `Pager.tsx`, `rows.ts` | Tableau et choix de la page, communs aux lignes et aux noms. |
 | `NamesScreen.tsx`, `NameList.tsx`, `NameRow.tsx`, `NameForm.tsx`, `useNames.ts` | Noms : recherche et page demandée ; contradictions en haut ; un nom corrigé ou retiré sur place ; ajout ; écritures, une à la fois. |
+| `StateMark.tsx`, `Gauge.tsx` | État d'une ligne ou d'un nom, le même partout (couleur, icône, mot ; couleurs dans `web.css`) ; part traduite d'un jeu. |
 | `Changed.tsx` | Texte changé ailleurs pendant la saisie : les deux, et le choix. |
 | `useDrafts.ts`, `useCorrections.ts`, `useCheck.ts` | Saisies non enregistrées ; enregistrer et annuler, une à la fois ; contrôle de tout le jeu. |
 | `useExport.ts`, `ExportPanel.tsx` | Export demandé, en cours, fini ou refusé, pour les écrans Lignes et Avancement. |

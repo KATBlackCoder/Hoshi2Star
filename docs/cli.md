@@ -128,15 +128,18 @@ ce jeu ; « Ouvrir dans le navigateur », dans la liste des projets, laisse choi
   La page dit alors que la liste ne montre qu'une partie ; le nombre « À corriger » reste celui de tout le jeu. « Lignes autour » montre ce qui se dit avant et après, quand le jeu en donne l'ordre.
 - **Pages** : 25, 50, 100 ou 200 lignes à la fois. Ton choix est gardé pour tous les jeux. Pour aller loin, tape un numéro de page puis Entrée.
   Ce que tu as tapé sans l'enregistrer reste, même si tu changes de page ou de fichier.
+- **État**, sur les écrans Lignes et Noms : une couleur, une icône et un mot. Vert : bon. Orange : signalé, sans bloquer l'export. Rouge : à corriger. Gris : non traduit.
+  « Traduite », sans couleur, veut dire qu'il y a un texte mais que cette liste ne l'a pas contrôlé : « À corriger » et « Signalées » le font.
 - **« Annuler »** remet la dernière correction comme avant, dans la mémoire de traduction aussi. Une seule, la dernière.
 - **Noms** : la liste courte des noms du jeu, les plus utilisés d'abord, avec un exemple. Ceux qui se contredisent sont en haut.
   Écris la traduction, puis Entrée : c'est enregistré et tu passes au suivant. « Ajouter un nom… » et « Retirer » sont là aussi. La recherche trouve un nom, sa traduction, et les
   mots laissés de côté.
   - Corriger un nom ne change que ce jeu. **Le retirer vaut pour tous tes jeux** : la page demande confirmation.
   - Sous un nom corrigé, elle dit combien de lignes déjà traduites ne l'ont pas, avec un lien vers ces lignes seulement. Elle ne retraduit rien : le terminal le propose.
-- **Avancement** : où en est la traduction, en direct, et quoi faire ensuite.
+- **Avancement** : lignes traduites, restantes, et à corriger si un contrôle les a comptées. En dessous, quoi faire ensuite. Le nombre à corriger est aussi en haut, à côté de « Lignes » :
+  c'est celui du dernier contrôle, la page n'en lance pas pour l'afficher.
 - **« Exporter le jeu »** : sur l'écran Avancement, et en bas des lignes quand il ne reste rien à corriger. C'est le même export que dans le terminal, avec les mêmes refus :
-  tout doit être traduit, sans erreur critique. La page dit ensuite où est le zip et peut ouvrir son dossier. En cas de refus, elle mène aux lignes à corriger.
+  tout doit être traduit, sans erreur critique. Un encadré vert, « Ton jeu est prêt », dit ensuite où est le zip et peut ouvrir son dossier. En cas de refus, elle mène aux lignes à corriger.
   Ce que tu as tapé sans l'enregistrer n'est pas dans le zip : elle te prévient avant.
 - La page se rouvre sur la dernière ligne lue. Le bouton en haut à droite passe du clair au sombre, pour cet onglet seulement.
 

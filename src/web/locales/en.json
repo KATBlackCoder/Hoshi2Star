@@ -18,6 +18,7 @@
     "names": "Names",
     "progress": "Progress"
   },
+  "toCorrectCount": "{{number}} to correct",
   "running": "Work in progress on this game",
   "runningCount": "Translation running: {{done}} of {{total}} lines",
   "seeProgress": "Show the progress",
@@ -46,6 +47,7 @@
     "state": "State"
   },
   "states": {
+    "good": "Good",
     "pointedOut": "Pointed out",
     "translated": "Translated",
     "untranslated": "Not translated"
@@ -98,13 +100,18 @@
   "retry": "Try again",
   "withoutName": "Lines already translated without \"{{target}}\" ({{source}}). You can correct them here by hand.",
   "names": {
+    "states": {
+      "good": "Good",
+      "pointedOut": "Pointed out",
+      "untranslated": "Not translated",
+      "translated": "Translated"
+    },
     "search": "Look for a name or its translation",
     "add": "Add a name…",
     "scope": "Correcting a name only changes this game. Removing it applies to all your games.",
     "source": "Name in the game",
     "example": "Example in the game",
     "lines": "Lines",
-    "action": "Action",
     "none": "no translation",
     "contradict": "Names contradict each other",
     "contradictAbout": "The same name would have two translations in the game. Correct one of them, or leave them if it is on purpose.",
@@ -148,7 +155,14 @@
     "linesOf_other": "lines"
   },
   "progress": {
-    "done": "{{done}} of {{total}} lines translated",
+    "translated": "Translated",
+    "of": "of {{total}}",
+    "left": "Left",
+    "toCorrect": "To correct",
+    "beforeExport": "before the export",
+    "withUntranslated": "with those not translated",
+    "readLines": "Read the lines translated",
+    "correct": "At the last check, some lines prevented the export. Correct them first.",
     "idle": "Nothing running",
     "next": "What is next",
     "translate": "In the terminal, {{action}} translates what is left, then makes the zip.",
@@ -162,6 +176,7 @@
     "unsaved_other": "{{count}} texts of this game are not saved: they will not be in the zip.",
     "anyway": "Export without",
     "back": "Go back",
+    "gameReady": "Your game is ready",
     "ready": "The zip is ready.",
     "unchanged": "Nothing new since the last zip: this one has the same content.",
     "lines": "Lines",

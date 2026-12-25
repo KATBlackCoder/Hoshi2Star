@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useNumber } from "./format";
+import { Gauge } from "./Gauge";
 import type { Project, Screen } from "./types";
 
 export function ProjectsScreen({
@@ -33,6 +34,7 @@ export function ProjectsScreen({
                     {project.title}
                     {project.missing && ` (${t("gameMissing")})`}
                   </span>
+                  <Gauge stats={project.stats} />
                   <span className="text-sm text-muted-foreground">
                     {t("gameLines", {
                       done: number(totalSegments - untranslatedCount),
