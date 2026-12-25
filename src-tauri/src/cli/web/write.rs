@@ -38,6 +38,10 @@ pub async fn correct(
     Json(asked): Json<Correcting>,
 ) -> Answer {
     let project = site.project(&id).await?;
+    let _writing = site
+        .exports
+        .writing(&project.id, site.context.lang())
+        .await?;
     let written = correct_segment_core(
         &site.state,
         &project.id,
@@ -67,6 +71,7 @@ pub async fn undo(
 ) -> Answer {
     let project = site.project(&id).await?;
     let lang = site.context.lang();
+    let _writing = site.exports.writing(&project.id, lang).await?;
     let refused = |code, message| Err(ApiError::new(StatusCode::CONFLICT, code, message));
     let correction = site.corrections().get(&session).cloned();
     let correction = correction.filter(|correction| {

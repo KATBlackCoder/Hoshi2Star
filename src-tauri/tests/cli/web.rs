@@ -48,6 +48,10 @@ impl Page {
         answer
     }
 
+    fn status(&self, id: &str) -> Value {
+        self.call("GET", &format!("/projects/{id}/status"), Value::Null)
+    }
+
     /// Correct the only line that prevents the export.
     fn correct(&self, id: &str) {
         let check = self.call(
@@ -244,6 +248,123 @@ fn the_lines_pointed_out_are_shown_in_the_page() {
     let path = format!("/projects/{id}/check?filter=pointedOut");
     let check = page.call("GET", &path, Value::Null);
     assert!(check["pointedOut"].as_i64() > Some(0), "{check}");
+}
+
+/// A zip that lets nobody read it before [`let_go`]: the export looks at the
+/// previous one first, and stays there.
+fn hold_export(zip: &std::path::Path) {
+    let made = std::process::Command::new("mkfifo").arg(zip).status();
+    assert!(made.unwrap().success());
+}
+
+fn let_go(zip: &std::path::Path) {
+    drop(std::fs::File::options().write(true).open(zip).unwrap());
+}
+
+/// Ask for an export, and close the tab at once.
+fn export_and_leave(page: &Page, id: &str) {
+    let path = format!("{}/api/projects/{id}/export", page.base);
+    let key = page.session["key"].as_str().unwrap();
+    block_on(async {
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let asked = client.post(path).bearer_auth(key).send();
+        let wait = std::time::Duration::from_millis(700);
+        assert!(tokio::time::timeout(wait, asked).await.is_err());
+    });
+    assert_eq!(page.status(id)["export"]["running"], true);
+}
+
+#[test]
+fn an_export_goes_to_its_end_without_its_tab() {
+    let (world, _server, id) = ready();
+    world.data(&["translate", &id]);
+    let asked = file_manager(&world, 0);
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], OPEN);
+    let shown = menu.read(&["Page ouverte", ACTIONS, "Quitter"]);
+    let page = Page::enter(&opened(&asked));
+    let zip = world.path().join("mz/hoshi2star.zip");
+    hold_export(&zip);
+    export_and_leave(&page, &id);
+
+    // One at a time, and nothing written meanwhile.
+    let export = format!("/projects/{id}/export");
+    let (status, answer) = page.try_call("POST", &export, Value::Null).unwrap();
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (409, &json!("export_running"))
+    );
+    let lines = format!("/projects/{id}/segments");
+    let line = page.call("GET", &format!("{lines}?limit=1"), Value::Null)["lines"][0].clone();
+    let path = format!("{lines}/{}", line["id"].as_str().unwrap());
+    let body = json!({ "target": "Autre", "expected": line["target"] });
+    let (status, answer) = page.try_call("PUT", &path, body).unwrap();
+    assert_eq!(
+        (status, &answer["error"]["code"]),
+        (409, &json!("export_running"))
+    );
+
+    // The menu waits for it.
+    menu.pick_in(&shown, "Quitter");
+    menu.pick(&["Quitter ?", "Non"], "Oui");
+    menu.read(&["n'est pas fini", "l'ancien zip"]);
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    let_go(&zip);
+    assert_eq!(menu.ended(), Some(0));
+    let page_zip = std::fs::read(&zip).unwrap();
+
+    // The zip of the terminal, byte for byte, and nothing beside it.
+    std::fs::remove_file(&zip).unwrap();
+    world.data(&["export", &id]);
+    assert!(std::fs::read(&zip).unwrap() == page_zip);
+    let files = std::fs::read_dir(world.path().join("mz")).unwrap();
+    let names = files.map(|file| file.unwrap().file_name().to_string_lossy().into_owned());
+    assert!(!names.collect::<String>().contains(".tmp"));
+}
+
+#[test]
+fn everything_goes_on_after_an_export_of_the_page() {
+    let (world, _server, mut menu) = blocked_menu();
+    let asked = file_manager(&world, 0);
+    let id = world.query("SELECT id FROM projects").remove(0);
+    menu.pick(&["Arrêter les corrections"], "Arrêter les corrections");
+    menu.pick(&[ACTIONS], "Tout faire");
+    menu.pick(
+        &["Corriger ces lignes maintenant ?"],
+        "Corriger dans le navigateur",
+    );
+    menu.read(&[WAIT, STOP]);
+    let page = Page::enter(&opened(&asked));
+    let export = format!("/projects/{id}/export");
+    let (status, refused) = page.try_call("POST", &export, Value::Null).unwrap();
+    assert_eq!(status, 409);
+    let error = &refused["error"];
+    assert_eq!(error["code"], "export_critical_qa");
+    assert_eq!(error["details"]["criticalCount"], 1);
+    page.correct(&id);
+    let zip = world.path().join("mz/hoshi2star.zip");
+    hold_export(&zip);
+    export_and_leave(&page, &id);
+    menu.press("\r");
+    menu.read(&["La page exporte ce jeu", WAIT, STOP]);
+    let_go(&zip);
+    wait_until("the zip", || page.status(&id)["export"]["running"] == false);
+    // What a tab opened since can show.
+    let done = page.status(&id)["export"]["answer"].clone();
+    assert_eq!(done["zipPath"], zip.to_str().unwrap(), "{done}");
+    let again = page.call("POST", &export, Value::Null);
+    assert_eq!(again["unchanged"], true);
+
+    let folder = page.call(
+        "POST",
+        &format!("/projects/{id}/export/folder"),
+        Value::Null,
+    );
+    assert_eq!(folder["opened"], true);
+    assert_eq!(opened(&asked), folder["folder"].as_str().unwrap());
+
+    menu.press("\r");
+    menu.read(&["Rien de nouveau depuis le dernier zip", "Retour au menu"]);
 }
 
 #[test]

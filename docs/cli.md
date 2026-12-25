@@ -102,11 +102,15 @@ le jeu choisi. Elle ne sort pas de ton PC : le programme la sert lui-même, et r
 - **Pages** : 25, 50, 100 ou 200 lignes à la fois. Ton choix est gardé pour tous les jeux. Pour aller loin, tape un numéro de page puis Entrée.
   Ce que tu as tapé sans l'enregistrer reste, même si tu changes de page ou de fichier.
 - **« Annuler »** remet la dernière correction comme avant, dans la mémoire de traduction aussi. Une seule, la dernière.
-- **Avancement** : où en est la traduction, en direct, et quoi faire ensuite dans le terminal.
+- **Avancement** : où en est la traduction, en direct, et quoi faire ensuite.
+- **« Exporter le jeu »** : sur l'écran Avancement, et en bas des lignes quand il ne reste rien à corriger. C'est le même export que dans le terminal, avec les mêmes refus :
+  tout doit être traduit, sans erreur critique. La page dit ensuite où est le zip et peut ouvrir son dossier. En cas de refus, elle mène aux lignes à corriger.
+  Ce que tu as tapé sans l'enregistrer n'est pas dans le zip : elle te prévient avant.
 - La page se rouvre sur la dernière ligne lue. Le bouton en haut à droite passe du clair au sombre, pour cet onglet seulement.
 
 **Avec « Tout faire ».** Quand des lignes bloquent l'export, choisis « Corriger dans le navigateur ». Le terminal attend. Corrige dans la page ; quand
 elle dit « Reviens au terminal et appuie sur Entrée », fais-le : il contrôle de nouveau, puis écrit le zip. S'il en reste, il le dit et attend encore.
+Tu peux aussi exporter depuis la page, puis appuyer sur Entrée : il dit que rien n'a changé depuis.
 
 Bon à savoir :
 
@@ -115,7 +119,9 @@ Bon à savoir :
 - Si la ligne a changé ailleurs pendant que tu tapais, rien n'est remplacé : la page montre les deux textes et tu choisis.
 - Pendant une traduction, une ligne déjà traduite peut être corrigée ; une ligne qui attend encore est refusée.
 - Le contrôle de tout le jeu repart 3 s après ta dernière correction. Il prend quelques secondes sur un gros jeu (4 s pour 20 000 lignes) ; tu peux continuer pendant ce temps.
-- La page ne lance ni traduction ni export, et ne montre pas encore les noms : cela reste dans le terminal.
+- Un export lancé va au bout, même si tu fermes l'onglet. Pendant ce temps, aucune correction n'est enregistrée : elle reste à l'écran, enregistre-la après.
+  Si tu quittes le programme avant la fin, il attend ; un second Ctrl+C abandonne l'export et l'ancien zip reste comme il est.
+- La page ne lance pas de traduction et ne montre pas encore les noms : cela reste dans le terminal.
 - Sans navigateur sur la machine (SSH), le programme affiche l'adresse. Elle ne marche que depuis cette machine.
 
 ## Parcours habituel, avec les commandes

@@ -237,11 +237,19 @@ fn routes() -> Vec<(&'static str, Option<Value>)> {
     ]
 }
 
+/// The ones that write a zip, or say where it is. With the status of the last
+/// request of a test: a line is not translated, and there is no game folder.
+const EXPORT_ROUTES: [(&str, u16); 2] = [
+    ("POST /api/projects/p/export", 409),
+    ("POST /api/projects/p/export/folder", 200),
+];
+
 #[tokio::test]
 async fn nothing_is_answered_without_the_key() {
     let site = Site::with(&LINES).await;
     let key = site.key();
-    for (route, body) in routes() {
+    let exports = EXPORT_ROUTES.map(|(route, _)| (route, None));
+    for (route, body) in routes().into_iter().chain(exports) {
         for wrong in ["", "x", &key[1..]] {
             let reply = site.send(wrong, route, body.clone());
             assert_eq!(
@@ -264,6 +272,10 @@ async fn nothing_is_answered_without_the_key() {
         let reply = site.send(&key, route, body);
         assert_eq!(reply.status, 200, "{route}: {}", reply.body);
     }
+    for (route, status) in EXPORT_ROUTES {
+        let reply = site.send(&key, route, None);
+        assert_eq!(reply.status, status, "{route}: {}", reply.body);
+    }
 }
 
 #[tokio::test]
@@ -271,7 +283,9 @@ async fn another_site_or_another_name_is_refused_even_with_the_key() {
     let site = Site::with(&LINES).await;
     let key = format!("Authorization: Bearer {}", site.key());
     let (port, host) = (site.port, site.host());
-    for (route, _) in routes().into_iter().chain([("GET /", None)]) {
+    let others = EXPORT_ROUTES.map(|(route, _)| (route, None));
+    let others = others.into_iter().chain([("GET /", None)]);
+    for (route, _) in routes().into_iter().chain(others) {
         let line = format!("{route} HTTP/1.1");
         for wrong in [
             format!("Host: localhost:{port}"),
@@ -842,6 +856,38 @@ async fn the_status_names_the_waiting_game_and_the_last_line_read() {
     );
     drop(waiting);
     assert!(site.get(&key, "/status")["waiting"].is_null());
+}
+
+#[tokio::test]
+async fn a_refused_export_says_why_and_how_many() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    let export = || {
+        let reply = site.send(&key, "POST /api/projects/p/export", None);
+        (reply.status, reply.json()["error"].clone())
+    };
+    assert!(site.get(&key, "/status")["export"].is_null());
+    let (status, error) = export();
+    assert_eq!(
+        (status, &error["code"]),
+        (409, &json!("export_untranslated"))
+    );
+    assert_eq!(error["details"]["untranslatedCount"], 1);
+    // For a tab loaded again meanwhile.
+    let kept = &site.get(&key, "/status")["export"];
+    assert_eq!(
+        *kept,
+        json!({ "running": false, "answer": { "error": error } })
+    );
+
+    let run = ProjectLock::acquire(&site.state.data_dir, "p")
+        .await
+        .unwrap();
+    let (status, error) = export();
+    assert_eq!((status, &error["code"]), (409, &json!("project_busy")));
+    drop(run);
+    let other = site.send(&key, "POST /api/projects/Rin/export", None);
+    assert_eq!(other.status, 404);
 }
 
 #[tokio::test]

@@ -99,7 +99,26 @@
     "idle": "Rien en cours",
     "next": "La suite",
     "translate": "Dans le terminal, {{action}} traduit ce qui reste puis fabrique le zip.",
-    "finish": "Toutes les lignes ont une traduction. Dans le terminal, {{action}} contrôle le jeu et fabrique le zip.",
+    "finish": "Toutes les lignes ont une traduction. Tu peux exporter le jeu ici. Dans le terminal, {{action}} le contrôle et fabrique aussi le zip.",
     "wait": "Le terminal travaille sur ce jeu. Tu peux déjà relire les lignes traduites."
+  },
+  "export": {
+    "banner": "Export en cours",
+    "running": "Export en cours… Il ira au bout même si tu fermes cet onglet. Pendant ce temps, aucune correction n'est enregistrée.",
+    "unsaved_one": "{{count}} saisie de ce jeu n'est pas enregistrée : elle ne sera pas dans le zip.",
+    "unsaved_other": "{{count}} saisies de ce jeu ne sont pas enregistrées : elles ne seront pas dans le zip.",
+    "anyway": "Exporter sans",
+    "back": "Revenir",
+    "ready": "Le zip est prêt.",
+    "unchanged": "Rien de nouveau depuis le dernier zip : celui-ci a le même contenu.",
+    "lines": "Lignes",
+    "linesDone": "{{total}} sur {{total}}",
+    "zip": "Zip",
+    "play": "Pour jouer : extrais ce zip dans une copie du jeu, en remplaçant les fichiers.",
+    "openFolder": "Ouvrir le dossier du zip",
+    "folderOpen": "Dossier ouvert : {{folder}}",
+    "folderNot": "Impossible d'ouvrir le dossier d'ici. Le voici : {{folder}}",
+    "toCorrect": "Voir les lignes à corriger",
+    "close": "Fermer"
   }
 }

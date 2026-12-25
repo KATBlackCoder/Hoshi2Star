@@ -18,6 +18,7 @@ import type { Screen, Session } from "./types";
 import { useCheck } from "./useCheck";
 import { useCorrections } from "./useCorrections";
 import { useDrafts } from "./useDrafts";
+import { useExport } from "./useExport";
 
 function createClient() {
   return new QueryClient({
@@ -126,6 +127,13 @@ function Workspace({ session }: { session: Session }) {
     enabled: projectId !== null,
     refetchInterval: REFRESH,
   });
+  const exporting = useExport(
+    api,
+    projectId,
+    status.data,
+    corrections.count,
+    drafts,
+  );
   const error = projectId ? status.error : projects.error;
 
   const unsaved = drafts.count;
@@ -148,6 +156,7 @@ function Workspace({ session }: { session: Session }) {
         projectId={projectId}
         screen={screen}
         status={status.data}
+        isExporting={exporting.isRunning}
         go={go}
       />
       {error && (
@@ -165,8 +174,11 @@ function Workspace({ session }: { session: Session }) {
         <p className="p-6 text-muted-foreground">{!error && t("loading")}</p>
       ) : screen === "progress" ? (
         <ProgressScreen
+          api={api}
           status={status.data}
-          everything={session.names.everything}
+          exporting={exporting}
+          names={session.names}
+          toCorrect={() => go(projectId, "toCorrect")}
         />
       ) : (
         <LinesScreen
@@ -183,6 +195,8 @@ function Workspace({ session }: { session: Session }) {
             api.show(size).catch(() => undefined);
           }}
           check={check}
+          exporting={exporting}
+          names={session.names}
         />
       )}
     </div>

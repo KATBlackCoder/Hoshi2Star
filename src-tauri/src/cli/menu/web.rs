@@ -71,6 +71,11 @@ impl Menu<'_> {
         self.yes_or_no(lang.tr("Quitter ?", "Quit?"), true)
     }
 
+    fn is_page_exporting(&self, id: &str) -> bool {
+        let page = self.page.borrow();
+        page.as_ref().is_some_and(|page| page.is_exporting(id))
+    }
+
     /// Wait for the lines that prevent the export to be corrected in the page.
     pub(super) fn correct_in_page(&self, id: &str) -> Result<Correcting, dialoguer::Error> {
         let lang = self.lang();
@@ -100,6 +105,13 @@ impl Menu<'_> {
                 "Correct in the page, then press Enter to go on",
             );
             match self.choose(prompt, &lines, 0)? {
+                Some(0) if self.is_page_exporting(id) => self.say_line(
+                    Mark::Warn,
+                    lang.tr(
+                        "La page exporte ce jeu : attends la fin, puis continue.",
+                        "The page is exporting this game: wait for the end, then go on.",
+                    ),
+                ),
                 Some(0) => match self.blocked(id) {
                     Ok(blocked) if blocked.total == 0 => return Ok(Correcting::Done),
                     Ok(blocked) => {

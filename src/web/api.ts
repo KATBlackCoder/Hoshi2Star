@@ -1,10 +1,12 @@
 import type {
   Around,
   Check,
+  Exported,
   GameFile,
   Line,
   Lines,
   Project,
+  Refused,
   Session,
   Status,
 } from "./types";
@@ -19,6 +21,12 @@ export class ApiError extends Error {
   ) {
     super(message);
   }
+}
+
+/** The refusal of an answer. */
+export function refusal(status: number, answer: Partial<Refused>): ApiError {
+  const { code = "", message = "", details } = answer.error ?? {};
+  return new ApiError(status, code, message, details);
 }
 
 /** Nobody answers: the program was stopped. */
@@ -48,8 +56,7 @@ async function call<T>(
   }
   const answer = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const { code = "", message = "", details } = answer.error ?? {};
-    throw new ApiError(response.status, code, message, details);
+    throw refusal(response.status, answer);
   }
   return answer as T;
 }
@@ -94,6 +101,15 @@ export function createApi(key: string) {
       call<{ line: Line }>("POST", `${line(project, id)}/undo`, key),
     read: (project: string, segmentId: string) =>
       call("PUT", `${of(project)}/position`, key, { segmentId }),
+    /** Answered at its end, which it reaches without this page too. */
+    export: (project: string) =>
+      call<Exported>("POST", `${of(project)}/export`, key),
+    openFolder: (project: string) =>
+      call<{ opened: boolean; folder: string }>(
+        "POST",
+        `${of(project)}/export/folder`,
+        key,
+      ),
     show: (linesPerPage: number) =>
       call("PUT", "/lines-per-page", key, { linesPerPage }),
   };

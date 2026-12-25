@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { Line, Session, Status, Verdict } from "./types";
+import type { Exported, Line, Session, Status, Verdict } from "./types";
 
 /** A server for the tests of the page: a few lines, and the rules it needs. */
 export function fakeServer(
@@ -23,11 +23,24 @@ export function fakeServer(
     /** The lines wait for the model. */
     pending: false,
     previous: new Map<string, string>(),
+    exported: {
+      zipPath: "/jeux/un/hoshi2star.zip",
+      unchanged: false,
+      warnings: [],
+    } as Exported,
+    /** The export lasts until it is called. */
+    endExport: null as (() => void) | null,
+    isExportLong: false,
     session: {
       key: "key",
       language: "fr",
       theme: "dark",
-      names: { everything: "« Tout faire »", correct: "", pointedOut: "" },
+      names: {
+        everything: "« Tout faire »",
+        correct: "",
+        pointedOut: "",
+        export: "Exporter le jeu",
+      },
       target: { projectId: "p1", screen: "lines" },
     } as Session,
     status: {
@@ -38,6 +51,7 @@ export function fakeServer(
       targetLang: "fr",
       busy: false,
       run: null,
+      export: null,
       waiting: null,
       position: null,
       linesPerPage: 50,
@@ -93,9 +107,30 @@ export function fakeServer(
     if (path.endsWith("/context")) {
       return Response.json({ previous: [], following: [] });
     }
+    if (path.endsWith("/export/folder")) {
+      return Response.json({ opened: false, folder: "/jeux/un" });
+    }
+    if (path.endsWith("/export")) {
+      if (server.status.export?.running) return refuse(409, "export_running");
+      const end = () => {
+        const isRefused = lines.some(({ target }) => !target);
+        const code = "export_untranslated";
+        const answer = isRefused
+          ? { error: { code, message: "2 lignes ne sont pas traduites." } }
+          : server.exported;
+        server.status.export = { running: false, answer };
+        return Response.json(answer, { status: isRefused ? 409 : 200 });
+      };
+      if (!server.isExportLong) return end();
+      server.status.export = { running: true, answer: null };
+      return new Promise<Response>((resolve) => {
+        server.endExport = () => resolve(end());
+      });
+    }
     const ids = asked.get("ids")?.split(",");
     const byId = ids?.flatMap((id) => lines.filter((line) => line.id === id));
     const limit = Number(asked.get("limit") ?? 200);
+    if (Number(asked.get("offset")) < 0) return refuse(400, "invalid_input");
     /** Where the page of a list in the order of the game starts. */
     const offsetIn = (list: Line[]) => {
       const place = asked.get("place");
@@ -141,6 +176,7 @@ export function fakeServer(
       line.target = server.previous.get(line.id) ?? "";
       return Response.json({ line: judged(line) });
     }
+    if (server.status.export?.running) return refuse(409, "export_running");
     if (server.pending) return refuse(409, "segment_pending_in_run");
     if (body.expected !== line.target) {
       return refuse(409, "segment_changed", line.target);

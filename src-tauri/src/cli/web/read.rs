@@ -167,6 +167,7 @@ pub async fn status(State(site): State<Arc<Site>>, Path(id): Path<String>) -> An
         "stats": stats,
         "busy": busy,
         "run": run,
+        "export": site.exports.status(&project.id),
         "waiting": waiting,
         "position": place,
         "linesPerPage": lines_per_page::read(&site.state.data_dir),

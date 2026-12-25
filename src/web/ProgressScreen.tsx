@@ -1,14 +1,22 @@
 import { useTranslation } from "react-i18next";
 import { useNumber } from "./format";
-import type { Status } from "./types";
+import { ExportButton, ExportPanel } from "./ExportPanel";
+import type { Api } from "./api";
+import type { Session, Status } from "./types";
+import type { ExportState } from "./useExport";
 
-/** `everything`: the action of the terminal, named as its menu names it. */
 export function ProgressScreen({
+  api,
   status,
-  everything,
+  exporting,
+  names,
+  toCorrect,
 }: {
+  api: Api;
   status: Status;
-  everything: string;
+  exporting: ExportState;
+  names: Session["names"];
+  toCorrect: () => void;
 }) {
   const { t } = useTranslation();
   const number = useNumber();
@@ -48,12 +56,28 @@ export function ProgressScreen({
                   done: number(status.run.done),
                   total: number(status.run.total),
                 })
-              : t(status.busy ? "running" : "progress.idle")}
+              : t(
+                  exporting.isRunning
+                    ? "export.banner"
+                    : status.busy
+                      ? "running"
+                      : "progress.idle",
+                )}
           </p>
         </section>
         <section className="grid gap-2">
           <h2 className="font-semibold">{t("progress.next")}</h2>
-          <p>{t(next, { action: everything })}</p>
+          {!exporting.isRunning && (
+            <p>{t(next, { action: names.everything })}</p>
+          )}
+          <ExportButton status={status} exporting={exporting} names={names} />
+          <ExportPanel
+            api={api}
+            status={status}
+            exporting={exporting}
+            names={names}
+            toCorrect={toCorrect}
+          />
         </section>
       </div>
     </main>

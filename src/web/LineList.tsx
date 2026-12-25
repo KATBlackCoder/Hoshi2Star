@@ -154,6 +154,11 @@ export function LineList(props: LineListProps) {
     },
     [reading],
   );
+  const { type } = drafts;
+  const onType = useCallback(
+    (line: Line, text: string) => type(projectId, line, text),
+    [type, projectId],
+  );
   const { save } = corrections;
   const onSave = useCallback(
     (id: string, text: string, expected: string) =>
@@ -211,7 +216,7 @@ export function LineList(props: LineListProps) {
           error={corrections.errors.get(line.id)}
           field={field}
           onFocus={onFocus}
-          onType={drafts.type}
+          onType={onType}
           onDrop={drafts.drop}
           onSave={onSave}
           onNext={onNext}

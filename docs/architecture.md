@@ -4,7 +4,7 @@
 > l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
 > (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL), puis phase 2 (programme
 > `hoshi2star-cli`, `cli/`, ADR-011) ; 2026-12-25, plan WB lot 0 (actions partagées sur les projets, les lignes et les
-> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012) et lot 1b (lignes en tableau).
+> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012) lot 1b (lignes en tableau) et lot 1c (exporter depuis la page).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -96,6 +96,7 @@ Aucune règle métier non plus. Erreurs : `{ "error": { "code", "message" } }`, 
 | `server.rs` | Serveur sur `127.0.0.1`, port libre, dans son propre fil ; routes ; arrêt. |
 | `access.rs` | Sécurité, avant toute route : ticket à usage unique, clé de session, `Host`, `Origin`, tailles, en-têtes. |
 | `read.rs`, `write.rs` | Routes de lecture ; correction, annulation, position. Appellent `core/` et `cli/segments.rs::control`. |
+| `export.rs` | Export lancé par la page, un par jeu, par `cli/quality.rs::export_project` ; va au bout sans l'onglet, attendu à l'arrêt ; dossier du zip. |
 | `answer.rs`, `link.rs` | Réponses et erreurs JSON ; jeu sur lequel le terminal attend. |
 | `position.rs`, `lines_per_page.rs` | Dernière ligne lue de chaque jeu, lignes par page (et leur limite, 200) : petits fichiers du dossier de données. |
 | `page.rs` | Page incluse dans le programme (`rust-embed`), depuis `dist-web/`. Sans elle, tout compile et le programme dit comment la fabriquer. |
@@ -209,6 +210,7 @@ Une seconde entrée Vite (`vite.web.config.ts`, sortie `dist-web/`), fabriquée 
 | `LinesScreen.tsx`, `LineList.tsx`, `LineRow.tsx` | Filtres, fichier, recherche et page demandée ; rangées relues toutes les 2 s ; une ligne corrigée sur place. |
 | `PageTable.tsx`, `Pager.tsx`, `rows.ts` | Tableau et choix de la page, sans rien savoir des lignes : à reprendre pour l'écran Noms. |
 | `useDrafts.ts`, `useCorrections.ts`, `useCheck.ts` | Saisies non enregistrées ; enregistrer et annuler, une à la fois ; contrôle de tout le jeu. |
+| `useExport.ts`, `ExportPanel.tsx` | Export demandé, en cours, fini ou refusé, pour les écrans Lignes et Avancement. |
 | `ProgressScreen.tsx`, `ProjectsScreen.tsx`, `locales/` | Avancement ; choix d'un jeu ; textes de la page. |
 
 ## Parcours
@@ -262,7 +264,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Nouvelle tâche qui appelle le LLM depuis l'interface | Prendre le serveur par `freshProviderConfig()` (`src/stores/settings.ts`) juste avant de lancer : un autre programme a pu le changer. |
 | Action utilisée par deux interfaces (app, terminal, page) | Dans `core/`, avec ses tests ; la commande Tauri et `cli/` l'appellent. |
 | Commande ou option du terminal | `cli/args.rs` (avec son texte anglais) → la famille de commandes dans `cli/`, qui appelle un cœur `*_core` → test dans `tests/cli/` → `docs/cli.md`, et `docs/cli-ia.md` si le parcours change. |
-| Écran ou route de la page | Route dans `cli/web/{read,write}.rs`, qui appelle `core/` → test dans `cli/web/tests.rs` → `src/web/api.ts` et `types.ts` → écran, avec ses textes dans les deux `src/web/locales/`. |
+| Écran ou route de la page | Route dans `cli/web/{read,write,export}.rs`, qui appelle `core/` → test dans `cli/web/tests.rs` → `src/web/api.ts` et `types.ts` → écran, avec ses textes dans les deux `src/web/locales/`. |
 | Schéma de base | Nouvelle migration dans `src-tauri/migrations/` ; jamais modifier une migration publiée. |
 
 ---

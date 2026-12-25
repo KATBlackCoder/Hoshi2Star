@@ -28,6 +28,15 @@ impl ApiError {
             details: None,
         }
     }
+
+    /// What is answered.
+    pub fn body(&self) -> Value {
+        let mut error = json!({ "code": self.code, "message": self.message });
+        if let Some(details) = &self.details {
+            error["details"] = details.clone();
+        }
+        json!({ "error": error })
+    }
 }
 
 impl Site {
@@ -36,7 +45,7 @@ impl Site {
         let status = match (error.code, error.exit) {
             ("project_not_found" | "unknown_segment", _) => StatusCode::NOT_FOUND,
             (_, exit::USAGE) => StatusCode::BAD_REQUEST,
-            (_, exit::BUSY) => StatusCode::CONFLICT,
+            (_, exit::BUSY | exit::EXPORT_REFUSED) => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         ApiError {
@@ -50,11 +59,7 @@ impl Site {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut error = json!({ "code": self.code, "message": self.message });
-        if let Some(details) = self.details {
-            error["details"] = details;
-        }
-        (self.status, axum::Json(json!({ "error": error }))).into_response()
+        (self.status, axum::Json(self.body())).into_response()
     }
 }
 

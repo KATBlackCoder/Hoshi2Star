@@ -7,7 +7,7 @@
 //! - `access`: tickets, sessions, and what every request must prove;
 //! - `server`: the thread, the routes put together, the headers of every answer;
 //! - `answer`: errors, with the codes of `--json`;
-//! - `read`, `write`: the routes;
+//! - `read`, `write`, `export`: the routes;
 //! - `position`, `lines_per_page`: what the page finds again at its next opening;
 //! - `link`: what the terminal and the page tell each other;
 //! - `page`: the files of the page, inside the program;
@@ -16,6 +16,7 @@
 mod access;
 mod answer;
 mod command;
+mod export;
 mod lines_per_page;
 pub mod link;
 mod page;

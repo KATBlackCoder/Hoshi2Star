@@ -21,6 +21,7 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - A project can be removed from the menu after a confirmation that says what is lost and what is kept. A project whose game folder is gone is marked in `list`, `status` and the menu, and never removed on its own.
   - The lines can be read and corrected in a page of your browser, opened from the menu or with `hoshi2star-cli web`: filters (to correct, pointed out, not translated), search, lines around, reason of each error, undo, live progress of a translation. "Do everything" waits while you correct there, then goes on to the zip. The page is served by the program, to this computer only, and downloads nothing.
   - In that page, the lines are in a table: number in the game, file, text, translation and state. Choose 25, 50, 100 or 200 lines per page (kept for the next time), type a page number, or show one file at a time, with any filter and search.
+  - The game can be exported from that page, with the same checks and refusals as in the terminal. The export goes to its end even if the tab is closed, and the page says where the zip is and can open its folder.
   - A correction made in the page never replaces a text that changed in the meantime: both are shown, and you choose. Undoing one restores the translation memory too.
   - Two projects with the same title are told apart by the name of their folder.
   - The menu of a game has two levels: the usual entries first, the others behind "Read and correct…" and "More options…".
@@ -31,6 +32,7 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - Linux only for now, built by the "CLI" workflow or with `pnpm cli:build`; it is not in the installers. See `docs/cli.md`, and `docs/cli-ia.md` for an AI.
 
 ### Changed
+- Change how the zip is written, in the app and in `hoshi2star-cli`: it replaces the previous one in a single step, so that a failed export leaves the previous zip whole.
 - Change the database to WAL mode, so that another program can read it while a translation writes to it. A manual copy of `hoshi2star.db` must now include the `-wal` and `-shm` files next to it, or be made with the app closed.
 - Change the settings to be read from disk again when they open, before each save and before each translation or A/B comparison. What another program changed in the meantime is shown, used and kept; the API key stays in memory for the same server only.
 - Change database writes to wait up to 60 seconds, instead of 5, for the one in progress, so that opening a large game no longer stops a translation of another project.

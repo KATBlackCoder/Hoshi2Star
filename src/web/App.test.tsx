@@ -287,10 +287,13 @@ describe("lines", () => {
     const server = fakeServer(many(60).map(([source]) => [source, "Vieux"]));
     server.status.linesPerPage = 25;
     open(server);
-    await userEvent.type(await screen.findByRole("searchbox"), "Vieux");
+    // At once: a pause between two letters would read the list twice.
+    fireEvent.change(await screen.findByRole("searchbox"), {
+      target: { value: "Vieux" },
+    });
     await screen.findByText(/qu'une partie/);
-    for (const line of server.lines.slice(0, 24)) line.target = "Neuf";
     const last = await field("行25");
+    for (const line of server.lines.slice(0, 24)) line.target = "Neuf";
     fireEvent.change(last, { target: { value: "Neuf" } });
     fireEvent.keyDown(last, { key: "Enter" });
     await waitFor(async () => expect(await field("行26")).toHaveFocus());
@@ -332,6 +335,20 @@ describe("lines", () => {
     await userEvent.click(screen.getByRole("button", { name: "Suivantes" }));
     await waitFor(async () => expect(await field("行51")).toHaveFocus());
   }, 10_000);
+
+  it("goes to the first page of a search that finds nothing", async () => {
+    const server = fakeServer(many(3));
+    open(server);
+    await userEvent.type(await screen.findByRole("searchbox"), "absent");
+    expect(await screen.findByText(/^Aucune ligne de ce genre/)).toBeVisible();
+    await userEvent.type(screen.getByLabelText("Page"), "{Enter}");
+    await waitFor(() => {
+      const read = server.sent("GET").filter(({ path }) => /absent/.test(path));
+      expect(read.length).toBeGreaterThan(1);
+    });
+    expect(await screen.findByText(/^Aucune ligne de ce genre/)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
 
   it("undoes the last correction", async () => {
     const server = fakeServer([["はい", "Oui"]]);
@@ -471,5 +488,128 @@ describe("opening", () => {
     render(<App opening={Promise.resolve(null)} />);
     expect(await screen.findByText(/depuis le terminal/)).toBeVisible();
     await act(async () => {});
+  });
+});
+
+describe("export", () => {
+  const button = () => screen.findByRole("button", { name: "Exporter le jeu" });
+  const exports = (server: ReturnType<typeof fakeServer>) =>
+    server.sent("POST").filter(({ path }) => path.endsWith("/export"));
+  const openProgress = (server: ReturnType<typeof fakeServer>) => {
+    server.session.target.screen = "progress";
+    return open(server);
+  };
+
+  it("says where the zip is, with its warnings, then opens its folder", async () => {
+    const server = fakeServer([["はい", "Oui"]]);
+    server.exported.warnings = ["Ce jeu ne connaît pas les accents."];
+    openProgress(server);
+    await userEvent.click(await button());
+
+    expect(await screen.findByText("Le zip est prêt.")).toBeVisible();
+    expect(screen.getByText("/jeux/un/hoshi2star.zip")).toBeVisible();
+    expect(screen.getByText("1 sur 1")).toBeVisible();
+    expect(screen.getByText(/ne connaît pas les accents/)).toBeVisible();
+    expect(screen.getByText(/^Pour jouer/)).toBeVisible();
+    // Only the project is sent.
+    expect(exports(server)).toEqual([
+      { method: "POST", path: "/api/projects/p1/export", body: {} },
+    ]);
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Ouvrir le dossier du zip" }),
+    );
+    expect(await screen.findByText(/Le voici : \/jeux\/un$/)).toBeVisible();
+    expect(server.sent("POST").pop()).toEqual({
+      method: "POST",
+      path: "/api/projects/p1/export/folder",
+      body: {},
+    });
+  });
+
+  it("leads from a refusal to the lines to correct", async () => {
+    const server = fakeServer([
+      ["はい", "Oui"],
+      ["いいえ", ""],
+    ]);
+    openProgress(server);
+    await userEvent.click(await button());
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "ne sont pas traduites",
+    );
+    expect(screen.queryByText("Le zip est prêt.")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Voir les lignes à corriger" }),
+    );
+    expect(await field("いいえ")).toBeVisible();
+    expect(screen.queryByLabelText("Traduction de : はい")).toBeNull();
+  });
+
+  it("asks first when texts of this game are not saved", async () => {
+    const server = fakeServer([["はい", "Oui"]]);
+    open(server);
+    await userEvent.type(await field("はい"), " !");
+    await userEvent.click(screen.getByRole("button", { name: "Avancement" }));
+    await userEvent.click(await button());
+    expect(await screen.findByRole("alert")).toHaveTextContent(/^1 saisie/);
+    await userEvent.click(screen.getByRole("button", { name: "Revenir" }));
+    expect(exports(server)).toHaveLength(0);
+
+    await userEvent.click(await button());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Exporter sans" }),
+    );
+    expect(await screen.findByText("Le zip est prêt.")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Lignes" }));
+    expect(await field("はい")).toHaveValue("Oui !");
+  });
+
+  it("runs once, is not called a translation, and keeps what is typed meanwhile", async () => {
+    const server = fakeServer([["はい", "Oui"]]);
+    server.isExportLong = true;
+    server.session.target.screen = "toCorrect";
+    open(server);
+    // Offered where nothing is left to correct.
+    fireEvent.click(await button());
+    expect(await screen.findByText(/^Export en cours…/)).toBeVisible();
+    server.status.busy = true;
+    expect(await screen.findByText("Export en cours")).toBeVisible();
+    expect(screen.queryByText(/Travail|Traduction en cours/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Toutes (1)" }));
+    const yes = await field("はい");
+    await userEvent.type(yes, " !{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "export_running",
+    );
+    expect(yes).toHaveValue("Oui !");
+    expect(server.lines[0].target).toBe("Oui");
+
+    server.status.busy = false;
+    act(() => server.endExport!());
+    expect(await screen.findByText("Le zip est prêt.")).toBeVisible();
+    expect(exports(server)).toHaveLength(1);
+    // The zip does not hold this correction: nothing says it is ready.
+    fireEvent.keyDown(yes, { key: "Enter" });
+    await waitFor(() => expect(server.lines[0].target).toBe("Oui !"));
+    await waitFor(() =>
+      expect(screen.queryByText("Le zip est prêt.")).toBeNull(),
+    );
+  });
+
+  it("shows the end of an export started before the page was loaded again", async () => {
+    const server = fakeServer([["はい", "Oui"]]);
+    server.status.export = { running: true, answer: null };
+    server.status.busy = true;
+    openProgress(server);
+    expect(await screen.findByText(/^Export en cours…/)).toBeVisible();
+    expect(await button()).toBeDisabled();
+    server.exported.unchanged = true;
+    server.status.busy = false;
+    server.status.export = { running: false, answer: server.exported };
+    expect(
+      await screen.findByText(/^Rien de nouveau/, {}, { timeout: 4000 }),
+    ).toBeVisible();
+    expect(exports(server)).toHaveLength(0);
   });
 });

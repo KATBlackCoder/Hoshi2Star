@@ -4,14 +4,16 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Api } from "./api";
+import { ExportButton, ExportPanel } from "./ExportPanel";
 import { useExplain, useNumber } from "./format";
 import { LineList, type Start } from "./LineList";
 import { Pager } from "./Pager";
 import { pageStart, placeOf, seenLine, type Place } from "./rows";
-import type { Filter, Lines, Status } from "./types";
+import type { Filter, Lines, Session, Status } from "./types";
 import type { CheckState } from "./useCheck";
 import type { Corrections, Written } from "./useCorrections";
 import type { Drafts } from "./useDrafts";
+import type { ExportState } from "./useExport";
 
 const FILTERS: Filter[] = ["all", "toCorrect", "pointedOut", "untranslated"];
 
@@ -28,6 +30,8 @@ interface LinesScreenProps {
   drafts: Drafts;
   corrections: Corrections;
   check: CheckState;
+  exporting: ExportState;
+  names: Session["names"];
   /** Lines per page. */
   size: number;
   resize: (size: number) => void;
@@ -77,11 +81,12 @@ export function LinesScreen(props: LinesScreenProps) {
 
   // A translation that ends has changed what the last check has seen.
   const hasResult = check.result !== undefined;
-  const wasBusy = useRef(status.busy);
+  const isTranslating = status.busy && !props.exporting.isRunning;
+  const wasTranslating = useRef(isTranslating);
   useEffect(() => {
-    if (wasBusy.current && !status.busy && hasResult) ask();
-    wasBusy.current = status.busy;
-  }, [ask, hasResult, status.busy]);
+    if (wasTranslating.current && !status.busy && hasResult) ask();
+    wasTranslating.current = isTranslating;
+  }, [ask, hasResult, isTranslating, status.busy]);
 
   // The list keeps its lines until the user, or a check, asks for others.
   const list = useQuery<Lines>({
@@ -327,13 +332,25 @@ export function LinesScreen(props: LinesScreenProps) {
           />
         </div>
       )}
+      <ExportPanel
+        api={api}
+        status={status}
+        exporting={props.exporting}
+        names={props.names}
+        toCorrect={() => {
+          ask();
+          setTyped("");
+          show({ filter: "toCorrect", search: "", file: "" });
+        }}
+      />
       <Bar {...props} />
     </main>
   );
 }
 
 /** What was just done, and what is left: always there, whatever is scrolled. */
-function Bar({ status, drafts, corrections, check }: LinesScreenProps) {
+function Bar(props: LinesScreenProps) {
+  const { status, drafts, corrections, check, exporting, names } = props;
   const { t } = useTranslation();
   const explain = useExplain();
   const number = useNumber();
@@ -387,6 +404,9 @@ function Bar({ status, drafts, corrections, check }: LinesScreenProps) {
               : !!left &&
                 t("leftToCorrect", { count: left, number: number(left) })}
       </div>
+      {nothingLeft && (
+        <ExportButton status={status} exporting={exporting} names={names} />
+      )}
     </div>
   );
 }
