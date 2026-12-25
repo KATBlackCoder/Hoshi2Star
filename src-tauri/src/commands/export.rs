@@ -41,6 +41,7 @@ use crate::{
         },
     },
     state::AppState,
+    utils::atomic,
 };
 
 // ---------------------------------------------------------------------------
@@ -1351,27 +1352,29 @@ pub(crate) fn zip_content(path: &Path) -> Option<Vec<(String, u32, u64)>> {
     Some(content)
 }
 
-/// Write a zip archive at `path` containing the given `(relative_path, bytes)` entries.
+/// Write a zip archive at `path` containing the given `(relative_path, bytes)`
+/// entries, in one step: the previous one stays whole until then.
 fn write_zip(
     path: &Path,
     entries: Vec<(String, Vec<u8>)>,
     comment: Option<&str>,
 ) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipWriter::new(file);
-    if let Some(comment) = comment {
-        zip.set_comment(comment);
-    }
-    for (rel_path, bytes) in entries {
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .large_file(bytes.len() as u64 >= u64::from(u32::MAX));
-        zip.start_file(&rel_path, options)
-            .map_err(|e| e.to_string())?;
-        zip.write_all(&bytes).map_err(|e| e.to_string())?;
-    }
-    zip.finish().map_err(|e| e.to_string())?;
-    Ok(())
+    atomic::write_with(path, |file| {
+        let mut zip = zip::ZipWriter::new(file);
+        if let Some(comment) = comment {
+            zip.set_comment(comment);
+        }
+        for (rel_path, bytes) in entries {
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated)
+                .large_file(bytes.len() as u64 >= u64::from(u32::MAX));
+            zip.start_file(&rel_path, options)?;
+            zip.write_all(&bytes)?;
+        }
+        zip.finish()?;
+        Ok(())
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// Export a QA report for the project as a standalone HTML file.
@@ -1492,6 +1495,29 @@ pub async fn export_debug_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zip_that_cannot_be_written_leaves_the_previous_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("game.zip");
+        let entry = |name: &str, text: &str| (name.to_string(), text.as_bytes().to_vec());
+        let read = || {
+            let mut archive = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut archive.by_name("a.json").unwrap(), &mut text)
+                .unwrap();
+            text
+        };
+        write_zip(&path, vec![entry("a.json", "old")], None).unwrap();
+        // The first file is already written when the second one is refused.
+        let twice = vec![entry("a.json", "new"), entry("a.json", "again")];
+        assert!(write_zip(&path, twice, None).is_err());
+        assert_eq!(read(), "old");
+        write_zip(&path, vec![entry("a.json", "new")], None).unwrap();
+        assert_eq!(read(), "new");
+        let left = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 1, "nothing beside the zip");
+    }
 
     #[test]
     fn plugins_js_build_plans_fill_ins_against_an_empty_original() {
