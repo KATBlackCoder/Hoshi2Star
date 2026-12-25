@@ -23,7 +23,7 @@ use crate::cli::guided::{self, Amount, Reply, Steps};
 use crate::cli::output::{exit, printable, Block, CliError, CommandResult, Lang, Mark};
 use crate::cli::segments::{self, one_line, Blocked};
 use crate::cli::{projects, signals, Context};
-use crate::commands::project::list_projects_core;
+use crate::core::projects::list_projects_core;
 use crate::core::settings::GAME_LANGUAGES;
 use crate::domain::types::Project;
 use project::Known;

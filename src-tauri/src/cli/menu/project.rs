@@ -8,7 +8,7 @@ use crate::cli::entries::Entry;
 use crate::cli::guided::{say_error, Steps};
 use crate::cli::output::{exit, printable, CliError, Mark};
 use crate::cli::{projects, runtime};
-use crate::commands::project::delete_project_core;
+use crate::core::projects::delete_project_core;
 use crate::domain::types::Project;
 
 /// A project, as the lists show it.

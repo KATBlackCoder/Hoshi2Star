@@ -9,10 +9,11 @@ use crate::cli::args::SegmentsArgs;
 use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome};
 use crate::cli::quality::{is_critical, qa_errors};
 use crate::cli::{projects, shell_quoted, Context};
-use crate::commands::project::{update_segments_core, EditRefusal, SegmentEdit};
-use crate::commands::search::{list_project_segments, SegmentFilter};
 use crate::core::qa::QaError;
 use crate::core::report::preview_project;
+use crate::core::segments::{
+    list_project_segments, update_segments_core, EditRefusal, SegmentEdit, SegmentFilter,
+};
 
 /// One line of the terminal, whatever the text holds.
 pub fn one_line(text: &str) -> String {

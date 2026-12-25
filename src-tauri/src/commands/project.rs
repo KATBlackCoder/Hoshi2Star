@@ -5,17 +5,15 @@
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use sqlx::{QueryBuilder, Sqlite};
 
 pub(crate) use crate::utils::language::normalize_language;
 
 use crate::{
-    commands::qa::check_segment_live,
     core::{
         manifest, originals,
-        project_lock::{LockError, ProjectLock},
-        qa, tm,
+        projects::{delete_project_core, fetch_project_stats, list_projects_core},
+        segments::update_segment_core,
     },
     domain::types::*,
     engines::{
@@ -445,7 +443,7 @@ pub async fn get_segments(
 /// 3. Inserts the (source, target) pair into the global TM for the project language pair.
 ///
 /// While a run holds the project, a line it still has to translate is refused
-/// ([`SEGMENT_PENDING_IN_RUN`]): the run would overwrite it. A line already
+/// (`SEGMENT_PENDING_IN_RUN`): the run would overwrite it. A line already
 /// translated can be corrected (plan CL, CL-D9).
 ///
 /// Returns the updated `Segment` row (includes fresh `qa_score`).
@@ -456,239 +454,6 @@ pub async fn update_segment(
     state: tauri::State<'_, AppState>,
 ) -> Result<Segment, String> {
     update_segment_core(&state, id, target_text).await
-}
-
-/// [`update_segment`] without Tauri.
-pub(crate) async fn update_segment_core(
-    state: &AppState,
-    id: String,
-    target_text: String,
-) -> Result<Segment, String> {
-    // Fetch source_text + project context for QA, TM and manifest refresh.
-    let (
-        source_text,
-        segment_kind,
-        context_json,
-        json_key,
-        engine,
-        project_id,
-        source_lang,
-        target_lang,
-    ): (
-        String,
-        String,
-        Option<String>,
-        String,
-        String,
-        String,
-        String,
-        String,
-    ) = sqlx::query_as::<
-        _,
-        (
-            String,
-            String,
-            Option<String>,
-            String,
-            String,
-            String,
-            String,
-            String,
-        ),
-    >(
-        "SELECT s.source_text, s.segment_kind, s.context_json, s.json_key, p.engine, p.id, \
-                COALESCE(p.source_language, 'ja'), \
-                COALESCE(p.target_language, 'en') \
-             FROM segments s \
-             JOIN source_files sf ON s.source_file_id = sf.id \
-             JOIN projects p ON sf.project_id = p.id \
-             WHERE s.id = ?",
-    )
-    .bind(&id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    let is_empty = target_text.trim().is_empty();
-    let (stored_target, status, qa_score) = if is_empty {
-        ("", "untranslated", None)
-    } else {
-        // QA check — the project's engine plus the segment's own placeholder
-        // syntax (System terms / plugin templates protect bare `%n`).
-        let qa_result = qa::check_segment(
-            &source_text,
-            &target_text,
-            &[],
-            &engine,
-            &segment_kind,
-            context_json.as_deref(),
-            Some(json_key.as_str()),
-        );
-        (
-            target_text.as_str(),
-            "translated",
-            Some(qa_result.score as i64),
-        )
-    };
-
-    // Held until the line is written: a run starting now waits for it.
-    let edit = match ProjectLock::for_edit(&state.data_dir, &project_id) {
-        Ok(lock) => Some(lock),
-        Err(LockError::Busy) => {
-            refuse_pending_segment(&state.db, &id).await?;
-            None
-        }
-        Err(error) => return Err(error.to_string()),
-    };
-
-    // Update DB with new translation + QA score
-    sqlx::query(
-        "UPDATE segments \
-         SET target_text = ?, status = ?, qa_score = ?, \
-             updated_at = datetime('now') \
-         WHERE id = ?",
-    )
-    .bind(stored_target)
-    .bind(status)
-    .bind(qa_score)
-    .bind(&id)
-    .execute(&state.db)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    drop(edit);
-
-    // Insert into TM (best-effort — never fail the command if TM insert fails).
-    if !is_empty {
-        let lang_pair = format!("{source_lang}-{target_lang}");
-        let _ = tm::insert(&source_text, &target_text, &engine, &lang_pair, &state.db).await;
-    }
-
-    // Update manifest stats (best-effort — indicative only, never blocks the command)
-    manifest::refresh_stats(&state.db, &project_id).await;
-
-    sqlx::query_as::<_, Segment>(
-        "SELECT id, source_file_id, json_key, source_text, target_text, \
-                segment_kind, scene_id, sequence_index, speaker, branch_path, \
-                context_json, text_category, status, qa_score, created_at, updated_at \
-         FROM segments WHERE id = ?",
-    )
-    .bind(&id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| e.to_string())
-}
-
-/// Stable marker of an edit refused because a run will translate the line.
-pub const SEGMENT_PENDING_IN_RUN: &str = "segment_pending_in_run";
-
-/// A new translation for one line; empty to remove it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SegmentEdit {
-    pub id: String,
-    pub target: String,
-}
-
-/// Why [`update_segments_core`] wrote nothing, but for `Failed`.
-#[derive(Debug)]
-pub enum EditRefusal {
-    /// The same line twice: which one should win?
-    Duplicates(Vec<String>),
-    /// Not lines of this project.
-    Unknown(Vec<String>),
-    /// Lines a running operation is still going to write.
-    Pending(Vec<String>),
-    /// The database failed; the lines before this one may be written.
-    Failed(String),
-}
-
-/// Write several translations of one project, like [`update_segment_core`]
-/// for each. Everything is checked before the first one is written. Returns
-/// each line with its QA result, in the order given.
-pub async fn update_segments_core(
-    state: &AppState,
-    project_id: &str,
-    edits: Vec<SegmentEdit>,
-) -> Result<Vec<(Segment, qa::QaResult)>, EditRefusal> {
-    let failed = |error: sqlx::Error| EditRefusal::Failed(error.to_string());
-    let mut seen = std::collections::HashSet::new();
-    let duplicates: Vec<String> = edits
-        .iter()
-        .filter(|edit| !seen.insert(edit.id.as_str()))
-        .map(|edit| edit.id.clone())
-        .collect();
-    if !duplicates.is_empty() {
-        return Err(EditRefusal::Duplicates(duplicates));
-    }
-
-    // Held until the last line is written: no run starts in between.
-    let busy = match ProjectLock::for_edit(&state.data_dir, project_id) {
-        Ok(lock) => Ok(lock),
-        Err(LockError::Busy) => Err(()),
-        Err(error) => return Err(EditRefusal::Failed(error.to_string())),
-    };
-    let (mut unknown, mut pending) = (Vec::new(), Vec::new());
-    for edit in &edits {
-        let line: Option<bool> = sqlx::query_scalar(&format!(
-            "SELECT {} FROM segments WHERE id = ? AND source_file_id IN \
-               (SELECT id FROM source_files WHERE project_id = ?)",
-            crate::commands::translate::RESUMABLE_SEGMENT
-        ))
-        .bind(&edit.id)
-        .bind(project_id)
-        .fetch_optional(&state.db)
-        .await
-        .map_err(failed)?;
-        match line {
-            None => unknown.push(edit.id.clone()),
-            Some(true) if busy.is_err() => pending.push(edit.id.clone()),
-            Some(_) => {}
-        }
-    }
-    if !unknown.is_empty() {
-        return Err(EditRefusal::Unknown(unknown));
-    }
-    if !pending.is_empty() {
-        return Err(EditRefusal::Pending(pending));
-    }
-
-    let mut written = Vec::with_capacity(edits.len());
-    for edit in edits {
-        let segment = update_segment_core(state, edit.id, edit.target)
-            .await
-            .map_err(EditRefusal::Failed)?;
-        let qa = check_segment_live(
-            &state.db,
-            &segment.source_text,
-            &segment.target_text,
-            None,
-            Some(project_id),
-            Some(&segment.id),
-        )
-        .await;
-        written.push((segment, qa));
-    }
-    Ok(written)
-}
-
-/// Refuse a segment that a run picks up, by the run's own rule.
-async fn refuse_pending_segment(db: &sqlx::SqlitePool, id: &str) -> Result<(), String> {
-    let pending: bool = sqlx::query_scalar(&format!(
-        "SELECT {} FROM segments WHERE id = ?",
-        crate::commands::translate::RESUMABLE_SEGMENT
-    ))
-    .bind(id)
-    .fetch_one(db)
-    .await
-    .map_err(|error| error.to_string())?;
-    if pending {
-        return Err(format!(
-            "{SEGMENT_PENDING_IN_RUN}: an operation is running on this project and this line is \
-             still waiting for its translation"
-        ));
-    }
-    Ok(())
 }
 
 /// Return lightweight project statistics used to gate the "Export All" action.
@@ -706,77 +471,10 @@ pub async fn get_project_stats(
         .map_err(|e| e.to_string())
 }
 
-/// Project-wide counters. All four statuses are counted so that
-/// `untranslated + translated + needs_review + reviewed == total_segments`.
-pub(crate) async fn fetch_project_stats(
-    pool: &sqlx::SqlitePool,
-    project_id: &str,
-) -> Result<ProjectStats, sqlx::Error> {
-    let (
-        file_count,
-        total_segments,
-        untranslated_count,
-        translated_count,
-        needs_review_count,
-        reviewed_count,
-        resumable_count,
-    ) = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64, i64)>(&format!(
-        "SELECT \
-                (SELECT COUNT(*) FROM source_files WHERE project_id = ?1), \
-                (SELECT COUNT(*) FROM segments s \
-                   JOIN source_files sf ON s.source_file_id = sf.id \
-                   WHERE sf.project_id = ?1), \
-                (SELECT COUNT(*) FROM segments s \
-                   JOIN source_files sf ON s.source_file_id = sf.id \
-                   WHERE sf.project_id = ?1 AND s.status = 'untranslated'), \
-                (SELECT COUNT(*) FROM segments s \
-                   JOIN source_files sf ON s.source_file_id = sf.id \
-                   WHERE sf.project_id = ?1 AND s.status = 'translated'), \
-                (SELECT COUNT(*) FROM segments s \
-                   JOIN source_files sf ON s.source_file_id = sf.id \
-                   WHERE sf.project_id = ?1 AND s.status = 'needs_review'), \
-                (SELECT COUNT(*) FROM segments s \
-                   JOIN source_files sf ON s.source_file_id = sf.id \
-                   WHERE sf.project_id = ?1 AND s.status = 'reviewed'), \
-                (SELECT COUNT(*) FROM segments \
-                   WHERE source_file_id IN \
-                     (SELECT id FROM source_files WHERE project_id = ?1) \
-                   AND {})",
-        crate::commands::translate::RESUMABLE_SEGMENT
-    ))
-    .bind(project_id)
-    .fetch_one(pool)
-    .await?;
-
-    Ok(ProjectStats {
-        file_count,
-        total_segments,
-        untranslated_count,
-        translated_count,
-        needs_review_count,
-        reviewed_count,
-        resumable_count,
-    })
-}
-
 /// List all projects in the DB, ordered by most recently updated.
 #[tauri::command]
 pub async fn list_projects(state: tauri::State<'_, AppState>) -> Result<Vec<Project>, String> {
     list_projects_core(&state).await
-}
-
-/// [`list_projects`] without Tauri.
-pub(crate) async fn list_projects_core(state: &AppState) -> Result<Vec<Project>, String> {
-    sqlx::query_as::<_, Project>(
-        "SELECT id, name, engine, game_path, \
-                COALESCE(source_language, 'ja') AS source_lang, \
-                COALESCE(target_language, 'en') AS target_lang, \
-                created_at, updated_at \
-         FROM projects ORDER BY updated_at DESC",
-    )
-    .fetch_all(&state.db)
-    .await
-    .map_err(|e| e.to_string())
 }
 
 /// Delete a project and all its data (cascades to source_files + segments).
@@ -787,39 +485,6 @@ pub async fn delete_project(
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
     delete_project_core(&state, &project_id).await
-}
-
-/// [`delete_project`] without Tauri. Refused while an operation runs on the
-/// project. The translation memory and the glossary terms, shared by every
-/// project, are kept; the game folder too, except the manifest.
-pub(crate) async fn delete_project_core(state: &AppState, project_id: &str) -> Result<(), String> {
-    let _lock = ProjectLock::acquire(&state.data_dir, project_id)
-        .await
-        .map_err(|error| error.to_string())?;
-    // Fetch game_path before deleting so we can remove the manifest
-    let game_path: Option<String> =
-        sqlx::query_scalar("SELECT game_path FROM projects WHERE id = ?")
-            .bind(project_id)
-            .fetch_optional(&state.db)
-            .await
-            .map_err(|e| e.to_string())?;
-
-    sqlx::query("DELETE FROM projects WHERE id = ?")
-        .bind(project_id)
-        .execute(&state.db)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    if let Some(path) = game_path {
-        // The folder may since hold the project of another opening.
-        let other = manifest::read_manifest(&path).ok().flatten();
-        if other.is_none_or(|manifest| manifest.project_id == project_id) {
-            let _ = std::fs::remove_file(Path::new(&path).join(".hoshi2star.json"));
-        }
-    }
-    originals::remove_snapshot(&state.data_dir, project_id);
-
-    Ok(())
 }
 
 /// Dump all translatable segments from any supported game to a JSON file.

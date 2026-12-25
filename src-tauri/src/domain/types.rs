@@ -220,7 +220,7 @@ pub struct ProjectStats {
     /// the four statuses sum to `total_segments`.
     pub reviewed_count: i64,
     /// Segments "Translate all" will pick up (same rule as the run itself,
-    /// `commands::translate::RESUMABLE_SEGMENT`). Not an export gate.
+    /// `core::segments::RESUMABLE_SEGMENT`). Not an export gate.
     pub resumable_count: i64,
 }
 

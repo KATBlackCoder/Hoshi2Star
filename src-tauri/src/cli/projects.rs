@@ -9,11 +9,10 @@ use serde_json::{json, Value};
 use crate::cli::args::OpenArgs;
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::{options, signals, Context};
-use crate::commands::project::{
-    check_reopen, fetch_project_stats, list_projects_core, open_project_strict, OpenRefusal,
-};
+use crate::commands::project::{check_reopen, open_project_strict, OpenRefusal};
 use crate::commands::wolf_unpack::{unpack_wolf_game_core, WOLF_UNPACK_BUSY};
 use crate::core::project_lock::ProjectLock;
+use crate::core::projects::{fetch_project_stats, list_projects_core};
 use crate::core::run_status::{self, RunState};
 use crate::domain::types::{Project, ProjectStats};
 use crate::engines::detector::DetectionError;
