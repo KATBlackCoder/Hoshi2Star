@@ -2,8 +2,8 @@
 
 **Date :** 2026-12-25 — Claude (session locale)
 **Statut :** direction choisie par l'utilisateur le 2026-12-25 ; rien n'est codé.
-**Départ :** après la fusion du glossaire simple (plan GS, session cloud en cours), par le lot 0. Les deux plans touchent les mêmes fichiers, et l'écran
-Noms reprend les règles de GS. Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
+**Départ :** par le lot 0. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
+`core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
 
 ## But
@@ -21,7 +21,7 @@ Parcours visé :
 
 La page s'ouvre aussi à tout moment depuis le menu, pour relire.
 
-## Ce qui existe (lu dans le code à `ffdc7e5` ; à relire après GS)
+## Ce qui existe (lu dans le code à `ffdc7e5`, avant GS)
 
 - `localhost:1420` est le serveur de développement de Vite. Il n'envoie que les écrans : les données passent par `invoke()`, qui n'existe que dans
   la fenêtre Tauri. Node ne peut donc pas remplacer l'app. **C'est le programme Rust qui doit servir la page.**
@@ -68,7 +68,8 @@ La page s'ouvre aussi à tout moment depuis le menu, pour relire.
   sans traduction. La page et le terminal affichent toujours le même nombre.
 - **WB-D14. Le jeu affiché est toujours nommé.** Le terminal et la page lisent la même base ; la page n'a pas de copie. Elle reste sur son jeu quand le
   terminal passe à un autre : changer d'écran pendant une saisie serait pire. Son nom est en haut de chaque écran, avec le choix d'un autre jeu. Si le
-  terminal attend des corrections sur un autre jeu, un bandeau le dit et propose d'y aller, sans perdre une saisie.
+  terminal attend des corrections sur un autre jeu, un bandeau le dit et propose d'y aller, sans perdre une saisie. Deux projets qui portent le même titre
+  se distinguent par leur dossier, ici et dans le menu du terminal (vu à l'essai du 2026-12-25 : deux copies du même jeu, deux entrées identiques).
 - **WB-D15. Rangement ciblé, pas de refactorisation générale.** Vérifié à `ffdc7e5` : `core/`, `llm/`, `engines/` et `db/` n'appellent ni `commands/`, ni
   `cli/`, ni Tauri ; cette séparation est bonne. Mais les actions partagées sont dans `commands/`, le dossier de l'app. On déplace seulement celles
   dont la page a besoin. Ouvrir, traduire et exporter y restent, comme `llm/pipeline.rs` et les moteurs : ils marchent, et la page ne les appelle pas.
@@ -200,7 +201,8 @@ Un commit par point. Le code et les documents se relisent à part.
   puis le CLI, avec les limites de charge de sa commande actuelle. Vérifier que modifier la page suffit à recompiler le CLI. `pnpm build` et l'app ne changent
   pas. Adapter `.github/workflows/cli.yml` si besoin.
 - [ ] **WB-3.** `src-tauri/src/cli/web/`, à côté des mots et des raisons qu'il partage avec le menu : serveur, ticket, session, contrôles, routes de lecture.
-- [ ] **WB-4.** Commande `web`, entrées du menu qui ouvrent le bon écran, attente et reprise de « Tout faire » (WB-D12).
+- [ ] **WB-4.** Commande `web`, entrées du menu qui ouvrent le bon écran, attente et reprise de « Tout faire » (WB-D12). Dans la liste des projets, le
+  dossier est ajouté quand deux titres sont identiques (WB-D14).
 - [ ] **WB-5.** Écrans Lignes et Avancement : filtres, recherche, contexte, reprise de la position.
 - [ ] **WB-6.** Correction d'une ligne : texte attendu (WB-D6), verdict puis contrôle (WB-D10), annulation avec la mémoire (WB-D11), saisie japonaise.
 - [ ] **WB-7.** Police : celle du système pour le japonais, Noto Sans JP (5,3 Mo) seulement si le japonais s'affiche mal sans elle. Noter la taille ajoutée au

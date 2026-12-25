@@ -16,7 +16,7 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, fusionné, à essayer
+## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, fusionné, essayé sur le petit jeu
 
 - Demande : « il faut rendre le glossary simple et eviter les noms avec beaucoup de nom comme dans un dictionnaire ».
 - Branche `claude/relaxed-bohr-io4l63`, depuis `85fd421`. Journal : `docs/journal/2026-12-25-glossaire-simple.md`.
@@ -27,10 +27,13 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - Contrôles cloud verts : 1044 tests Rust avec `--features cli`, 916 sans (12 ignorés), 244 Vitest ; fmt, Clippy (deux versions), typecheck et lint sans erreur.
 - **Non vérifié :** vrai modèle, vrai jeu, app lancée, Windows.
 - PR #51 relue (rien de bloquant) et fusionnée le 2026-12-25 (`493316a`, commit relu `039b62b`). Tests non relancés en local.
-- **Prochaine action :** l'utilisateur recompile le CLI et refait « Tout faire » sur une copie neuve de `mz` : liste courte, question sur Lynn / Rin si
-  elle revient, nom corrigé repris dans les lignes. Un vrai jeu reste à essayer (CL-10), 50 lignes d'abord.
-- **Ensuite, si l'essai est bon :** plan WB, `docs/plans/2026-12-25-page-navigateur.md`, relu face au code : relire sa partie « Noms » face à GS, puis lot 0
-  (rangement) dans le cloud, puis lot 1. Rien n'est codé. Remplace CL-11 et CL-12.
+- **Essai par l'utilisateur (2026-12-25)**, CLI recompilé, Ollama, `gemma4:e4b`, copie neuve dans `~/Hoshi2Star/Jeux/petit-jeu-2` (projet `720bc5ed`) : 34/34, 0 critique,
+  0 signalée, zip valide. 10 noms sur 74 termes, Lynn / Rin cohérents. 体力 « Stamina » corrigé en « HP » dans le menu, 2 lignes retraduites, nouvel
+  export : le zip contient « HP » et plus « Stamina ».
+- **Pas encore essayé :** question sur les noms qui se contredisent (pas de contradiction cette fois), ajout et retrait d'un nom, vrai jeu (CL-10), app, Windows.
+- Défaut vu : deux projets de même titre sont identiques dans la liste. Ajouté au plan WB (WB-4, WB-D14).
+- **Prochaine action :** plan WB, `docs/plans/2026-12-25-page-navigateur.md`, lot 0 (rangement) dans le cloud, sur accord de l'utilisateur ; puis lot 1. Rien n'est
+  codé. Remplace CL-11 et CL-12. En parallèle, l'utilisateur peut essayer un vrai jeu, 50 lignes d'abord.
 
 ## Une fin visible, et relire dans le menu (2026-12-25, Claude, session cloud) — plan CV, fusionné, à essayer
 
