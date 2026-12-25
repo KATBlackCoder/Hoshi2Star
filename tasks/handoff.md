@@ -16,6 +16,18 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
+## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, à relire
+
+- Demande : « il faut rendre le glossary simple et eviter les noms avec beaucoup de nom comme dans un dictionnaire ».
+- Branche `claude/relaxed-bohr-io4l63`, depuis `85fd421`. Journal : `docs/journal/2026-12-25-glossaire-simple.md`.
+- Fait : liste courte (10 noms au lieu de 21 sur `mz`), menu corriger / ajouter / retirer, noms qui se contredisent, ligne égale à un nom reprise
+  sans appel, nom manquant redemandé une fois, `translate --again`. Les règles sont dans `core/terminology/{names,renamed}.rs` et `llm/`, à
+  reprendre par le plan WB.
+- **Visible dans l'app :** les deux règles du pipeline (reprise sans appel, une nouvelle demande au plus).
+- Contrôles cloud verts : 1044 tests Rust avec `--features cli`, 916 sans (12 ignorés), 244 Vitest ; fmt, Clippy (deux versions), typecheck et lint sans erreur.
+- **Non vérifié :** vrai modèle, vrai jeu, app lancée, Windows.
+- **Prochaine action :** relire et fusionner la branche, puis l'utilisateur recompile le CLI et refait « Tout faire » sur une copie neuve de `mz`.
+
 ## Une fin visible, et relire dans le menu (2026-12-25, Claude, session cloud) — plan CV, fusionné, à essayer
 
 - Demande : huit corrections après le second essai de l'utilisateur (il ne voyait pas que son zip était fait). La PR #49 (plan CU) est fusionnée (`37d8a9c`).

@@ -194,6 +194,10 @@ impl Steps for Menu<'_> {
         Menu::server_ready(self, &leave)
     }
 
+    fn names_agree(&self, id: &str) -> Result<Result<bool, u8>, dialoguer::Error> {
+        Menu::names_agree(self, id)
+    }
+
     fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error> {
         let lang = self.context.lang();
         let lines = [
@@ -626,8 +630,12 @@ impl Menu<'_> {
             Entry::Options => run(&["options"]),
             Entry::Scan => run(&["glossary", "scan"]),
             Entry::TranslateNames => run(&["glossary", "translate"]),
-            Entry::TranslateAll => run(&["translate"]),
-            Entry::TranslateSome => self.translate_some(id)?,
+            Entry::TranslateAll | Entry::TranslateSome => match self.names_agree(id)? {
+                Err(code) => code,
+                Ok(false) => exit::OK,
+                Ok(true) if entry == Entry::TranslateAll => run(&["translate"]),
+                Ok(true) => self.translate_some(id)?,
+            },
             Entry::Check => guided::check(self, id),
             Entry::Correct => self.correct_lines(id)?.exit,
             Entry::PointedOut => self.pointed_out(id)?,

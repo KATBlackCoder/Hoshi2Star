@@ -1,13 +1,14 @@
 //! Tauri commands for LLM translation and provider discovery.
 
 use crate::db::project_context::ProjectContext;
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use tauri::Manager;
 
 use crate::{
     commands::run_events::AppRunEvents,
-    core::{manifest, project_lock::ProjectLock},
+    core::{manifest, project_lock::ProjectLock, terminology::renamed::outdated_lines},
     domain::types::{ProviderConfig, SourceFile},
     llm::{
         pipeline::{self, PipelineError},
@@ -240,14 +241,22 @@ pub struct CooldownSettings {
     pub duration_secs: u64,
 }
 
+/// The lines of a run.
+enum Work {
+    /// Everything left, or only a number of lines when the caller asked for
+    /// fewer than the project has left.
+    Left { limit: Option<usize> },
+    /// These ones, already translated, with their present translation.
+    Again(HashMap<String, String>),
+}
+
 /// A "translate all" run announced to its listener but not executed yet.
 struct ProjectRun {
     project_id: String,
     files: Vec<SourceFile>,
     /// Segments to translate, as announced.
     total: usize,
-    /// Set when the caller asked for fewer segments than the project has left.
-    limit: Option<usize>,
+    work: Work,
     /// Held until the run ends, just before its end is reported.
     lock: ProjectLock,
 }
@@ -258,7 +267,7 @@ async fn start_project_run(
     state: &AppState,
     lock: ProjectLock,
     project_id: &str,
-    limit: Option<usize>,
+    work: Work,
     events: &dyn RunEvents,
 ) -> Result<Option<ProjectRun>, sqlx::Error> {
     let files = sqlx::query_as::<_, SourceFile>(
@@ -269,16 +278,21 @@ async fn start_project_run(
     .fetch_all(&state.db)
     .await?;
 
-    let pending: i64 = sqlx::query_scalar(&format!(
-        "SELECT COUNT(*) FROM segments \
-         WHERE source_file_id IN (SELECT id FROM source_files WHERE project_id = ?) \
-           AND {RESUMABLE_SEGMENT}"
-    ))
-    .bind(project_id)
-    .fetch_one(&state.db)
-    .await?;
-    let pending = pending as usize;
-    let total = limit.map_or(pending, |limit| limit.min(pending));
+    let total = match &work {
+        Work::Left { limit } => {
+            let pending: i64 = sqlx::query_scalar(&format!(
+                "SELECT COUNT(*) FROM segments \
+                 WHERE source_file_id IN (SELECT id FROM source_files WHERE project_id = ?) \
+                   AND {RESUMABLE_SEGMENT}"
+            ))
+            .bind(project_id)
+            .fetch_one(&state.db)
+            .await?;
+            let pending = pending as usize;
+            limit.map_or(pending, |limit| limit.min(pending))
+        }
+        Work::Again(lines) => lines.len(),
+    };
 
     if total == 0 {
         drop(lock);
@@ -291,7 +305,7 @@ async fn start_project_run(
         project_id: project_id.to_string(),
         files,
         total,
-        limit,
+        work,
         lock,
     }))
 }
@@ -351,7 +365,10 @@ async fn translate_project_files(
         .unwrap_or_else(|_| ("mv_mz".to_string(), "ja".to_string(), "fr".to_string()));
 
     let mut done_offset: usize = 0;
-    let mut remaining = run.limit;
+    let (mut remaining, again) = match &run.work {
+        Work::Left { limit } => (*limit, None),
+        Work::Again(lines) => (None, Some(lines)),
+    };
     let mut summary = RunSummary::default();
 
     for file in &run.files {
@@ -362,17 +379,26 @@ async fn translate_project_files(
             summary.cancelled = true;
             break;
         }
+        let wanted = if again.is_some() {
+            "TRUE"
+        } else {
+            RESUMABLE_SEGMENT
+        };
         let mut pairs: Vec<(String, String)> = sqlx::query_as(&format!(
             "SELECT id, source_text FROM segments \
-             WHERE source_file_id = ? AND {RESUMABLE_SEGMENT} ORDER BY rowid"
+             WHERE source_file_id = ? AND {wanted} ORDER BY rowid"
         ))
         .bind(&file.id)
         .fetch_all(db)
         .await
         .map_err(|error| PipelineError::Database(error.to_string()))?;
+        if let Some(lines) = again {
+            pairs.retain(|(id, _)| lines.contains_key(id));
+        }
 
-        // A file cut short by the limit has no meaningful duration.
-        let partial = remaining.is_some_and(|left| pairs.len() > left);
+        // A file cut short by the limit, or done again in part, has no
+        // meaningful duration.
+        let partial = again.is_some() || remaining.is_some_and(|left| pairs.len() > left);
         if let Some(left) = remaining {
             pairs.truncate(left);
         }
@@ -395,17 +421,22 @@ async fn translate_project_files(
         let translation_start = std::time::Instant::now();
         let pair_count = pairs.len();
 
-        let outcome = pipeline::run(
-            pairs,
-            &provider,
-            context,
-            db,
-            events,
-            Some(&mut cooldown),
-            Some((done_offset, run.total)),
-            cancel,
-        )
-        .await;
+        let progress = Some((done_offset, run.total));
+        let rest = Some(&mut cooldown);
+        let outcome = match again {
+            Some(lines) => {
+                pipeline::rerun(
+                    pairs, lines, &provider, context, db, events, rest, progress, cancel,
+                )
+                .await
+            }
+            None => {
+                pipeline::run(
+                    pairs, &provider, context, db, events, rest, progress, cancel,
+                )
+                .await
+            }
+        };
         let outcome = match outcome {
             Ok(outcome) => outcome,
             Err(error) => {
@@ -456,9 +487,38 @@ pub async fn translate_all_core(
     events: &dyn RunEvents,
 ) -> Result<RunSummary, PipelineError> {
     let lock = ProjectLock::acquire(&state.data_dir, project_id).await?;
-    match start_project_run(state, lock, project_id, limit, events)
+    let work = Work::Left { limit };
+    match start_project_run(state, lock, project_id, work, events)
         .await
         .map_err(|error| PipelineError::Database(error.to_string()))?
+    {
+        Some(run) => finish_project_run(state, run, config, cooldown, events).await,
+        None => Ok(RunSummary::default()),
+    }
+}
+
+/// Translate again the lines that hold the term `entry_id` without its
+/// translation, as [`translate_all_core`] does for the rest. Those that a
+/// person may have written are left out, see [`outdated_lines`]. In the
+/// summary, a `failed` line kept the translation it had.
+pub async fn translate_renamed_core(
+    state: &AppState,
+    project_id: &str,
+    entry_id: &str,
+    config: &ProviderConfig,
+    cooldown: CooldownSettings,
+    events: &dyn RunEvents,
+) -> Result<RunSummary, PipelineError> {
+    let database = |error: String| PipelineError::Database(error);
+    let lock = ProjectLock::acquire(&state.data_dir, project_id).await?;
+    let outdated = outdated_lines(&state.db, project_id, entry_id)
+        .await
+        .map_err(|error| database(error.to_string()))?;
+    let lines = outdated.lines.into_iter();
+    let work = Work::Again(lines.map(|line| (line.id, line.target)).collect());
+    match start_project_run(state, lock, project_id, work, events)
+        .await
+        .map_err(|error| database(error.to_string()))?
     {
         Some(run) => finish_project_run(state, run, config, cooldown, events).await,
         None => Ok(RunSummary::default()),
@@ -486,9 +546,15 @@ pub async fn translate_all_segments(
     let lock = ProjectLock::acquire(&state.data_dir, &project_id)
         .await
         .map_err(|error| error.to_string())?;
-    let Some(run) = start_project_run(&state, lock, &project_id, None, &events)
-        .await
-        .map_err(|error| error.to_string())?
+    let Some(run) = start_project_run(
+        &state,
+        lock,
+        &project_id,
+        Work::Left { limit: None },
+        &events,
+    )
+    .await
+    .map_err(|error| error.to_string())?
     else {
         return Ok(());
     };

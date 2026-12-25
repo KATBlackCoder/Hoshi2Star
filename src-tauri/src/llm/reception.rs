@@ -9,6 +9,10 @@
 //!   ([`semantic_retry`]). The other lines of the batch are not.
 //! - An answer that holds the text of a neighbour is never saved: without a
 //!   better one, the line stays untranslated.
+//! - An answer that leaves out a name of the glossary is asked again alone,
+//!   once. The new one is kept only if the QA finds it better.
+//! - A line translated again keeps its translation, unless the new one is
+//!   better.
 //! - A line saved earlier is judged again when a neighbour arrives. If this
 //!   run wrote it, it is asked again too. Otherwise it may be the work of the
 //!   user: its text is kept, and only its status and score follow the QA.
@@ -22,7 +26,7 @@ use crate::core::terminology::resolver::{self, QaTerminologyRule};
 use crate::llm::context::{self, SegmentContextBundle, SegmentPromptContext};
 use crate::llm::pipeline::{PipelineError, TranslationResult};
 use crate::llm::provider::{LlmProvider, PromptContextPolicy, TranslationContext};
-use crate::llm::semantic_retry::{self, SemanticRetryRequest};
+use crate::llm::semantic_retry::{self, NameRetryRequest, SemanticRetryRequest};
 use crate::llm::split::PipelineBatchMetrics;
 use crate::llm::tokenizer::Tokenizer;
 
@@ -36,6 +40,8 @@ pub(crate) struct Line {
     pub bundle: SegmentContextBundle,
     pub prompt_context: Option<SegmentPromptContext>,
     pub rules: Vec<QaTerminologyRule>,
+    /// The translation it already has, when it is translated again.
+    pub current: Option<String>,
 }
 
 /// A line saved before this batch, whose verdict has changed.
@@ -104,6 +110,30 @@ impl Judged {
             Origin::Run => self.leaks(),
             Origin::Before => false,
         }
+    }
+
+    /// Whether the answer leaves out a name that another one could have.
+    fn lacks_a_name(&self) -> bool {
+        self.origin == Origin::Batch
+            && !self.line.from_tm
+            && !self.asked_again
+            && self.verdict.as_ref().is_some_and(|verdict| {
+                !verdict.has_critical_errors() && !self.missed(verdict).is_empty()
+            })
+    }
+
+    /// The terms the QA expected and did not find.
+    fn missed(&self, verdict: &QaResult) -> HashSet<String> {
+        let mut missed = HashSet::new();
+        for error in &verdict.errors {
+            if let QaError::TerminologyMismatch { entry_id, .. } = error {
+                let mut rules = self.line.rules.iter();
+                if rules.any(|rule| &rule.entry_id == entry_id && rule.is_expected()) {
+                    missed.insert(entry_id.clone());
+                }
+            }
+        }
+        missed
     }
 
     /// How much longer than its source the answer is, in thousandths.
@@ -224,7 +254,105 @@ impl<P: LlmProvider> Judge<'_, P> {
             }
             self.judge_around(index);
         }
+        self.ask_for_names(&mut metrics).await;
+        self.keep_better_translations();
         metrics
+    }
+
+    /// Ask once more, alone, for each line that leaves out a name. The same
+    /// line with the same answer is not asked twice.
+    async fn ask_for_names(&mut self, metrics: &mut PipelineBatchMetrics) {
+        let mut asked: HashMap<(String, String), Option<String>> = HashMap::new();
+        for index in 0..self.lines.len() {
+            let judged = &self.lines[index];
+            let (Some(first), true) = (judged.line.answer.clone(), judged.lacks_a_name()) else {
+                continue;
+            };
+            let key = (judged.line.source.clone(), first.clone());
+            let second = match asked.get(&key) {
+                Some(second) => second.clone(),
+                None => {
+                    metrics.semantic_retries += 1;
+                    let second = self.ask_with_names(index).await;
+                    asked.insert(key, second.clone());
+                    second
+                }
+            };
+            self.lines[index].asked_again = true;
+            let Some(second) = second.filter(|second| *second != first) else {
+                continue;
+            };
+            if self.is_better(index, &first, second) {
+                metrics.semantic_recoveries += 1;
+            } else {
+                self.replace(index, Some(first));
+            }
+        }
+    }
+
+    /// A line that is translated again only loses its translation for a
+    /// better one.
+    fn keep_better_translations(&mut self) {
+        for index in 0..self.lines.len() {
+            let Some(current) = self.lines[index].line.current.clone() else {
+                continue;
+            };
+            let Some(new) = self.lines[index].line.answer.clone() else {
+                continue;
+            };
+            if !self.is_better(index, &current, new) {
+                // Without an answer nothing is written: the translation stays.
+                self.replace(index, None);
+            }
+        }
+    }
+
+    /// Put `new` in place of `old`, and tell whether it is better: a higher
+    /// score, nothing critical, and no harm to the lines around.
+    fn is_better(&mut self, index: usize, old: &str, new: String) -> bool {
+        self.replace(index, Some(old.to_string()));
+        let (score, critical) = (self.score(index), self.critical_lines());
+        self.replace(index, Some(new));
+        !self.is_critical(index) && self.score(index) > score && self.critical_lines() <= critical
+    }
+
+    fn replace(&mut self, index: usize, answer: Option<String>) {
+        self.lines[index].line.answer = answer;
+        self.judge_around(index);
+    }
+
+    fn score(&self, index: usize) -> u8 {
+        let verdict = self.lines[index].verdict.as_ref();
+        verdict.map_or(0, |verdict| verdict.score)
+    }
+
+    fn is_critical(&self, index: usize) -> bool {
+        let verdict = self.lines[index].verdict.as_ref();
+        verdict.is_some_and(QaResult::has_critical_errors)
+    }
+
+    fn critical_lines(&self) -> usize {
+        let lines = 0..self.lines.len();
+        lines.filter(|&index| self.is_critical(index)).count()
+    }
+
+    async fn ask_with_names(&self, index: usize) -> Option<String> {
+        let judged = &self.lines[index];
+        let line = &judged.line;
+        let missed = judged.missed(judged.verdict.as_ref()?);
+        let tokenized =
+            Tokenizer::tokenize(&line.source, line.bundle.tokenizer(&self.context.engine));
+        semantic_retry::ask_for_names(
+            NameRetryRequest {
+                tokenized: &tokenized,
+                translation_context: self.context,
+                terminology_rules: &line.rules,
+                missed: &missed,
+                prompt_context: line.prompt_context.as_ref(),
+            },
+            self.provider,
+        )
+        .await
     }
 
     async fn ask_again(&self, index: usize, metrics: &mut PipelineBatchMetrics) -> Option<String> {
@@ -358,6 +486,7 @@ async fn earlier_neighbors(
             source,
             answer: Some(target),
             from_tm: false,
+            current: None,
             prompt_context: match context.prompt_context_policy {
                 PromptContextPolicy::Disabled => None,
                 PromptContextPolicy::EngineOwned => bundle.prompt.clone(),

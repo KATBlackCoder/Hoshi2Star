@@ -39,7 +39,11 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
 4. **Noms.** `glossary scan <id>`, puis `glossary translate <id>`.
    - Code 3 : des termes sont en échec (`data.failed`). Relance une fois, puis donne le nombre restant. Code 5 :
      le serveur ne répond plus ; les noms déjà traduits sont gardés.
-   - Conseille à l'utilisateur de regarder les noms dans l'app avant la suite : une erreur se retrouve dans tout le jeu.
+   - `glossary list <id> --json` donne la liste courte. Montre-la à l'utilisateur avant la suite : une erreur se retrouve dans tout le jeu.
+   - `names_contradict` dans `warnings` : deux noms ne s'accordent pas (`data.contradictions`). Demande lequel garder, puis `glossary edit`. Il peut
+     aussi les laisser.
+   - Nom corrigé après la traduction : si `data.linesToRedo` n'est pas 0, propose `translate <id> --again <nom>`. Ne le lance pas sans son accord.
+   - `glossary archive` retire le nom de **tous** les jeux : dis-le avant.
 5. **Échantillon.** `translate <id> --limit 20 --json`, puis `segments <id> --status translated --limit 20 --json`.
    - Montre source et traduction. Estime la durée avec `data.elapsedSecs`, et le coût sur un pod. **Attends son accord.**
 6. **Traduire.** `translate <id> --json`, en arrière-plan : cela peut durer des heures.

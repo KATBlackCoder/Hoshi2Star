@@ -7,7 +7,9 @@
 pub mod analyzer;
 pub mod language;
 pub mod manual;
+pub mod names;
 pub mod normalize;
+pub mod renamed;
 pub mod repository;
 pub mod resolver;
 pub mod scanner;

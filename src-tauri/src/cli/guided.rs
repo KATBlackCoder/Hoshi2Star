@@ -81,6 +81,9 @@ pub trait Steps {
     /// Make sure that the server and its model can be used, with the user if
     /// need be. The error is an exit code, already explained.
     fn server_ready(&self) -> Result<Result<(), u8>, dialoguer::Error>;
+    /// Let the user settle the names that contradict each other. False to stop
+    /// there; the error is an exit code, already explained.
+    fn names_agree(&self, id: &str) -> Result<Result<bool, u8>, dialoguer::Error>;
     /// How many of the `left` lines; none to stop. `again` after a batch.
     fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error>;
     /// What prevents the export of the project.
@@ -256,6 +259,10 @@ impl Sequence<'_> {
             // Without a line to translate, neither the server nor the names matter.
             self.steps.server_ready()?.map_err(Halt::Stopped)?;
             self.names()?;
+            // Before the lines: each of them would follow one or the other.
+            if !self.steps.names_agree(self.id)?.map_err(Halt::Stopped)? {
+                return Err(self.stopped_here());
+            }
             self.lines(left)?;
         }
         self.check()?;
@@ -303,22 +310,26 @@ impl Sequence<'_> {
         )
     }
 
+    /// The user wants to go no further for now.
+    fn stopped_here(&self) -> Halt {
+        self.steps.say(Block::Line(
+            Mark::Plain,
+            self.lang.tr(
+                "Arrêté ici. Tout ce qui est traduit est gardé : « Tout faire » reprendra la suite.",
+                "Stopped here. Everything translated is kept: \"Do everything\" will go on from \
+                 there.",
+            ),
+        ));
+        Halt::Stopped(exit::OK)
+    }
+
     /// Translate the `left` lines, as many at a time as the user wants.
     fn lines(&self, mut left: i64) -> Result<(), Halt> {
         let lang = self.lang;
         let mut again = false;
         while left > 0 {
             let Some(amount) = self.steps.how_many(left, again)? else {
-                self.steps.say(Block::Line(
-                    Mark::Plain,
-                    lang.tr(
-                        "Arrêté ici. Tout ce qui est traduit est gardé : « Tout faire » reprendra la \
-                         suite.",
-                        "Stopped here. Everything translated is kept: \"Do everything\" will go on \
-                         from there.",
-                    ),
-                ));
-                return Err(Halt::Stopped(exit::OK));
+                return Err(self.stopped_here());
             };
             let Amount::Lines(number) = amount else {
                 let label = lang.tr("Traduire tout ce qui reste", "Translate all that is left");
@@ -555,6 +566,8 @@ mod tests {
         server: Result<(), u8>,
         /// Answers to come; everything once there is none left.
         amounts: RefCell<Vec<Option<Amount>>>,
+        /// Whether to go on with the names as they are.
+        names_agree: bool,
         /// Lines translated, the first ones of the game.
         written: Cell<i64>,
         /// The step at which Ctrl+C comes, too late to cut the command.
@@ -577,6 +590,7 @@ mod tests {
                 corrects: 0,
                 server: Ok(()),
                 amounts: RefCell::default(),
+                names_agree: true,
                 written: Cell::new(0),
                 stop_at: Cell::new(None),
                 broken: None,
@@ -708,6 +722,10 @@ mod tests {
             Ok(self.server)
         }
 
+        fn names_agree(&self, _: &str) -> Result<Result<bool, u8>, dialoguer::Error> {
+            Ok(Ok(self.names_agree))
+        }
+
         fn blocked(&self, _: &str) -> Result<Blocked, CliError> {
             let line = |id| BlockedLine {
                 id: format!("{id}"),
@@ -800,6 +818,15 @@ mod tests {
         assert!(game.says("Chien 1200.") && game.says("Chien 1219."));
         assert!(!game.says("Chien 1220."));
         assert!(game.says("600 lignes de plus dans ce lot"));
+    }
+
+    #[test]
+    fn names_are_settled_before_the_lines() {
+        let mut game = Fake::new(100);
+        game.names_agree = false;
+        let (code, ran) = game.play();
+        assert_eq!((code, ran), (exit::OK, NAMES.map(String::from).into()));
+        assert!(game.says("Arrêté ici"));
     }
 
     #[test]

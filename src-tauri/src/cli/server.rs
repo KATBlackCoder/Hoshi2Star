@@ -202,10 +202,18 @@ pub async fn models(context: &Context, args: ServerArgs) -> CommandResult {
     Ok(outcome.next(lang.tr("config set model <modèle>", "config set model <model>")))
 }
 
+/// Whether the server asks for another key. The number alone proves nothing: an
+/// address may hold it.
+fn is_denied(message: &str) -> bool {
+    ["HTTP 401", "HTTP 403"]
+        .iter()
+        .any(|status| message.contains(status))
+}
+
 /// The server does not answer, or refuses to.
 pub fn provider_error(context: &Context, message: &str) -> CliError {
     let lang = context.lang();
-    let refused = ["401", "403"].iter().any(|code| message.contains(code));
+    let refused = is_denied(message);
     let hint = if refused {
         lang.tr(
             format!("Le serveur refuse l'accès : vérifie la clé dans {API_KEY_VARIABLE}."),
@@ -261,7 +269,7 @@ pub fn in_plain_words(lang: Lang, provider: &str, url: &str, error: CliError) ->
         .map_or(error.message.as_str(), |(_, detail)| detail);
     let local = is_local(url);
     let mut code = error.code;
-    let (message, action) = if ["401", "403"].iter().any(|code| detail.contains(code)) {
+    let (message, action) = if is_denied(detail) {
         (
             lang.tr(
                 format!("Le serveur refuse l'accès : {url}"),
@@ -480,5 +488,20 @@ mod tests {
         let error = plain("HTTP 502 Bad Gateway");
         assert_eq!(error.code, "provider_unavailable");
         assert!(is_local(url) && !is_local("https://pod.example/v1"));
+    }
+
+    #[test]
+    fn an_address_that_holds_403_is_not_a_refusal() {
+        for (message, denied) in [
+            ("HTTP 401 Unauthorized", true),
+            ("HTTP 403 Forbidden", true),
+            (
+                "error sending request for url (http://127.0.0.1:40359/v1/models)",
+                false,
+            ),
+            ("https://pod401x.example/v1 : HTTP 502 Bad Gateway", false),
+        ] {
+            assert_eq!(is_denied(message), denied, "{message}");
+        }
     }
 }

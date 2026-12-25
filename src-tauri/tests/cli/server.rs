@@ -85,7 +85,11 @@ impl MockServer {
                 std::thread::spawn(move || serve(stream, &shared));
             }
         });
-        Self { port, shared }
+        let server = Self { port, shared };
+        // One name inside the other, in the game `mz`: they agree.
+        server.answer("リン", "Rin");
+        server.answer("魔法使いリン", "Rin le mage");
+        server
     }
 
     pub fn port(&self) -> u16 {

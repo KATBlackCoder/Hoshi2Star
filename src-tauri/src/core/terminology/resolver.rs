@@ -47,6 +47,49 @@ pub struct QaTerminologyRule {
     pub accepted_targets: Vec<String>,
 }
 
+impl QaTerminologyRule {
+    /// Whether a translation of a line that holds this term uses its own.
+    pub fn is_respected_by(&self, text: &str) -> bool {
+        respects(text, &self.target, &self.accepted_targets)
+    }
+
+    /// Whether this rule asks for its translation, or only informs.
+    pub fn is_expected(&self) -> bool {
+        self.enforcement != Enforcement::Contextual
+    }
+}
+
+/// Whether `text` holds `target` or one of its `variants`, in any case.
+pub fn respects(text: &str, target: &str, variants: &[String]) -> bool {
+    let text = text.to_lowercase();
+    std::iter::once(target)
+        .chain(variants.iter().map(String::as_str))
+        .any(|accepted| text.contains(&accepted.to_lowercase()))
+}
+
+/// The hints of one line asked again because it left out the terms `missed`
+/// tells: these come first, and as required ones.
+pub(crate) fn hints_after_miss(
+    rules: &[QaTerminologyRule],
+    missed: impl Fn(&QaTerminologyRule) -> bool,
+) -> Vec<TerminologyHint> {
+    let (missed, others): (Vec<_>, Vec<_>) = rules.iter().partition(|rule| missed(rule));
+    let hint = |rule: &QaTerminologyRule, enforcement| TerminologyHint {
+        source: rule.source.clone(),
+        target: rule.target.clone(),
+        semantic_type: rule.semantic_type.clone(),
+        part_of_speech: rule.part_of_speech,
+        enforcement,
+        accepted_targets: rule.accepted_targets.clone(),
+    };
+    missed
+        .into_iter()
+        .map(|rule| hint(rule, Enforcement::Required))
+        .chain(others.into_iter().map(|rule| hint(rule, rule.enforcement)))
+        .take(MAX_HINTS)
+        .collect()
+}
+
 #[derive(Debug, FromRow)]
 struct QaRuleRow {
     segment_id: String,

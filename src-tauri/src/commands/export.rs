@@ -1337,7 +1337,6 @@ async fn collect_wolf_zip_entries(
     Ok((export.entries, export.issues))
 }
 
-/// Write a zip archive at `path` containing the given `(relative_path, bytes)` entries.
 /// What a zip holds: name, checksum and size of each file, by name. None if
 /// it is missing or cannot be read.
 #[cfg(feature = "cli")]
@@ -1352,6 +1351,7 @@ pub(crate) fn zip_content(path: &Path) -> Option<Vec<(String, u32, u64)>> {
     Some(content)
 }
 
+/// Write a zip archive at `path` containing the given `(relative_path, bytes)` entries.
 fn write_zip(
     path: &Path,
     entries: Vec<(String, Vec<u8>)>,

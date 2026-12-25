@@ -11,7 +11,7 @@ use crate::cli::args::TranslateArgs;
 use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark, Notice, Outcome, Ui};
 use crate::cli::progress::Meter;
 use crate::cli::{glossary, projects, server, signals, Context};
-use crate::commands::translate::{translate_all_core, CooldownSettings};
+use crate::commands::translate::{translate_all_core, translate_renamed_core, CooldownSettings};
 use crate::core::run_status::{RunState, RunStatusWriter};
 use crate::domain::types::{Project, ProviderConfig};
 use crate::llm::pipeline::PipelineError;
@@ -33,6 +33,10 @@ pub async fn translate(context: &Context, args: TranslateArgs) -> CommandResult 
         duration_secs: args.rest.unwrap_or(settings.rest_mins) * 60,
     };
     let limit = args.limit.map(|limit| limit as usize);
+    let again = match &args.again {
+        Some(name) => Some(glossary::known(context, &state, &project, name).await?),
+        None => None,
+    };
     if let Some(message) = glossary::warn_if_never_scanned(context, &state, &project).await? {
         warnings.push(Notice {
             code: "glossary_never_scanned",
@@ -49,21 +53,19 @@ pub async fn translate(context: &Context, args: TranslateArgs) -> CommandResult 
     let started = Instant::now();
     let outcome = {
         let (_listening, stop) = listen_for_stop(context, &state, &reporter)?;
-        let outcome = translate_all_core(
-            &state,
-            &project.id,
-            &config,
-            cooldown,
-            limit,
-            reporter.as_ref(),
-        )
-        .await;
+        let events = reporter.as_ref();
+        let outcome = match &again {
+            Some(entry) => {
+                translate_renamed_core(&state, &project.id, entry, &config, cooldown, events).await
+            }
+            None => translate_all_core(&state, &project.id, &config, cooldown, limit, events).await,
+        };
         stop.abort();
         reporter.meter.clear();
         outcome
     };
     let summary = outcome.map_err(|error| run_error(context, error, &project))?;
-    let mut outcome = report(context, &state, &project, &summary).await?;
+    let mut outcome = report(context, &state, &project, &summary, again.is_some()).await?;
     if context.ui.json {
         // A person has already read them, above the bar.
         outcome.warnings.splice(0..0, warnings);
@@ -155,6 +157,7 @@ async fn report(
     state: &AppState,
     project: &Project,
     summary: &RunSummary,
+    again: bool,
 ) -> CommandResult {
     let lang = context.lang();
     let stats = projects::stats(context, state, &project.id).await?;
@@ -165,7 +168,9 @@ async fn report(
         "stats": stats,
     }))
     .title(projects::project_title(project));
-    if summary.count == 0 && !summary.cancelled {
+    if again {
+        outcome = tell_again(outcome, lang, summary);
+    } else if summary.count == 0 && !summary.cancelled {
         outcome = outcome.line(
             Mark::Ok,
             lang.tr(
@@ -203,6 +208,35 @@ async fn report(
         outcome = outcome.next(format!("export {id}"));
     }
     Ok(outcome)
+}
+
+/// Results of lines translated again: a failed one kept its translation.
+fn tell_again(outcome: Outcome, lang: Lang, summary: &RunSummary) -> Outcome {
+    let (redone, kept) = (summary.translated, summary.failed);
+    if redone + kept == 0 {
+        let text = lang.tr(
+            "Aucune ligne à retraduire pour ce nom.",
+            "No line to translate again for this name.",
+        );
+        return outcome.line(Mark::Ok, text);
+    }
+    let lines = lang.count(
+        redone,
+        ("ligne retraduite", "lignes retraduites"),
+        ("line translated again", "lines translated again"),
+    );
+    let outcome = outcome.line(Mark::Ok, format!("{lines}."));
+    if kept == 0 {
+        return outcome;
+    }
+    let lines = lang.lines(kept);
+    outcome.line(
+        Mark::Warn,
+        lang.tr(
+            format!("{lines} sans meilleure réponse du modèle : l'ancienne traduction est gardée."),
+            format!("{lines} without a better answer of the model: the old translation is kept."),
+        ),
+    )
 }
 
 /// Results of a run, on one line. A failed segment is left untranslated.

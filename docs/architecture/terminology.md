@@ -29,6 +29,8 @@ resolver unique ----------+----------+
 | Résolution | `resolver.rs` | Portée projet > globale, pertinence par occurrence, ordre des contraintes et budget de hints. |
 | API | `commands/terminology.rs` | Validation IPC et délégation; aucune logique SQL dupliquée. |
 | UI | `features/terminology/` | TanStack Query pour l'état serveur, petit store Zustand pour les filtres, table et dialogues spécialisés. |
+| Liste courte | `names.rs` (`names_only` dans `repository.rs`) | Noms à relire, dans l'ordre; noms liés; contradictions entre noms propres. |
+| Nom modifié | `renamed.rs` | Lignes traduites sans le nom, à retraduire sur demande; lignes d'une personne protégées. |
 | QA | `core/qa.rs`, `core/report.rs`, `TerminologyInspector.tsx` | Règles de cohérence à partir du resolver commun; inspecteur en lecture. |
 | Packs | `commands/pack_terminology.rs` | Adaptation isolée vers/depuis le champ glossaire du format `.h2s` v1. |
 

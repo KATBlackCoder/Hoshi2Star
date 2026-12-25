@@ -126,6 +126,10 @@ pub struct TerminologyEntryView {
     pub origin: TermOrigin,
     pub confidence: f64,
     pub occurrence_count: i64,
+    /// Lines that hold it, however many times each. Not part of what the app
+    /// is answered.
+    #[serde(skip)]
+    pub line_count: i64,
     pub translation: Option<TerminologyTranslationView>,
     pub has_project_translation: bool,
     pub has_global_translation: bool,
@@ -142,7 +146,8 @@ pub struct TerminologyQuery {
     pub part_of_speech: Option<PartOfSpeech>,
     pub semantic_type: Option<String>,
     pub status: Option<EntryStatus>,
-    /// Without the ordinary vocabulary: names of people, places, items…
+    /// The short list: proper nouns, what a person added or changed, and the
+    /// names of items, skills, menus… found in several lines.
     pub names_only: bool,
     /// Only what has no translation, neither of the project nor global.
     pub untranslated_only: bool,

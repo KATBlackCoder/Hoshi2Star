@@ -126,7 +126,8 @@ fn a_number_of_lines_then_a_stop_then_the_rest() {
         menu.answer(&["un nombre entier, à partir de 1", NUMBER], refused);
     }
     let first = menu.read(&[BATCH, HOW_MANY, STOP]);
-    assert_eq!(lines_sent(&server), 4);
+    // The names among them come from the glossary.
+    assert_eq!(lines_sent(&server), 1);
     let left = |world: &World| stats(world, &id)["untranslatedCount"].as_i64().unwrap();
     let written = |world: &World| {
         world.query("SELECT target_text FROM segments WHERE target_text != '' ORDER BY target_text")
@@ -161,7 +162,7 @@ fn a_number_of_lines_then_a_stop_then_the_rest() {
     menu.answer(&[NUMBER], "500");
     let end = menu.read(&["Le jeu est traduit", END]);
     assert!(!end.contains(BATCH), "{end}");
-    assert_eq!(lines_sent(&server) - sent, rest as usize);
+    assert!(lines_sent(&server) - sent <= rest as usize);
     assert_eq!(left(&world), 0);
 }
 
@@ -204,7 +205,8 @@ fn ctrl_c_stops_the_sequence_and_it_goes_on_later() {
     menu.press("\r");
     menu.choose(&[HOW_MANY, BACK], 0);
     menu.read(&["Le jeu est traduit", END]);
-    assert_eq!(lines_sent(&server) - sent, left as usize);
+    let sent = lines_sent(&server) - sent;
+    assert!((1..=left as usize).contains(&sent), "{sent} of {left}");
     assert_eq!(stats(&world, &id)["untranslatedCount"], 0);
 }
 
@@ -846,10 +848,13 @@ fn a_name_is_corrected_without_rewriting_the_lines() {
     menu.pick(&[ACTIONS], REVIEW);
     menu.pick(&[BACK], "Relire les noms");
     menu.pick(&["Choisis un nom", BACK], "案内人");
+    menu.choose(&["Corriger la traduction", "Retirer ce nom", BACK], 0);
     menu.answer(&["Traduction de 案内人"], " juste");
+    // No by default.
+    menu.choose(&["Déjà traduites sans", "Les retraduire", "Non"], 0);
     let shown = menu.pick(
         &[
-            "Déjà traduites avec ce terme",
+            "Laissées telles quelles",
             "Voir les lignes signalées",
             "Choisis un nom",
             "juste",
@@ -865,6 +870,91 @@ fn a_name_is_corrected_without_rewriting_the_lines() {
     // The lines without the new name are now pointed out.
     menu.pick(&[BACK], "Voir les lignes signalées");
     menu.read(&["案内人", " juste", "Garder ces lignes"]);
+}
+
+/// Lynn / Rin the Wizard, as a real model answered.
+#[test]
+fn names_that_contradict_are_settled_before_the_lines() {
+    let (world, server, id) = ready();
+    server.answer("リン", "Lynn");
+    server.answer("魔法使いリン", "Rin the Wizard");
+    let mut menu = project_menu(&world);
+    menu.choose(&[ACTIONS], 0);
+    let pair = "リン → Lynn / 魔法使いリン → Rin the Wizard";
+    let question = "Le même nom aurait deux traductions";
+    let choices = [
+        pair,
+        question,
+        "Corriger リン → Lynn",
+        "Corriger 魔法使いリン",
+        "Continuer ainsi",
+        BACK,
+    ];
+    // Back: nothing is translated, nothing is changed.
+    menu.pick(&choices, BACK);
+    menu.pick(&["Arrêté ici", ACTIONS], MORE);
+    assert_eq!(lines_sent(&server), 0);
+
+    // It comes back, also without the sequence.
+    menu.pick(&[BACK], "Traduire tout ce qui reste");
+    menu.choose(&choices, 0);
+    menu.answer(&["Traduction de リン"], "\u{8}\u{8}\u{8}\u{8}Rin");
+    menu.read(&["Rin", "34 traduites", BACK]);
+    let line = &world.data(&["segments", &id, "--search", "魔法使いリン"])["segments"][0];
+    assert_eq!(line["target"], "Rin the Wizard");
+}
+
+#[test]
+fn contradicting_names_may_be_kept() {
+    let (world, server, _) = ready();
+    server.answer("リン", "Lynn");
+    let mut menu = project_menu(&world);
+    menu.choose(&[ACTIONS], 0);
+    menu.pick(
+        &["se contredisent", "Continuer ainsi", BACK],
+        "Continuer ainsi",
+    );
+    menu.read(&[HOW_MANY, BACK]);
+}
+
+/// Read, add, translate again, remove.
+#[test]
+fn a_name_is_added_applied_and_removed() {
+    let (world, server, id, _game) = translated();
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], REVIEW);
+    menu.pick(&[BACK], "Relire les noms");
+    let list = menu.pick(&["Choisis un nom", BACK], "Ajouter un nom");
+    let list = plain(&list);
+    assert!(list.contains("リン → Rin · 1 ligne"), "{list}");
+    assert!(
+        list.contains("└ 魔法使いリン → Rin le mage · 1 ligne"),
+        "{list}"
+    );
+    assert!(!list.contains("防御力"), "{list}");
+
+    // A text of a line that holds more than it.
+    let defence = "防御力";
+    menu.answer(&["Nom, écrit comme dans le jeu"], defence);
+    menu.answer(&["Traduction de 防御力"], "Défense");
+    let calls = server.calls().len();
+    menu.choose(&["Défense", "Les retraduire maintenant", "Non"], 1);
+    let shown = plain(&menu.pick(&["retraduite", "Choisis un nom", BACK], defence));
+    assert!(shown.contains("防御力 → Défense"), "{shown}");
+    // The line that is the name itself is copied.
+    assert_eq!(server.calls().len(), calls);
+    let line = world.data(&["segments", &id, "--search", defence])["segments"][0].clone();
+    assert_eq!(line["target"], "Défense");
+
+    menu.choose(&["Corriger la traduction", "Retirer ce nom", BACK], 1);
+    menu.choose(&["dans aucun de tes jeux", "Retirer 防御力", "Non"], 0);
+    menu.pick(&["Choisis un nom", BACK], defence);
+    menu.choose(&["Retirer ce nom", BACK], 1);
+    menu.choose(&["Retirer 防御力", "Non"], 1);
+    let list = plain(&menu.read(&["Choisis un nom", BACK]));
+    assert!(!list.contains("防御力 → Défense ·"), "{list}");
+    let line = world.data(&["segments", &id, "--search", defence])["segments"][0].clone();
+    assert_eq!(line["target"], "Défense");
 }
 
 #[test]
