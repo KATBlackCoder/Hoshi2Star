@@ -1,8 +1,10 @@
 //! The lines of a project: list them, check them, correct them. Shared by the
 //! app and the terminal.
 
+use std::collections::HashMap;
+
 use serde::Deserialize;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 
 use crate::{
     core::{
@@ -40,29 +42,31 @@ pub struct SegmentFilter {
     pub status: Option<String>,
     /// Text found in the source or the translation.
     pub search: Option<String>,
+    /// Only the lines of this file, by its identifier.
+    pub file: Option<String>,
     /// Only these lines.
     pub ids: Option<Vec<String>>,
 }
 
-/// The lines of a project, file after file, in the order of the game.
-pub async fn list_project_segments(
-    pool: &SqlitePool,
-    project_id: &str,
-    filter: &SegmentFilter,
-    limit: i64,
-    offset: i64,
-) -> Result<SegmentSearchResult, sqlx::Error> {
-    let restrict = |query: &mut QueryBuilder<Sqlite>| -> Result<(), sqlx::Error> {
+impl SegmentFilter {
+    fn restrict(
+        &self,
+        query: &mut QueryBuilder<Sqlite>,
+        project_id: &str,
+    ) -> Result<(), sqlx::Error> {
         query
             .push(
                 " FROM segments s JOIN source_files sf ON s.source_file_id = sf.id \
                  WHERE sf.project_id = ",
             )
             .push_bind(project_id.to_string());
-        if let Some(status) = &filter.status {
+        if let Some(status) = &self.status {
             query.push(" AND s.status = ").push_bind(status.clone());
         }
-        if let Some(text) = &filter.search {
+        if let Some(file) = &self.file {
+            query.push(" AND sf.id = ").push_bind(file.clone());
+        }
+        if let Some(text) = &self.search {
             let pattern = containing(text);
             query
                 .push(" AND (s.source_text LIKE ")
@@ -71,31 +75,106 @@ pub async fn list_project_segments(
                 .push_bind(pattern)
                 .push(r" ESCAPE '\')");
         }
-        if let Some(ids) = &filter.ids {
-            // One bind however many lines: SQLite limits their number.
-            let ids =
-                serde_json::to_string(ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+        if let Some(ids) = &self.ids {
             query
                 .push(" AND s.id IN (SELECT value FROM json_each(")
-                .push_bind(ids)
+                .push_bind(json_list(ids)?)
                 .push("))");
         }
         Ok(())
-    };
+    }
+}
 
+/// One bind however many lines: SQLite limits their number.
+fn json_list(ids: &[String]) -> Result<String, sqlx::Error> {
+    serde_json::to_string(ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))
+}
+
+/// The order of the game: file after file. Every list and every number of a
+/// line follows it.
+const GAME_ORDER: &str = " ORDER BY sf.file_name, s.rowid";
+
+/// The lines of a project, in the order of the game.
+pub async fn list_project_segments(
+    pool: &SqlitePool,
+    project_id: &str,
+    filter: &SegmentFilter,
+    limit: i64,
+    offset: i64,
+) -> Result<SegmentSearchResult, sqlx::Error> {
     let mut count = QueryBuilder::new("SELECT COUNT(*)");
-    restrict(&mut count)?;
+    filter.restrict(&mut count, project_id)?;
     let total = count.build_query_scalar().fetch_one(pool).await?;
 
     let mut items = QueryBuilder::new("SELECT s.*, sf.file_name");
-    restrict(&mut items)?;
+    filter.restrict(&mut items, project_id)?;
     items
-        .push(" ORDER BY sf.file_name, s.rowid LIMIT ")
+        .push(GAME_ORDER)
+        .push(" LIMIT ")
         .push_bind(limit)
         .push(" OFFSET ")
         .push_bind(offset);
     let items = items.build_query_as().fetch_all(pool).await?;
     Ok(SegmentSearchResult { items, total })
+}
+
+/// The identifiers of the lines [`list_project_segments`] returns, without a
+/// limit and without their texts.
+pub async fn segment_ids(
+    pool: &SqlitePool,
+    project_id: &str,
+    filter: &SegmentFilter,
+) -> Result<Vec<String>, sqlx::Error> {
+    let mut query = QueryBuilder::new("SELECT s.id");
+    filter.restrict(&mut query, project_id)?;
+    query.push(GAME_ORDER);
+    query.build_query_scalar().fetch_all(pool).await
+}
+
+/// The number of each of these lines: its place in the whole game, from 1.
+pub async fn segment_numbers(
+    pool: &SqlitePool,
+    project_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, i64>, sqlx::Error> {
+    // Counted on an index alone: the texts of the project are not read.
+    let numbers: Vec<(String, i64)> = sqlx::query_as(
+        "WITH places AS MATERIALIZED (\
+             SELECT s.rowid AS line, ROW_NUMBER() OVER (ORDER BY sf.file_name, s.rowid) AS number \
+             FROM source_files sf JOIN segments s ON s.source_file_id = sf.id \
+             WHERE sf.project_id = ?) \
+         SELECT s.id, places.number FROM places JOIN segments s ON s.rowid = places.line \
+         WHERE places.line IN (SELECT rowid FROM segments \
+                               WHERE id IN (SELECT value FROM json_each(?)))",
+    )
+    .bind(project_id)
+    .bind(json_list(ids)?)
+    .fetch_all(pool)
+    .await?;
+    Ok(numbers.into_iter().collect())
+}
+
+/// A file of a project and how many lines it holds.
+#[derive(Debug, PartialEq, Eq, FromRow)]
+pub struct FileLines {
+    pub id: String,
+    pub file_name: String,
+    pub lines: i64,
+}
+
+/// The files of a project that hold lines, in the order of the game.
+pub async fn files_with_lines(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<Vec<FileLines>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT sf.id, sf.file_name, COUNT(*) AS lines \
+         FROM source_files sf JOIN segments s ON s.source_file_id = sf.id \
+         WHERE sf.project_id = ? GROUP BY sf.id ORDER BY sf.file_name, sf.id",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await
 }
 
 /// Testable core of `commands::qa::qa_check_segment` (no Tauri `State`). Best-effort:
@@ -1127,5 +1206,17 @@ mod tests {
             ["s0", "s1", "s2"]
         );
         assert_eq!(segment_place(&state.db, "other", "s1").await.unwrap(), None);
+
+        // The same numbers, whatever is asked for.
+        let ids = segment_ids(&state.db, "p", &SegmentFilter::default())
+            .await
+            .unwrap();
+        for (place, id) in ids.iter().enumerate() {
+            let asked = [id.clone(), "elsewhere".to_string()];
+            let numbers = segment_numbers(&state.db, "p", &asked).await.unwrap();
+            assert_eq!(numbers, HashMap::from([(id.clone(), place as i64 + 1)]));
+        }
+        let elsewhere = segment_numbers(&state.db, "other", &ids).await.unwrap();
+        assert!(elsewhere.is_empty());
     }
 }

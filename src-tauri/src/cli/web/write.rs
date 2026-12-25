@@ -10,14 +10,15 @@ use serde_json::{json, Value};
 
 use super::access::Session;
 use super::answer::{Answer, ApiError, Json, Path};
+use super::lines_per_page::{self, LinesPerPage};
 use super::position;
-use super::read::{line, unknown_segment, verdict};
+use super::read::{unknown_segment, verdict};
 use super::server::Site;
 use crate::cli::segments::edit_error;
 use crate::core::qa::QaResult;
 use crate::core::segments::{
-    check_segment_live, correct_segment_core, list_project_segments, segment_place,
-    undo_correction_core, EditRefusal, SegmentFilter, UndoRefusal,
+    check_segment_live, correct_segment_core, segment_place, undo_correction_core, EditRefusal,
+    SegmentFilter, UndoRefusal,
 };
 use crate::domain::types::Segment;
 
@@ -128,11 +129,9 @@ async fn answer(site: &Site, project_id: &str, segment: &Segment, qa: &QaResult)
         ids: Some(vec![segment.id.clone()]),
         ..SegmentFilter::default()
     };
-    let found = list_project_segments(&site.state.db, project_id, &filter, 1, 0)
-        .await
-        .map_err(|error| site.failed(error))?;
+    let (_, mut lines) = site.lines(project_id, &filter, 1, 0).await?;
     let translated = segment.status != "untranslated";
-    let mut line = found.items.first().map_or(Value::Null, line);
+    let mut line = lines.pop().unwrap_or(Value::Null);
     line["verdict"] = verdict(&site.context, translated, &qa.errors);
     Ok(Json(json!({ "line": line })))
 }
@@ -157,6 +156,19 @@ pub async fn position(
         return Err(unknown_segment(&site));
     }
     position::write(&site.state.data_dir, &project.id, &asked.segment_id)
+        .map_err(|error| site.failed(error))?;
+    Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Showing {
+    lines_per_page: LinesPerPage,
+}
+
+/// `PUT /api/lines-per-page`: for all the projects.
+pub async fn lines_per_page(State(site): State<Arc<Site>>, Json(asked): Json<Showing>) -> Answer {
+    lines_per_page::write(&site.state.data_dir, asked.lines_per_page)
         .map_err(|error| site.failed(error))?;
     Ok(Json(json!({})))
 }

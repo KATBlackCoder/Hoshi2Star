@@ -173,6 +173,7 @@ async fn serve(listener: TcpListener, router: Router, stopped: oneshot::Receiver
 fn router(site: Arc<Site>) -> Router {
     let project = Router::new()
         .route("/status", get(read::status))
+        .route("/files", get(read::files))
         .route("/segments", get(read::segments))
         .route("/check", get(read::check))
         .route("/position", put(write::position))
@@ -182,6 +183,7 @@ fn router(site: Arc<Site>) -> Router {
     // Everything here needs a key, even an address that leads nowhere.
     let with_a_key = Router::new()
         .route("/projects", get(read::projects))
+        .route("/lines-per-page", put(write::lines_per_page))
         .nest("/projects/{project}", project)
         .fallback(no_route)
         .method_not_allowed_fallback(no_route)
