@@ -1,0 +1,61 @@
+import { useTranslation } from "react-i18next";
+import { useNumber } from "./format";
+import type { Status } from "./types";
+
+/** `everything`: the action of the terminal, named as its menu names it. */
+export function ProgressScreen({
+  status,
+  everything,
+}: {
+  status: Status;
+  everything: string;
+}) {
+  const { t } = useTranslation();
+  const number = useNumber();
+  const { totalSegments: total, untranslatedCount } = status.stats;
+  const done = total - untranslatedCount;
+  const percent = total > 0 ? Math.floor((done * 100) / total) : 100;
+  const next = status.busy
+    ? "progress.wait"
+    : untranslatedCount > 0
+      ? "progress.translate"
+      : "progress.finish";
+  return (
+    <main className="min-h-0 flex-1 overflow-y-auto p-4">
+      <div className="mx-auto grid max-w-3xl gap-6">
+        <section className="grid gap-2">
+          <h1 className="text-lg font-semibold">{t("screens.progress")}</h1>
+          <div className="flex items-center gap-3">
+            <div
+              role="progressbar"
+              aria-label={t("screens.progress")}
+              aria-valuenow={percent}
+              className="h-3 flex-1 overflow-hidden rounded-full bg-muted"
+            >
+              <div
+                className="h-full bg-primary"
+                style={{ width: `${percent}%` }}
+              />
+            </div>
+            <span className="tabular-nums">{percent} %</span>
+          </div>
+          <p>
+            {t("progress.done", { done: number(done), total: number(total) })}
+          </p>
+          <p role="status" className="text-muted-foreground">
+            {status.run
+              ? t("runningCount", {
+                  done: number(status.run.done),
+                  total: number(status.run.total),
+                })
+              : t(status.busy ? "running" : "progress.idle")}
+          </p>
+        </section>
+        <section className="grid gap-2">
+          <h2 className="font-semibold">{t("progress.next")}</h2>
+          <p>{t(next, { action: everything })}</p>
+        </section>
+      </div>
+    </main>
+  );
+}

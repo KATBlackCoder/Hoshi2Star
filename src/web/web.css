@@ -14,5 +14,7 @@
 /* Fonts of the system: nothing to download, and Japanese is there already
    (WB-7). The names only choose a Japanese shape before a Chinese one. */
 @theme inline {
-    --font-sans: ui-sans-serif, system-ui, "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
+  --font-sans:
+    ui-sans-serif, system-ui, "Hiragino Sans", "Yu Gothic UI", "Meiryo",
+    "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
 }
