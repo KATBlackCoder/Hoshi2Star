@@ -3,6 +3,7 @@ import type { Line } from "./types";
 
 /** A text typed and not saved. */
 export interface Draft {
+  projectId: string;
   text: string;
   /** What the line held when the typing began: nothing else is replaced. */
   base: string;
@@ -25,12 +26,12 @@ export function useDrafts() {
       return next;
     });
   }, []);
-  const type = useCallback((line: Line, text: string) => {
+  const type = useCallback((projectId: string, line: Line, text: string) => {
     setAll((all) => {
       const next = new Map(all);
       const base = all.get(line.id)?.base ?? line.target;
       if (text === shown(line.target)) next.delete(line.id);
-      else next.set(line.id, { text, base });
+      else next.set(line.id, { projectId, text, base });
       return next;
     });
   }, []);
@@ -52,6 +53,9 @@ export function useDrafts() {
     () => ({
       get: (id: string) => all.get(id),
       count: all.size,
+      countOf: (projectId: string) =>
+        [...all.values()].filter((draft) => draft.projectId === projectId)
+          .length,
       type,
       drop,
       settle,

@@ -12,12 +12,13 @@ interface HeaderProps {
   projectId: string | null;
   screen: Screen;
   status: Status | undefined;
+  isExporting: boolean;
   go: (projectId: string | null, screen: Screen) => void;
 }
 
 /** The game shown, always named; then what happens in the terminal (WB-D14). */
 export function Header(props: HeaderProps) {
-  const { projects, projectId, screen, status, go } = props;
+  const { projects, projectId, screen, status, isExporting, go } = props;
   const { t } = useTranslation();
   const number = useNumber();
   const theme = useTheme(props.theme);
@@ -72,15 +73,17 @@ export function Header(props: HeaderProps) {
           {theme.dark ? <Sun /> : <Moon />}
         </Button>
       </div>
-      {status?.busy && !isProgress && (
+      {(status?.busy || isExporting) && !isProgress && (
         <div className="flex flex-wrap items-center gap-x-3 border-t bg-star/15 px-4 py-1 text-sm">
           <span role="status">
-            {status.run
-              ? t("runningCount", {
-                  done: number(status.run.done),
-                  total: number(status.run.total),
-                })
-              : t("running")}
+            {isExporting
+              ? t("export.banner")
+              : status?.run
+                ? t("runningCount", {
+                    done: number(status.run.done),
+                    total: number(status.run.total),
+                  })
+                : t("running")}
           </span>
           <Button variant="link" onClick={() => go(projectId, "progress")}>
             {t("seeProgress")}

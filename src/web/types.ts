@@ -7,7 +7,13 @@ export interface Session {
   language: "fr" | "en";
   theme: string;
   /** Actions of the terminal, named as its menu names them. */
-  names: { everything: string; correct: string; pointedOut: string };
+  names: {
+    everything: string;
+    correct: string;
+    pointedOut: string;
+    /** As on its button: without quotes. */
+    export: string;
+  };
   target: { projectId: string | null; screen: Screen };
 }
 
@@ -33,11 +39,27 @@ export interface Status {
   stats: Stats;
   busy: boolean;
   run: { done: number; total: number } | null;
+  /** The one the page asked for last: under way, or how it ended. */
+  export:
+    | { running: true; answer: null }
+    | { running: false; answer: Exported | Refused }
+    | null;
   /** The game "Do everything" waits on, in the terminal. */
   waiting: { projectId: string; title: string } | null;
   position: { segmentId: string; offset: number } | null;
   /** The choice of the user, for every game. */
   linesPerPage: number;
+}
+
+export interface Exported {
+  zipPath: string;
+  /** Same content as the zip it replaced. */
+  unchanged: boolean;
+  warnings: string[];
+}
+
+export interface Refused {
+  error: { code: string; message: string; details?: { target?: string } };
 }
 
 export interface Verdict {
