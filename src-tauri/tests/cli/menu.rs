@@ -1159,3 +1159,40 @@ fn another_games_folder_is_chosen_in_the_settings() {
     assert_eq!(after, before);
     assert!(folder.join("Deux/www/data").is_dir());
 }
+
+#[test]
+fn the_rests_are_chosen_in_the_settings() {
+    let (world, _server, _id) = ready();
+    let rests = || {
+        let kept: Value = serde_json::from_str(&settings(&world)).unwrap();
+        [kept["rest_every_mins"].clone(), kept["rest_mins"].clone()]
+    };
+    // Set elsewhere: shown as it is, and kept as long as nothing is chosen.
+    world.data(&["config", "set", "rest_every_mins", "45", "rest_mins", "7"]);
+    let before = settings(&world);
+    let mut menu = Terminal::menu(&world);
+    let current = |menu: &mut Terminal, now: &str| {
+        menu.pick(&["Que changer ?", "Ne rien changer"], "Les pauses");
+        menu.read(&[now, "Quelles pauses ?", "Ne rien changer"]);
+    };
+    let list = ["Quel projet ?", "Quitter"];
+    menu.pick(&list, "Réglages");
+    current(&mut menu, "Réglage actuel : 7 min toutes les 45 min.");
+    menu.press("\r");
+    menu.pick(&list, "Réglages");
+    current(&mut menu, "Réglage actuel : 7 min toutes les 45 min.");
+    menu.press("\u{1b}");
+    menu.pick(&list, "Réglages");
+    assert_eq!(settings(&world), before);
+
+    // Read again by the commands and the app, under the same keys.
+    let mut change = |now: &str, choice: &str, kept: [u64; 2]| {
+        menu.pick(&["Que changer ?", "Ne rien changer"], "Les pauses");
+        menu.pick(&[now, "Quelles pauses ?", "Ne rien changer"], choice);
+        menu.pick(&["Réglages enregistrés", list[0], list[1]], "Réglages");
+        assert_eq!(rests(), kept.map(Value::from));
+    };
+    change("7 min toutes les 45 min", "Doux", [10, 5]);
+    change("actuel : Doux", "Sans pause", [20, 0]);
+    change("actuel : Sans pause", "Normal", [20, 3]);
+}

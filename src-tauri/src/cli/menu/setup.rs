@@ -26,8 +26,20 @@ enum Line<'a> {
     Leave,
 }
 
+/// The rests offered: minutes of work, then minutes of rest.
+const RESTS: [(u64, u64); 3] = [(20, 3), (10, 5), (20, 0)];
+
+/// Which of [`RESTS`] the settings hold, if none was set by hand.
+fn known_rest(settings: &Settings) -> Option<usize> {
+    let (every, rest) = (settings.rest_every_mins, settings.rest_mins);
+    RESTS
+        .iter()
+        .position(|known| *known == (every, rest) || (known.1 == 0 && rest == 0))
+}
+
 impl Menu<'_> {
-    /// Show the settings, then change the server or the games folder.
+    /// Show the settings, then change the server, the games folder or the
+    /// rests.
     pub(super) fn settings(&self) -> Result<u8, dialoguer::Error> {
         let code = self.print(self.command(&["config"]));
         if code != exit::OK {
@@ -37,12 +49,14 @@ impl Menu<'_> {
         let lines = [
             lang.tr("Le serveur et son modèle", "The server and its model"),
             lang.tr("Le dossier des jeux", "The games folder"),
+            lang.tr("Les pauses", "The rests"),
             lang.tr("Ne rien changer", "Change nothing"),
         ];
         let prompt = lang.tr("Que changer ?", "What to change?");
         match self.choose(prompt, &lines, 0)? {
             Some(0) => {}
             Some(1) => return self.change_games_folder(),
+            Some(2) => return self.change_rests(),
             _ => return Ok(exit::OK),
         }
         let done = self.change_server()?;
@@ -56,6 +70,74 @@ impl Menu<'_> {
             );
         }
         Ok(done.err().unwrap_or(exit::OK))
+    }
+
+    /// Choose how often a translation rests. Values set elsewhere are shown,
+    /// and kept unless another choice is made.
+    fn change_rests(&self) -> Result<u8, dialoguer::Error> {
+        let lang = self.lang();
+        let settings = match self.context.settings() {
+            Ok(settings) => settings,
+            Err(error) => {
+                say_error(self, &error);
+                return Ok(error.exit);
+            }
+        };
+        self.say_line(
+            Mark::Plain,
+            lang.tr(
+                "Une longue traduction chauffe la machine : le programme s'arrête de temps en \
+                 temps, puis repart tout seul.",
+                "A long translation heats the computer: the program stops now and then, and goes \
+                 on by itself.",
+            ),
+        );
+        let current = known_rest(&settings);
+        let names = [
+            lang.tr("Normal", "Normal"),
+            lang.tr("Doux", "Gentle"),
+            lang.tr("Sans pause", "No rest"),
+        ];
+        let mut lines: Vec<String> = names
+            .into_iter()
+            .zip(RESTS)
+            .map(|(name, (every, rest))| match rest {
+                0 => lang.tr(
+                    format!("{name} (pour un serveur loué)"),
+                    format!("{name} (for a rented server)"),
+                ),
+                _ => lang.tr(
+                    format!("{name} ({rest} min toutes les {every} min)"),
+                    format!("{name} ({rest} min every {every} min)"),
+                ),
+            })
+            .collect();
+        let now = current.map_or_else(
+            || {
+                let (every, rest) = (settings.rest_every_mins, settings.rest_mins);
+                lang.tr(
+                    format!("{rest} min toutes les {every} min"),
+                    format!("{rest} min every {every} min"),
+                )
+            },
+            |current| lines[current].clone(),
+        );
+        self.say_line(
+            Mark::Plain,
+            lang.tr(
+                format!("Réglage actuel : {now}."),
+                format!("Current setting: {now}."),
+            ),
+        );
+        lines.push(lang.tr("Ne rien changer", "Change nothing"));
+        let prompt = lang.tr("Quelles pauses ?", "Which rests?");
+        let chosen = self.choose(prompt, &lines, current.unwrap_or(RESTS.len()))?;
+        let Some((every, rest)) = chosen.and_then(|chosen| RESTS.get(chosen)) else {
+            return Ok(exit::OK);
+        };
+        let (every, rest) = (every.to_string(), rest.to_string());
+        let pairs = ["rest_every_mins", &every, "rest_mins", &rest];
+        Ok(self.print(self.command(&[&["config", "set", "--"], &pairs[..]].concat())))
     }
 
     /// Before the first game: lead to a server that can translate, unless the

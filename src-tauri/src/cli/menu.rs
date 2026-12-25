@@ -427,8 +427,8 @@ impl Menu<'_> {
                 .collect();
             lines.push(lang.tr("Ouvrir un jeu…", "Open a game…"));
             lines.push(lang.tr(
-                "Réglages (serveur, modèle, dossier des jeux)",
-                "Settings (server, model, games folder)",
+                "Réglages (serveur, modèle, dossier des jeux, pauses)",
+                "Settings (server, model, games folder, rests)",
             ));
             // Nothing to read before the first game.
             let web = !projects.is_empty();

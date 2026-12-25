@@ -406,9 +406,17 @@ impl Reporter {
     }
 
     fn cooling(&self, remaining_secs: u64) {
-        let first = self.progress().resting.replace(remaining_secs).is_none();
-        self.status
-            .update(|status| status.state = RunState::Cooling);
+        // The last second said is 0: the work goes on.
+        let resting = (remaining_secs > 0).then_some(remaining_secs);
+        let first = resting.is_some() && self.progress().resting.is_none();
+        self.progress().resting = resting;
+        self.status.update(|status| {
+            status.state = if resting.is_some() {
+                RunState::Cooling
+            } else {
+                RunState::Running
+            };
+        });
         if self.meter.is_drawn() {
             self.show();
         } else if first {
