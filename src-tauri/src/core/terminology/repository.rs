@@ -198,12 +198,16 @@ fn push_common_filters<'args>(
     }
 }
 
-pub async fn list(
-    db: impl Acquire<'_, Database = Sqlite>,
+pub async fn list(pool: &SqlitePool, query: &TerminologyQuery) -> Result<PaginatedTerminology> {
+    list_in(&mut *pool.acquire().await?, query).await
+}
+
+/// [`list`], as a part of a transaction.
+pub async fn list_in(
+    db: &mut SqliteConnection,
     query: &TerminologyQuery,
 ) -> Result<PaginatedTerminology> {
     validate_query(query)?;
-    let mut db = db.acquire().await?;
 
     let mut count_builder =
         QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM terminology_entries entry");
@@ -215,7 +219,7 @@ pub async fn list(
         .await?;
 
     let offset = query.page * query.page_size;
-    let items = entries(&mut db, query, query.page_size, offset).await?;
+    let items = entries(db, query, query.page_size, offset).await?;
 
     Ok(PaginatedTerminology {
         items,
@@ -227,11 +231,11 @@ pub async fn list(
 
 /// Every entry a query finds, in the order of [`list`], whatever its page.
 pub async fn list_all(
-    db: impl Acquire<'_, Database = Sqlite>,
+    pool: &SqlitePool,
     query: &TerminologyQuery,
 ) -> Result<Vec<TerminologyEntryView>> {
     validate_query(query)?;
-    let mut db = db.acquire().await?;
+    let mut db = pool.acquire().await?;
     // For SQLite, a negative limit is none.
     entries(&mut db, query, -1, 0).await
 }
@@ -519,10 +523,17 @@ pub async fn create_entry(
 }
 
 pub async fn update_entry(
-    db: impl Acquire<'_, Database = Sqlite>,
+    pool: &SqlitePool,
     input: &UpdateTermInput,
 ) -> Result<TerminologyEntryView> {
-    let mut db = db.acquire().await?;
+    update_entry_in(&mut *pool.acquire().await?, input).await
+}
+
+/// [`update_entry`], as a part of a transaction.
+pub async fn update_entry_in(
+    db: &mut SqliteConnection,
+    input: &UpdateTermInput,
+) -> Result<TerminologyEntryView> {
     let source_language: String =
         sqlx::query_scalar("SELECT source_language FROM terminology_entries WHERE id = ?")
             .bind(&input.id)
@@ -635,7 +646,15 @@ pub async fn delete_entries(pool: &SqlitePool, entry_ids: &[String]) -> Result<u
 }
 
 pub async fn upsert_translation(
-    db: impl Acquire<'_, Database = Sqlite>,
+    pool: &SqlitePool,
+    input: &UpsertTranslationInput,
+) -> Result<TerminologyTranslationView> {
+    upsert_translation_in(&mut *pool.acquire().await?, input).await
+}
+
+/// [`upsert_translation`], as a part of a transaction.
+pub async fn upsert_translation_in(
+    db: &mut SqliteConnection,
     input: &UpsertTranslationInput,
 ) -> Result<TerminologyTranslationView> {
     let target_language = normalize_language(&input.target_language)?;
@@ -967,12 +986,27 @@ pub async fn find_entry_id(
 
 /// One entry, as [`list`] shows it for this project and language.
 pub async fn view_entry(
-    db: impl Acquire<'_, Database = Sqlite>,
+    pool: &SqlitePool,
     entry_id: &str,
     target_language: &str,
     project_id: &str,
 ) -> Result<TerminologyEntryView> {
-    let mut db = db.acquire().await?;
+    view_entry_in(
+        &mut *pool.acquire().await?,
+        entry_id,
+        target_language,
+        project_id,
+    )
+    .await
+}
+
+/// [`view_entry`], as a part of a transaction.
+pub async fn view_entry_in(
+    db: &mut SqliteConnection,
+    entry_id: &str,
+    target_language: &str,
+    project_id: &str,
+) -> Result<TerminologyEntryView> {
     let found: Option<(String, String)> = sqlx::query_as(
         "SELECT source_language, canonical_text FROM terminology_entries WHERE id = ?",
     )
@@ -995,7 +1029,7 @@ pub async fn view_entry(
         query.project_id = project_id;
         query.page = 0;
         loop {
-            let page = list(&mut *db, &query).await?;
+            let page = list_in(&mut *db, &query).await?;
             let last = page.items.len() < MAX_PAGE_SIZE as usize;
             if let Some(entry) = page.items.into_iter().find(|entry| entry.id == entry_id) {
                 return Ok(entry);

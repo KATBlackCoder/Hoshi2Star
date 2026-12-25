@@ -1,7 +1,7 @@
 //! `glossary`: the names and words the model must translate the same way
 //! everywhere (CL-D7). A term acts as soon as it has a translation.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use crate::commands::terminology::{
     TranslateTerminologyCommandInput, TranslateTermsError,
 };
 use crate::core::terminology::names::{self, Name};
-use crate::core::terminology::renamed::outdated_lines;
+use crate::core::terminology::renamed::{outdated_lines, Outdated};
 use crate::core::terminology::repository;
 use crate::core::terminology::save::{save_term_core, TermChange};
 use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
@@ -504,6 +504,30 @@ async fn save(
         ));
     }
     Ok(outcome.next(format!("glossary list {}", short(project))))
+}
+
+/// For each of these entries, the lines translated without its name.
+pub async fn outdated_of(
+    context: &Context,
+    state: &AppState,
+    project_id: &str,
+    entries: Vec<String>,
+) -> Result<Vec<(String, Outdated)>, CliError> {
+    let mut found = Vec::new();
+    for entry in entries {
+        let outdated = outdated_lines(&state.db, project_id, &entry)
+            .await
+            .map_err(|error| term_error(context, error))?;
+        found.push((entry, outdated));
+    }
+    Ok(found)
+}
+
+/// How many different lines, one of them having several names.
+pub fn lines_to_redo(outdated: &[(String, Outdated)]) -> usize {
+    let lines = outdated.iter().flat_map(|(_, outdated)| &outdated.lines);
+    let ids: HashSet<&str> = lines.map(|line| line.id.as_str()).collect();
+    ids.len()
 }
 
 /// The entry of a term that must exist.

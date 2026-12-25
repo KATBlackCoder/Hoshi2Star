@@ -31,6 +31,9 @@ pub enum TerminologyError {
     /// Worth trying again with fewer terms.
     #[error("the gateway cut the request after its time limit (HTTP 524)")]
     GatewayTimeout,
+    /// Not what was shown to the person who changes it: here is what it is now.
+    #[error("terminology entry changed in the meantime: {}", .0.id)]
+    Changed(Box<types::TerminologyEntryView>),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }

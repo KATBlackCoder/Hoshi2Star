@@ -86,6 +86,7 @@ impl Menu<'_> {
         let _waiting = self.link.wait_for(Waiting {
             project_id: id.to_string(),
             title: title.unwrap_or_default(),
+            screen: Screen::ToCorrect,
         });
         let target = Target {
             project_id: Some(id.to_string()),

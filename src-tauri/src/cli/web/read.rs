@@ -146,10 +146,13 @@ pub async fn status(State(site): State<Arc<Site>>, Path(id): Path<String>) -> An
     let run = run_status::read(&site.state.data_dir, &project.id)
         .filter(|run| busy && run.state == RunState::Running)
         .map(|run| json!({ "done": run.done, "total": run.total }));
-    let waiting = site
-        .link
-        .waiting()
-        .map(|waiting| json!({ "projectId": waiting.project_id, "title": waiting.title }));
+    let waiting = site.link.waiting().map(|waiting| {
+        json!({
+            "projectId": waiting.project_id,
+            "title": waiting.title,
+            "screen": waiting.screen,
+        })
+    });
     let mut place = Value::Null;
     if let Some(segment) = position::read(&site.state.data_dir, &project.id) {
         let offset = segment_place(&site.state.db, &project.id, &segment)
