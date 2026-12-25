@@ -5,7 +5,7 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 | Quoi | État |
 |---|---|
 | **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) fusionné (PR #55), à essayer ; lot 2 (Noms, WB-9) fusionné (PR #56), à essayer ; lot 3 (à chacun son rôle, WB-14 à WB-17) non démarré ; remplace CL-11 et CL-12 |
-| **Plan GJ — gros jeux et pauses** (plus bas) | Demandé, à coder dans le cloud, avant le lot 3 du plan WB |
+| **Plan GJ — gros jeux et pauses** (plus bas) | Codé dans le cloud (`claude/relaxed-bohr-io4l63`), à relire, puis lot 3 du plan WB |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |
@@ -15,14 +15,17 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 **Idée de l'utilisateur :** « traduire une certaine quantité, prendre une pause, puis continuer ainsi de suite », pour tenir même au-delà de 100 000 lignes.
 Constat, lu dans le code : la traduction le fait déjà (lots enregistrés un par un, pause de 3 min toutes les 20 min, `CooldownState`). Le contrôle avant l'export, non.
 
-- [ ] **GJ-1. Contrôler par paquets.** `core/terminology/resolver.rs` (`project_for_segments`, `load_variants`, et la requête des indices) passe un paramètre SQL par ligne ou par terme ; SQLite en
+- [x] **GJ-1. Contrôler par paquets.** `core/terminology/resolver.rs` (`project_for_segments`, `load_variants`, et la requête des indices) passe un paramètre SQL par ligne ou par terme ; SQLite en
       accepte 32 766. `qa`, l'export et « À corriger » échouent alors avec `too many SQL variables`. Vérifier toutes les autres listes `IN (…)` (`core/tm.rs`, `core/terminology/renamed.rs`,
       `commands/translate.rs`…). Même résultat qu'avant sur un petit jeu. Aucune pause : le contrôle prend quelques secondes. Essai avec 100 000 lignes, du contrôle jusqu'au zip.
-- [ ] **GJ-2. Ligne corrigée pendant un export lancé ailleurs.** `core/segments.rs::update_segments_core` accepte une ligne déjà traduite quand le projet est occupé : corrigée après le contrôle de
+- [x] **GJ-2. Ligne corrigée pendant un export lancé ailleurs.** `core/segments.rs::update_segments_core` accepte une ligne déjà traduite quand le projet est occupé : corrigée après le contrôle de
       l'export, elle peut entrer dans le zip sans être contrôlée. À reproduire par un test d'abord. Corriger une ligne pendant une traduction reste permis (CL-D9).
-- [ ] **GJ-3. La pause dans le menu.** « Réglages » : Normal (3 min toutes les 20 min, comme maintenant), Doux (5 min toutes les 10 min), Sans pause (serveur loué). Mêmes réglages
+- [x] **GJ-3. La pause dans le menu.** « Réglages » : Normal (3 min toutes les 20 min, comme maintenant), Doux (5 min toutes les 10 min), Sans pause (serveur loué). Mêmes réglages
       `rest_every_mins` et `rest_mins` que l'app et les commandes ; une valeur différente, choisie ailleurs, est montrée telle quelle et gardée. La pause reste comptée en temps, pas en
       lignes : la machine chauffe selon la durée.
+
+Codé le 2026-12-25 dans le cloud, à relire ; mesures et écarts : `docs/journal/2026-12-25-gj-gros-jeux-pauses.md`. Noté, pas corrigé (demande un index, donc une migration) :
+à 100 000 lignes, le programme ajoute environ 50 ms par ligne traduite (`llm/pipeline.rs` : réparation des noms identiques, et recherche du même nom ailleurs, relisent tout le jeu).
 
 ## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`) et essayée dans l'app le même jour ; phase 2 (CLI, CL-4 à CL-9) relue et fusionnée le 2026-12-24 (PR #46, `6ce42a5`), pas encore essayée sur un vrai jeu ; prochaine étape : CL-10
 

@@ -214,7 +214,10 @@ read -rs HOSHI2STAR_API_KEY && export HOSHI2STAR_API_KEY
 ```
 
 - `batch_size` : lignes par requête, dans la limite du profil (`eco` 8, `balanced` 20, `fast` 100).
-- `rest_every_mins`, `rest_mins` : pauses pour ménager la machine. `--rest 0` les supprime, par exemple sur un pod loué.
+- `rest_every_mins`, `rest_mins` : pauses pour ménager la machine, comptées en temps et non en lignes. `--rest 0` les supprime, par exemple
+  sur un pod loué. Dans le menu : « Réglages », « Les pauses » : Normal (3 min toutes les 20 min), Doux (5 min toutes les 10 min) ou Sans pause.
+  Une valeur réglée ailleurs y est montrée telle quelle, et gardée tant que tu ne choisis rien d'autre.
+- Pendant une pause, l'avancement montre « Pause : encore 2 min ». Ctrl+C l'interrompt tout de suite.
 - Pour `glossary translate`, c'est aussi le nombre de termes par requête (50 au plus avec `fast`).
 - Le proxy d'un pod RunPod coupe une requête après 100 s (erreur 524). Le lot, de lignes ou de termes, est alors coupé en
   deux et les suivants gardent la taille qui passe. Une ligne ou un terme coupé même seul est compté en échec, et la commande
@@ -230,6 +233,8 @@ read -rs HOSHI2STAR_API_KEY && export HOSHI2STAR_API_KEY
 - Relancer `translate` reprend ce qui manque, même après un plantage.
 - Un projet en cours de traduction est verrouillé, pour l'app aussi : une seule opération à la fois. Une ligne déjà traduite
   peut être corrigée ; une ligne en attente est refusée.
+- Pendant un export, lancé ici, dans la page ou dans l'app, aucune ligne n'est corrigée (`export_running`, code 6) : elle entrerait dans le zip sans
+  avoir été contrôlée. Ta saisie est gardée : enregistre-la après la fin de l'export.
 - Pour un run long, garde un terminal ouvert, ou écris la sortie dans un fichier :
 
 ```bash
@@ -265,8 +270,8 @@ doublée d'un signe : `✓` réussi, `!` à revoir, `✗` erreur.
 
 ## Limites
 
-- Au-delà d'environ 32 000 lignes, le contrôle échoue (`too many SQL variables`), donc aussi `qa`, l'export et « À corriger » dans la page. Défaut
-  connu, noté dans `tasks/todo.md`.
+- Très gros jeu (100 000 lignes, essai avec un jeu fabriqué) : le contrôle prend 30 à 45 s, donc aussi l'export et la première ouverture de
+  « À corriger » dans la page.
 - La langue interne d'un jeu MV/MZ (`locale`) n'est pas changée : l'export avertit. Celui de l'app peut le faire.
 - Wolf RPG : `glossary scan` ne trouve que les noms des personnages qui parlent.
 - Archiver un terme agit sur tous les projets. Un nouveau scan peut le remettre si des lignes ont changé.

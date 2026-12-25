@@ -145,7 +145,7 @@ des termes.
 | `text_fit/` | **Mise en page commune** (ADR-009) : trait `TextBox` et échelle unique `fit()` (`fit.rs`), réglages et choix de l'adaptateur `engine_fit()` (`settings.rs`), polices (`font.rs`), coupure des lignes (`wrap.rs`), jetons (`token.rs`), fenêtre mesurée (`measured.rs`), scan (`scan.rs`). Seul `engine_fit()` lit le moteur. |
 | `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). `names.rs` : ordre de la liste courte (`names_only`, dans `repository.rs`), noms liés, contradictions. `renamed.rs` : lignes à retraduire après un changement de nom, sans celles d'une personne. `save.rs` : ajouter, corriger ou retirer un terme comme une personne le donne, en une transaction ; les formes de la page refusent d'écraser une traduction qu'elle ne montrait pas. |
 | `originals.rs` | Instantané d'origine des fichiers MV/MZ (le format est dans `engines/mv_mz/originals.rs`). |
-| `project_lock.rs` | Verrou par projet entre opérations et entre programmes (`<data_dir>/locks/`, libéré par le système si le programme plante) : `ProjectLock::acquire` pour opérer, `for_edit` pour écrire une ligne ; `WolfUnpackLock` pour le déchiffrement Wolf. |
+| `project_lock.rs` | Verrou par projet entre opérations et entre programmes (`<data_dir>/locks/`, libéré par le système si le programme plante) : `ProjectLock::acquire` pour opérer, `for_edit` pour écrire une ligne ; `for_export` garde les lignes telles quelles du contrôle au zip, `against_export` pour les corriger ; `WolfUnpackLock` pour le déchiffrement Wolf. |
 | `run_status.rs` | État du dernier run d'un projet, dans un fichier que tout programme peut lire. |
 | `settings.rs` | `settings.json` côté Rust, pour le terminal : lecture, contrôle et écriture sans perdre les clés inconnues. |
 | `manifest.rs` | `.hoshi2star.json` à la racine du jeu : réouverture sans réextraction. |
@@ -263,6 +263,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Nouveau dialogue global | Composant dans `src/components/`, état dans un petit store (`stores/textFit` comme modèle), monté dans `AppDialogs.tsx`. |
 | Texte d'interface | Même clé dans `src/locales/fr.json` et `en.json`. |
 | Opération qui remplace ou traduit les segments d'un projet | Prendre `ProjectLock::acquire` au début, une seule fois par opération, et le relâcher avant d'annoncer la fin. |
+| Requête sur une liste d'identifiants sans limite connue | `IN (SELECT value FROM json_each(?))` avec `db::json_list` : SQLite accepte 32 766 paramètres au plus. Donner aussi `project_id`, pour que l'index serve. |
 | Nouveau réglage | `AppSettings`, `DEFAULT_SETTINGS` et `STORE_KEYS` dans `src/stores/settings.ts` : lecture et enregistrement en découlent. |
 | Nouvelle tâche qui appelle le LLM depuis l'interface | Prendre le serveur par `freshProviderConfig()` (`src/stores/settings.ts`) juste avant de lancer : un autre programme a pu le changer. |
 | Action utilisée par deux interfaces (app, terminal, page) | Dans `core/`, avec ses tests ; la commande Tauri et `cli/` l'appellent. |
