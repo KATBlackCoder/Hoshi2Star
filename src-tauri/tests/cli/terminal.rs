@@ -12,6 +12,24 @@ pub const PATIENCE: Duration = Duration::from_secs(20);
 const PROMPT: Duration = Duration::from_secs(5);
 
 const DOWN: &str = "\u{1b}[B";
+const UP: &str = "\u{1b}[A";
+
+/// Without the colours and the moves of the cursor.
+pub fn plain(text: &str) -> String {
+    let mut plain = String::new();
+    let mut characters = text.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '\u{1b}' => {
+                characters.next();
+                characters.by_ref().find(char::is_ascii_alphabetic);
+            }
+            '\r' => {}
+            other => plain.push(other),
+        }
+    }
+    plain
+}
 
 /// The menu, its keyboard and what it has shown since the last answer.
 pub struct Terminal {
@@ -34,6 +52,7 @@ impl Terminal {
             .args(["-q", "-e", "-c", &program, "/dev/null"])
             .current_dir(world.path())
             .env("TERM", "xterm")
+            .env("DISPLAY", ":99")
             .env("SHELL", "/bin/sh")
             .env("HOME", world.path())
             .env("NO_PROXY", "127.0.0.1,localhost")
@@ -108,6 +127,40 @@ impl Terminal {
     pub fn choose(&mut self, texts: &[&str], down: usize) -> String {
         let shown = self.read(texts);
         self.press(&format!("{}\r", DOWN.repeat(down)));
+        shown
+    }
+
+    /// Wait for a list, then choose the line that starts with `label`,
+    /// wherever it is.
+    pub fn pick(&mut self, texts: &[&str], label: &str) -> String {
+        let shown = self.read(texts);
+        let lines: Vec<String> = plain(&shown).lines().map(str::to_string).collect();
+        let is_active = |line: &String| line.starts_with(['❯', '>']);
+        let active = lines.iter().rposition(is_active).expect("no list");
+        // The last list: its lines are around the active one.
+        let place = lines
+            .iter()
+            .rposition(|line| line.trim_start_matches(['❯', '>', ' ']).starts_with(label));
+        let place = place.unwrap_or_else(|| panic!("no line {label}: {lines:?}"));
+        let keys = if place >= active {
+            DOWN.repeat(place - active)
+        } else {
+            UP.repeat(active - place)
+        };
+        if !keys.is_empty() {
+            self.press(&keys);
+            // Each move draws the list again: were it left for the next read,
+            // it would be taken for the list that comes after the command.
+            let rest = lines[place..].join("\n").replace(['❯', '>'], " ");
+            let rest = rest.trim();
+            wait_until("the line is chosen", || {
+                let screen = plain(&self.screen.lock().unwrap());
+                let drawn = |mark| screen.contains(&format!("{mark} {rest}"));
+                drawn('❯') || drawn('>')
+            });
+            self.screen.lock().unwrap().clear();
+        }
+        self.press("\r");
         shown
     }
 

@@ -13,6 +13,11 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - Without a command, its menu translates a whole game with nothing to type: open a game with its languages, then "Do everything" looks for the names, translates them, asks how many lines to translate (all of them, or a number, whose lines are shown before it asks again), checks and builds the zip. It can be stopped and goes on from there; it stops before the zip when something is left to correct.
   - The games to translate can be kept in one folder, `Hoshi2Star/Jeux` in your home by default, created only if you accept: "Open a game" lists what it holds, with the engine and the games already open. It can be changed in "Settings"; a path can still be typed. Games are never moved, copied or deleted.
   - The lines that block the export are shown with the reason in plain words, and can be corrected in the menu, starting from the current text. The check is done again after each one.
+  - The menu ends a finished game with a separate block (lines, path of the zip, what to do with it) and a question: open the folder of the zip, go back, or quit. It says so when nothing has changed since the last zip.
+  - The lines that are only pointed out can be read, kept or corrected in the menu, and the translation of a name can be changed there.
+  - A project can be removed from the menu after a confirmation that says what is lost and what is kept. A project whose game folder is gone is marked in `list`, `status` and the menu, and never removed on its own.
+  - The menu of a game has two levels: the usual entries first, the others behind "Read and correct…" and "More options…".
+  - `qa` counts the lines of each error, not the errors; `--json` gives both (`linesByType`, `errorsByType`).
   - On the first launch, or when the server or its model is missing, the menu explains how to install or start Ollama, offers to download a model with a progress bar, or lets you choose another server. It never installs Ollama itself.
   - The export is refused while a line is untranslated or has a critical QA error.
   - The API key is read from `HOSHI2STAR_API_KEY` only, and is never written or shown.

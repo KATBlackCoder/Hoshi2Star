@@ -69,9 +69,12 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `output.rs`, `progress.rs` | `Outcome` et `CliError`, affichés en texte ou en JSON ; couleurs, tableaux, clé masquée ; barre d'un run. |
 | `projects.rs`, `segments.rs`, `options.rs`, `glossary.rs`, `server.rs`, `quality.rs` | Une famille de commandes chacun. |
 | `run.rs` | `translate` : reçoit les `RunEvents`, tient l'état du run et l'affichage. |
-| `menu.rs` | Menu sans argument, dans un terminal : questions (langues, nombre de lignes) ; il construit des lignes de commande, sauf pour les corrections. |
+| `menu.rs` | Menu sans argument, dans un terminal : questions (langues, nombre de lignes) ; il construit des lignes de commande, sauf pour les corrections et le retrait d'un projet. |
 | `menu/games.rs`, `games.rs` | « Ouvrir un jeu… » et choix du dossier des jeux ; recherche des jeux de ce dossier, en lecture seule. |
-| `menu/correct.rs`, `reasons.rs` | « Corriger les lignes bloquées », par le code de `set` et la liste de l'export ; erreurs QA en mots simples, pour le menu seul. |
+| `entries.rs` | Entrées du menu d'un jeu, sur deux niveaux. Les messages y prennent leur nom : ils ne peuvent pas en citer une absente. |
+| `menu/ending.rs` | Fin d'un export : résumé, puis question ; ouverture du dossier dans le gestionnaire de fichiers. |
+| `menu/names.rs`, `menu/project.rs` | Relire et corriger les noms (`glossary edit`) ; dossier introuvable et retrait d'un projet (`delete_project_core`). |
+| `menu/correct.rs`, `reasons.rs` | Lignes bloquées ou signalées, par le code de `set` et la liste de l'export ; erreurs QA en mots simples, pour le menu seul. |
 | `menu/setup.rs` | Serveur et modèle choisis dans le menu : premier lancement, « Réglages », « Tout faire ». |
 | `ollama.rs` | Ollama dans le menu : trouvé ou non, comment l'installer ou le démarrer, téléchargement d'un modèle avec sa barre. |
 | `guided.rs` | « Tout faire » du menu : ordre des commandes d'un jeu entier, décidé sur les données qu'elles rendent. Sans question ni terminal (trait `Steps`). |

@@ -151,6 +151,7 @@ async fn evaluate_project(
     let mut ok_count = 0_i64;
     let mut critical_count = 0_i64;
     let mut errors_by_type = std::collections::HashMap::<String, usize>::new();
+    let mut lines_by_type = std::collections::HashMap::<String, usize>::new();
     let mut terminology_by_entry = std::collections::HashMap::<String, QaTerminologyIssue>::new();
     let mut updates = Vec::with_capacity(total_checked);
     for (index, row) in rows.into_iter().enumerate() {
@@ -212,6 +213,11 @@ async fn evaluate_project(
         if result.score == 100 {
             ok_count += 1;
         }
+        let types: std::collections::HashSet<&str> =
+            result.errors.iter().map(QaError::type_key).collect();
+        for kind in types {
+            *lines_by_type.entry(kind.to_string()).or_default() += 1;
+        }
         for error in &result.errors {
             *errors_by_type
                 .entry(error.type_key().to_string())
@@ -270,6 +276,7 @@ async fn evaluate_project(
             error_count: details.len() as i64,
             critical_count,
             errors_by_type,
+            lines_by_type,
             terminology_issues,
         },
         details,

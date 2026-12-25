@@ -71,7 +71,10 @@ fn ctrl_c_in_the_menu_stops_the_command_after_a_scan() {
     let mut menu = Terminal::menu(&world);
     menu.choose(&["Réglages"], 0);
     // Look for the names.
-    menu.choose(&["Changer de projet"], 3);
+    menu.pick(&["Changer de projet"], "Plus d'options");
+    menu.pick(&["Retour"], "Chercher les noms");
+    menu.read(&["Retour"]);
+    menu.press("q");
     menu.read(&["Changer de projet"]);
     menu.press("q");
     // Open a game…

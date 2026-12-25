@@ -786,28 +786,38 @@ pub async fn delete_project(
     project_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), String> {
-    let _lock = ProjectLock::acquire(&state.data_dir, &project_id)
+    delete_project_core(&state, &project_id).await
+}
+
+/// [`delete_project`] without Tauri. Refused while an operation runs on the
+/// project. The translation memory and the glossary terms, shared by every
+/// project, are kept; the game folder too, except the manifest.
+pub(crate) async fn delete_project_core(state: &AppState, project_id: &str) -> Result<(), String> {
+    let _lock = ProjectLock::acquire(&state.data_dir, project_id)
         .await
         .map_err(|error| error.to_string())?;
     // Fetch game_path before deleting so we can remove the manifest
     let game_path: Option<String> =
         sqlx::query_scalar("SELECT game_path FROM projects WHERE id = ?")
-            .bind(&project_id)
+            .bind(project_id)
             .fetch_optional(&state.db)
             .await
             .map_err(|e| e.to_string())?;
 
     sqlx::query("DELETE FROM projects WHERE id = ?")
-        .bind(&project_id)
+        .bind(project_id)
         .execute(&state.db)
         .await
         .map_err(|e| e.to_string())?;
 
     if let Some(path) = game_path {
-        let manifest_path = std::path::Path::new(&path).join(".hoshi2star.json");
-        let _ = std::fs::remove_file(manifest_path);
+        // The folder may since hold the project of another opening.
+        let other = manifest::read_manifest(&path).ok().flatten();
+        if other.is_none_or(|manifest| manifest.project_id == project_id) {
+            let _ = std::fs::remove_file(Path::new(&path).join(".hoshi2star.json"));
+        }
     }
-    originals::remove_snapshot(&state.data_dir, &project_id);
+    originals::remove_snapshot(&state.data_dir, project_id);
 
     Ok(())
 }

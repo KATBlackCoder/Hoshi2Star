@@ -11,10 +11,12 @@
 //! - `ollama`: whether Ollama is there, and the download of a model, for the menu;
 //! - `games`: the games of the games folder, for the menu;
 //! - `reasons`: the errors of the control in plain words, for the menu;
+//! - `entries`: the entries of the menu of a game, as the messages name them;
 //! - `guided`: the commands of a whole game, one after the other, for the menu;
 //! - `signals`: Ctrl+C and the end of the terminal.
 
 mod args;
+mod entries;
 mod games;
 mod glossary;
 mod guided;

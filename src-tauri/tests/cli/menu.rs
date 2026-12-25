@@ -5,12 +5,17 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::server::{Download, MockServer, MODEL};
-use crate::terminal::{wait_until, Terminal};
+use crate::terminal::{plain, wait_until, Terminal};
 use crate::wolf::packed_game;
 use crate::world::World;
 
 const PROJECTS: &str = "Réglages (serveur";
 const ACTIONS: &str = "Changer de projet";
+/// The last line of the lists behind an entry.
+const REVIEW: &str = "Relire et corriger…";
+const MORE: &str = "Plus d'options…";
+/// The question at the end of an export.
+const END: &str = "Retour au menu";
 const HOW_MANY: &str = "à traduire. Combien ?";
 const CHOOSE: &str = "Choisir un nombre";
 const NUMBER: &str = "Combien de lignes ?";
@@ -85,7 +90,12 @@ fn a_whole_game_from_its_folder_to_the_zip() {
     menu.choose(&["34 lignes à traduire", BACK], 0);
     let zip = game.join("hoshi2star.zip");
     assert!(!zip.exists());
-    let end = menu.read(&["Terminé", zip.to_str().unwrap(), ACTIONS]);
+    let end = menu.read(&[
+        "Le jeu est traduit",
+        "34 sur 34",
+        zip.to_str().unwrap(),
+        END,
+    ]);
     assert!(!end.contains(CHOOSE), "{end}");
 
     assert!(zip.is_file());
@@ -97,8 +107,9 @@ fn a_whole_game_from_its_folder_to_the_zip() {
     // Once more: a new zip, without a request.
     let calls = server.calls().len();
     std::fs::remove_file(&zip).unwrap();
-    menu.press("\r");
-    let again = menu.read(&["Terminé", ACTIONS]);
+    menu.press("\u{1b}[B\r");
+    menu.choose(&[ACTIONS], 0);
+    let again = menu.read(&["Le zip est prêt", END]);
     assert!(!again.contains(HOW_MANY), "{again}");
     assert!(zip.is_file());
     assert_eq!(server.calls().len(), calls);
@@ -148,7 +159,7 @@ fn a_number_of_lines_then_a_stop_then_the_rest() {
     menu.press("\r");
     menu.choose(&[&format!("{rest} lignes à traduire"), BACK], 1);
     menu.answer(&[NUMBER], "500");
-    let end = menu.read(&["Terminé", ACTIONS]);
+    let end = menu.read(&["Le jeu est traduit", END]);
     assert!(!end.contains(BATCH), "{end}");
     assert_eq!(lines_sent(&server) - sent, rest as usize);
     assert_eq!(left(&world), 0);
@@ -158,9 +169,10 @@ fn a_number_of_lines_then_a_stop_then_the_rest() {
 fn a_number_of_lines_without_the_other_steps() {
     let (world, server, id) = ready();
     let mut menu = project_menu(&world);
-    menu.choose(&[ACTIONS], 6);
+    menu.pick(&[ACTIONS], MORE);
+    menu.pick(&[BACK], "Traduire un nombre");
     menu.answer(&[NUMBER], "2");
-    let shown = menu.read(&["2 traduites", ACTIONS]);
+    let shown = menu.read(&["2 traduites", BACK]);
     assert!(!shown.contains("→ Contrôler"), "{shown}");
     assert_eq!(server.calls().len(), 1);
     assert_eq!(lines_sent(&server), 2);
@@ -191,7 +203,7 @@ fn ctrl_c_stops_the_sequence_and_it_goes_on_later() {
     let sent = lines_sent(&server);
     menu.press("\r");
     menu.choose(&[HOW_MANY, BACK], 0);
-    menu.read(&["Terminé", ACTIONS]);
+    menu.read(&["Le jeu est traduit", END]);
     assert_eq!(lines_sent(&server) - sent, left as usize);
     assert_eq!(stats(&world, &id)["untranslatedCount"], 0);
 }
@@ -211,7 +223,7 @@ fn a_key_typed_during_a_step_answers_nothing() {
     // The question still listens.
     server.slow_down(Duration::ZERO);
     menu.press("\r");
-    menu.read(&["Terminé", ACTIONS]);
+    menu.read(&["Le jeu est traduit", END]);
 }
 
 #[test]
@@ -369,7 +381,7 @@ fn a_model_downloaded_on_the_way_is_used_at_once() {
         &["est téléchargé", "→ Traduire les noms", HOW_MANY, BACK],
         0,
     );
-    menu.read(&["Terminé", ACTIONS]);
+    menu.read(&["Le jeu est traduit", END]);
 }
 
 #[test]
@@ -447,7 +459,7 @@ fn a_blocked_line_is_corrected_then_the_game_exported() {
     );
     assert!(!zip.exists());
     menu.answer(&[TYPED, "Or perdu !"], " \\V[1] pièces");
-    menu.read(&["ne bloque plus", "→ Contrôler", "Terminé", ACTIONS]);
+    menu.read(&["ne bloque plus", "→ Contrôler", "Le jeu est traduit", END]);
 
     assert!(zip.is_file());
     let saved = world.query("SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'");
@@ -467,10 +479,13 @@ fn a_blocked_line_can_be_left_as_it_is() {
         "Arrêté avant",
         ACTIONS,
     ]);
-    menu.press(&format!("{}\r", "\u{1b}[B".repeat(9)));
+    menu.press("\r");
+    menu.pick(&["Corriger ces lignes maintenant ?"], "Non");
+    // At the first level as long as one line is known to block.
+    menu.pick(&[ACTIONS], "Corriger les lignes bloquées (1)");
     menu.read(&[LINE, LINE_END]);
     menu.press("\u{1b}");
-    menu.read(&["Bloque encore l'export : 1 ligne", ACTIONS]);
+    menu.read(&["Bloque encore l'export : 1 ligne", "bloquées (1)", ACTIONS]);
     let saved = world.query("SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'");
     assert_eq!(saved, ["Or perdu."]);
 }
@@ -479,37 +494,77 @@ fn a_blocked_line_can_be_left_as_it_is() {
 fn quit_ends_the_program_from_a_game() {
     let (world, _server, _id) = ready();
     let mut menu = project_menu(&world);
-    let shown = menu.choose(&["Échap : retour", ACTIONS, "Quitter"], 12);
+    let shown = menu.pick(&["Échap : retour", ACTIONS], "Quitter");
     assert!(shown.contains("Ctrl+C : quitter"), "{shown}");
     assert_eq!(menu.ended(), Some(0));
 
     // The code of the last command: the export is refused.
     let mut menu = project_menu(&world);
-    menu.choose(&[ACTIONS], 10);
-    menu.choose(&["Export refusé", ACTIONS], 12);
+    menu.pick(&[ACTIONS], "Exporter");
+    menu.pick(&["Export refusé", ACTIONS], "Quitter");
     assert_eq!(menu.ended(), Some(4));
 }
 
+/// Every entry of both levels, in turn. A message in « … » that starts with a
+/// capital letter names an entry.
 #[test]
 fn the_menu_names_its_entries_and_not_the_commands() {
     let (world, server, id) = ready();
     // Refused by the engine: one name fails.
     server.answer("案内人", "案内人");
     let mut menu = project_menu(&world);
-    let mut shown = menu.read(&[ACTIONS]);
-    // Translates before anything is prepared, then each entry in turn.
-    for down in [6, 1, 2, 3, 4, 5, 7, 8, 10] {
-        menu.press(&format!("{}\r", "\u{1b}[B".repeat(down)));
-        if down == 6 {
-            menu.answer(&[NUMBER], "2");
-        }
-        shown += &menu.read(&[ACTIONS]);
-        if down == 7 {
-            world.execute("UPDATE segments SET target_text = '' , status = 'untranslated'");
+    let mut shown = String::new();
+    // Translates before anything is prepared.
+    shown += &menu.pick(&[ACTIONS], MORE);
+    shown += &menu.pick(&[BACK], "Traduire un nombre");
+    menu.answer(&[NUMBER], "2");
+    for entry in [
+        "Voir les options",
+        "Chercher les noms",
+        "Traduire les noms",
+        "Traduire tout ce qui reste",
+        "Retirer ce projet",
+    ] {
+        shown += &menu.pick(&[BACK], entry);
+    }
+    menu.choose(&["Retirer", "Non"], 0);
+    shown += &menu.pick(&["Projet gardé", BACK], BACK);
+    shown += &menu.pick(&[ACTIONS], "Voir l'avancement");
+    shown += &menu.pick(&[ACTIONS], REVIEW);
+    shown += &menu.pick(&[BACK], "Contrôler");
+    world.execute("UPDATE segments SET target_text = '', status = 'untranslated'");
+    shown += &menu.pick(&[BACK], "Contrôler");
+    shown += &menu.pick(&[BACK], "Voir les lignes signalées");
+    shown += &menu.pick(&[BACK], "Relire les noms");
+    shown += &menu.pick(&["Choisis un nom", BACK], BACK);
+    shown += &menu.pick(&[BACK], "Corriger les lignes bloquées");
+    menu.pick(&[LINE, LINE_END], LINE_END);
+    shown += &menu.pick(&["Bloque encore", BACK], BACK);
+    shown += &menu.pick(&[ACTIONS], "Exporter");
+    shown += &menu.read(&["Export refusé", ACTIONS]);
+
+    let shown = plain(&shown);
+    let mut named = 0;
+    for part in shown.split("« ").skip(1) {
+        let name = part.split(" »").next().unwrap();
+        if name.starts_with(char::is_uppercase) {
+            named += 1;
+            assert!(
+                [
+                    "Tout faire",
+                    REVIEW,
+                    MORE,
+                    "Chercher les noms",
+                    "Relire les noms",
+                    "Corriger les lignes bloquées",
+                    "Voir les lignes signalées",
+                ]
+                .contains(&name),
+                "{name}: {shown}"
+            );
         }
     }
-    assert!(shown.contains("Relire les noms »"), "{shown}");
-    assert!(shown.contains("choisis « Chercher les noms »"), "{shown}");
+    assert!(named >= 6, "{named}: {shown}");
     for command in [
         "hoshi2star-cli",
         "glossary",
@@ -528,6 +583,290 @@ fn the_menu_names_its_entries_and_not_the_commands() {
     }
 }
 
+/// A file manager that notes what it is asked for, and talks too much.
+fn file_manager(world: &World, code: u8) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = world.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let asked = world.path().join("asked");
+    let program = bin.join("xdg-open");
+    let script = format!(
+        "#!/bin/sh\necho BRUIT\necho BRUIT >&2\nprintf '%s|%s' \"$#\" \"$1\" > '{}'\nexit {code}\n",
+        asked.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    asked
+}
+
+/// A translated game in a folder that a shell would misread.
+fn translated() -> (World, MockServer, String, std::path::PathBuf) {
+    let world = World::new();
+    let server = MockServer::start();
+    world.use_server(&server);
+    let game = world.game_named("mz", "Mon $(jeu) 'à moi'");
+    let id = world.open(&game);
+    world.data(&["glossary", "scan", &id]);
+    world.data(&["glossary", "translate", &id]);
+    world.data(&["translate", &id]);
+    (world, server, id, game)
+}
+
+#[test]
+fn the_end_of_an_export_is_seen_and_leads_somewhere() {
+    let (world, _server, _id, game) = translated();
+    let asked = file_manager(&world, 0);
+    let zip = game.join("hoshi2star.zip");
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], "Exporter");
+    let end = [
+        "Le jeu est traduit",
+        "34 sur 34",
+        zip.to_str().unwrap(),
+        "Le zip est prêt",
+        "extrais ce zip",
+        "Ouvrir le dossier du zip",
+        END,
+    ];
+    let shown = menu.choose(&end, 0);
+    let (_, after) = shown.split_once("Le jeu est traduit").unwrap();
+    assert!(!after.contains(ACTIONS), "{shown}");
+
+    // Then the same question, on "back to the menu".
+    let shown = menu.choose(&["Dossier ouvert", END, "Quitter"], 0);
+    assert!(!shown.contains("BRUIT"), "{shown}");
+    let expected = format!("1|{}", game.display());
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), expected);
+
+    // It cannot open: its path is given.
+    file_manager(&world, 3);
+    menu.pick(&[ACTIONS], "Exporter");
+    menu.choose(&[END], 0);
+    let folder = game.to_str().unwrap();
+    menu.pick(&["Impossible d'ouvrir", folder, END], "Quitter");
+    assert_eq!(menu.ended(), Some(0));
+}
+
+#[test]
+fn a_zip_without_anything_new_is_said_so() {
+    let (world, server, id, game) = translated();
+    let calls = server.calls().len();
+    let mut menu = project_menu(&world);
+    let mut again = |change: &dyn Fn(), expected: &str| {
+        change();
+        menu.pick(&[ACTIONS], "Tout faire");
+        let shown = menu.pick(&[expected, END], END);
+        let same = shown.contains("Rien de nouveau");
+        assert_eq!(same, expected.starts_with("Rien"), "{shown}");
+        assert!(game.join("hoshi2star.zip").is_file());
+    };
+    let (same, new) = ("Rien de nouveau", "Le zip est prêt");
+    again(&|| {}, new);
+    again(&|| {}, same);
+    let line = world.data(&["segments", &id, "--search", "\\V[1]"])["segments"][0].clone();
+    let edit = serde_json::json!([{
+        "id": line["id"],
+        "target": format!("{} Oui.", line["target"].as_str().unwrap()),
+    }]);
+    again(
+        &|| {
+            let run = world.run_with_input(&["--json", "set", &id], &edit.to_string());
+            assert_eq!(run.code, 0);
+        },
+        new,
+    );
+    again(&|| {}, same);
+    // The zip itself.
+    again(
+        &|| std::fs::remove_file(game.join("hoshi2star.zip")).unwrap(),
+        new,
+    );
+    again(
+        &|| std::fs::write(game.join("hoshi2star.zip"), "abîmé").unwrap(),
+        new,
+    );
+    assert_eq!(server.calls().len(), calls);
+}
+
+#[test]
+fn a_project_is_removed_only_after_a_yes() {
+    let (world, _server, id, game) = translated();
+    world.data(&["export", &id]);
+    let line = world.data(&["segments", &id])["segments"][0].clone();
+    let edit = serde_json::json!([{ "id": line["id"], "target": line["target"] }]);
+    world.run_with_input(&["--json", "set", &id], &edit.to_string());
+    let memory = world.query("SELECT source_text FROM tm_entries");
+    assert_eq!(memory.len(), 1);
+    world.data(&["glossary", "add", &id, "共有", "Partagé", "--global"]);
+    let translations = |world: &World| {
+        world.query("SELECT COALESCE(project_id, 'tous') FROM terminology_translations")
+    };
+    assert!(translations(&world).contains(&id));
+
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], MORE);
+    menu.pick(&[BACK], "Retirer ce projet");
+    menu.choose(
+        &["Perdu pour de bon", "34 lignes", "Gardé", "Retirer", "Non"],
+        0,
+    );
+    menu.pick(&["Projet gardé", BACK], "Retirer ce projet");
+    assert_eq!(world.query("SELECT id FROM projects"), [id.as_str()]);
+
+    // An operation is running on it.
+    let lock = hold_project(&world, &id);
+    menu.choose(&["Retirer", "Non"], 1);
+    menu.read(&["Une autre opération est en cours", BACK]);
+    assert_eq!(world.query("SELECT id FROM projects"), [id.as_str()]);
+    drop(lock);
+
+    menu.press("\u{1b}[A\u{1b}[A\r");
+    menu.choose(&["Retirer", "Non"], 1);
+    let shown = menu.read(&["Projet retiré", PROJECTS]);
+    assert!(!shown.contains(ACTIONS), "{shown}");
+    for table in ["projects", "source_files", "segments"] {
+        let left = world.query(&format!("SELECT CAST(COUNT(*) AS TEXT) FROM {table}"));
+        assert_eq!(left, ["0"], "{table}");
+    }
+    assert_eq!(translations(&world), ["tous"]);
+    assert_eq!(world.query("SELECT source_text FROM tm_entries"), memory);
+    assert!(game.join("hoshi2star.zip").is_file());
+    assert!(game.join("data/Map001.json").is_file());
+    assert!(!game.join(".hoshi2star.json").exists());
+}
+
+/// As a translation holds it.
+fn hold_project(world: &World, id: &str) -> std::fs::File {
+    let folder = world.data_dir().join("locks");
+    let path = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_string_lossy().contains(id))
+        .unwrap();
+    let file = std::fs::File::open(path).unwrap();
+    file.lock().unwrap();
+    file
+}
+
+#[test]
+fn a_missing_game_folder_is_said_and_removes_nothing() {
+    let (world, _server, id) = ready();
+    let (game, away) = (world.path().join("mz"), world.path().join("ailleurs"));
+    std::fs::rename(&game, &away).unwrap();
+
+    // The commands: same codes as before.
+    let status = world.data(&["status", &id]);
+    assert_eq!(status["folderMissing"], true);
+    assert_eq!(world.data(&["list"])["projects"][0]["folderMissing"], true);
+    let run = world.run(&["status", &id]);
+    assert_eq!(run.code, 0);
+    assert!(run.stdout.contains("introuvable"), "{run:#?}");
+    assert!(!run.stdout.contains("hoshi2star-cli"), "{}", run.stdout);
+    assert!(world.run(&["list"]).stdout.contains("dossier introuvable"));
+
+    let mut menu = Terminal::menu(&world);
+    menu.choose(&["dossier introuvable", PROJECTS], 0);
+    let missing = ["Dossier du jeu introuvable", "Réessayer", BACK];
+    let shown = menu.choose(&missing, 0);
+    assert!(!shown.contains("Tout faire"), "{shown}");
+    menu.pick(&missing, "Retirer ce projet");
+    menu.choose(&["Retirer", "Non"], 0);
+    menu.pick(&missing, BACK);
+    menu.choose(&["dossier introuvable", PROJECTS], 0);
+    menu.read(&missing);
+    std::fs::rename(&away, &game).unwrap();
+    menu.press("\r");
+    menu.read(&["Tout faire", ACTIONS]);
+    assert_eq!(world.data(&["status", &id])["folderMissing"], false);
+}
+
+/// Two names in one line, translated otherwise: two errors, one line.
+#[test]
+fn lines_pointed_out_are_shown_kept_or_corrected() {
+    let (world, _server, id, _game) = translated();
+    let line = world.data(&["segments", &id, "--search", "\\V[1]"])["segments"][0].clone();
+    let source = line["source"].as_str().unwrap();
+    let words: Vec<char> = source
+        .chars()
+        .filter(|character| ('\u{4e00}'..='\u{9fff}').contains(character))
+        .collect();
+    for (word, target) in [(words[0], "Premier"), (words[1], "Second")] {
+        world.data(&["glossary", "add", &id, &word.to_string(), target]);
+    }
+    let report = world.data(&["qa", &id]);
+    let errors = report["report"]["errorsByType"]["terminology_mismatch"].as_u64();
+    let lines = report["linesByType"]["terminology_mismatch"].as_u64();
+    assert!(errors > lines && lines > Some(0), "{report}");
+    let table = world.run(&["qa", &id]).stdout;
+    let row = table
+        .lines()
+        .find(|row| row.contains("terminology_mismatch"))
+        .unwrap();
+    assert!(
+        row.trim_end().ends_with(&lines.unwrap().to_string()),
+        "{row}"
+    );
+
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], REVIEW);
+    menu.pick(&[BACK], "Contrôler");
+    menu.pick(&["Seulement signalé", BACK], "Voir les lignes signalées");
+    let start: String = source.chars().take(4).collect();
+    let choice = format!("Corriger {start}");
+    let shown = menu.read(&["devrait être traduit par", "Garder ces lignes", BACK_PAGE]);
+    assert!(
+        shown.contains("« Premier »") && shown.contains("« Second »"),
+        "{shown}"
+    );
+    // Kept: nothing changes, and the export is still possible.
+    menu.press("\r");
+    let kept = world.data(&["segments", &id, "--search", "\\V[1]"])["segments"][0].clone();
+    assert_eq!(kept["target"], line["target"]);
+    menu.pick(&[BACK], "Voir les lignes signalées");
+    menu.pick(&["Garder ces lignes"], &choice);
+    let gold = world.data(&["glossary", "list", &id, "--search", "ゴールド"]);
+    let gold = gold["terms"][0]["target"].as_str().unwrap();
+    menu.answer(&[TYPED], &format!(" Premier Second {gold}"));
+    menu.read(&["n'est plus signalée"]);
+    let fixed = world.data(&["segments", &id, "--search", "\\V[1]"])["segments"][0].clone();
+    let expected = format!("{} Premier Second {gold}", line["target"].as_str().unwrap());
+    assert_eq!(fixed["target"], expected);
+}
+
+/// Of the list of the lines pointed out.
+const BACK_PAGE: &str = "retour";
+
+#[test]
+fn a_name_is_corrected_without_rewriting_the_lines() {
+    let (world, server, id, _game) = translated();
+    let calls = server.calls().len();
+    let texts = |world: &World| world.query("SELECT target_text FROM segments ORDER BY id");
+    let before = texts(&world);
+    let mut menu = project_menu(&world);
+    menu.pick(&[ACTIONS], REVIEW);
+    menu.pick(&[BACK], "Relire les noms");
+    menu.pick(&["Choisis un nom", BACK], "案内人");
+    menu.answer(&["Traduction de 案内人"], " juste");
+    let shown = menu.pick(
+        &[
+            "Déjà traduites avec ce terme",
+            "Voir les lignes signalées",
+            "Choisis un nom",
+            "juste",
+        ],
+        BACK,
+    );
+    assert!(!shown.contains("l'app"), "{shown}");
+    let terms = world.data(&["glossary", "list", &id, "--search", "案内人"]);
+    let target = terms["terms"][0]["target"].as_str().unwrap();
+    assert!(target.ends_with(" juste"), "{target}");
+    assert_eq!(texts(&world), before);
+    assert_eq!(server.calls().len(), calls);
+    // The lines without the new name are now pointed out.
+    menu.pick(&[BACK], "Voir les lignes signalées");
+    menu.read(&["案内人", " juste", "Garder ces lignes"]);
+}
+
 #[test]
 fn a_name_in_failure_stops_before_the_lines() {
     let (world, server, id) = ready();
@@ -535,7 +874,7 @@ fn a_name_in_failure_stops_before_the_lines() {
     server.answer("案内人", "案内人");
     let mut menu = project_menu(&world);
     menu.choose(&[ACTIONS], 0);
-    menu.read(&["1 nom sans traduction", "dans l'app", ACTIONS]);
+    menu.read(&["1 nom sans traduction", "Relire les noms", ACTIONS]);
     assert_eq!(lines_sent(&server), 0);
 
     // Written by the user, as the app would.
@@ -665,14 +1004,14 @@ fn a_game_is_chosen_in_the_games_folder() {
     assert!(!list.contains("déjà"), "{list}");
     menu.choose(&["Langue du jeu", "zh"], 0);
     menu.choose(&["Traduire en", "zh"], 0);
-    menu.choose(&["Projet créé", ACTIONS], 11);
+    menu.pick(&["Projet créé", ACTIONS], ACTIONS);
 
     // Known now: straight to what can be done with it.
     menu.choose(&[PROJECTS], 1);
     let list = menu.choose(&["Quel jeu ?", "Autre dossier…", BACK], 2);
     assert_eq!(list.matches("déjà dans les projets").count(), 1, "{list}");
     assert!(list.contains("Un jeu · RPG Maker MV/MZ · déjà"), "{list}");
-    let shown = menu.choose(&[ACTIONS, "Quitter"], 12);
+    let shown = menu.pick(&[ACTIONS], "Quitter");
     assert!(!shown.contains("Langue du jeu"), "{shown}");
     assert_eq!(menu.ended(), Some(0));
     assert_eq!(

@@ -1,10 +1,15 @@
 //! `qa` and `export`.
 
+use std::path::Path;
+
 use serde_json::{json, Value};
 
+use crate::cli::entries::Entry;
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::{projects, reasons, Context};
-use crate::commands::export::{export_complete_project_core, ExportError, ExportPreflight};
+use crate::commands::export::{
+    export_complete_project_core, zip_content, ExportError, ExportPreflight, RELEASE_ZIP_NAME,
+};
 use crate::commands::text_fit::get_text_fit_core;
 use crate::core::qa::QaError;
 use crate::core::report::preview_project;
@@ -57,13 +62,14 @@ pub async fn qa(context: &Context, asked: &str) -> CommandResult {
             })
         })
         .collect();
-    let mut errors: Vec<(&String, &usize)> = report.errors_by_type.iter().collect();
+    let mut errors: Vec<(&String, &usize)> = report.lines_by_type.iter().collect();
     errors.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
 
     let number = |value| lang.number(value);
     let mut outcome = Outcome::new(json!({
         "projectId": project.id,
         "report": report,
+        "linesByType": report.lines_by_type,
         "untranslatedCount": stats.untranslated_count,
         "segments": segments,
         "segmentsTotal": total,
@@ -137,24 +143,40 @@ pub async fn export(context: &Context, asked: &str) -> CommandResult {
     let state = context.state().await?;
     let project = projects::find(context, &state, asked).await?;
     let id = project.id.get(..8).unwrap_or(&project.id).to_string();
+    let before = zip_content(&Path::new(&project.game_path).join(RELEASE_ZIP_NAME));
     let export = export_complete_project_core(&state, &project.id)
         .await
         .map_err(|error| export_error(context, error, &id))?;
+    let unchanged = before.is_some() && before == zip_content(Path::new(&export.zip_path));
     let mut outcome = Outcome::new(json!({
         "projectId": project.id,
         "zipPath": export.zip_path,
+        "unchanged": unchanged,
         "preflight": export.preflight,
-    }))
-    .title(projects::project_title(&project))
-    .line(Mark::Ok, lang.tr("Jeu exporté.", "Game exported."))
-    .fields(vec![("Zip".to_string(), export.zip_path)])
-    .line(
-        Mark::Plain,
-        lang.tr(
-            "Extrais ce zip par-dessus une copie du jeu pour l'essayer.",
-            "Extract this zip over a copy of the game to try it.",
-        ),
-    );
+    }));
+    // The menu says it at the end, after the warnings.
+    if !context.in_menu {
+        outcome = outcome
+            .title(projects::project_title(&project))
+            .line(Mark::Ok, lang.tr("Jeu exporté.", "Game exported."))
+            .fields(vec![("Zip".to_string(), export.zip_path)]);
+        if unchanged {
+            outcome = outcome.line(
+                Mark::Plain,
+                lang.tr(
+                    "Contenu identique au zip précédent : rien n'a changé depuis.",
+                    "Same content as the previous zip: nothing has changed since.",
+                ),
+            );
+        }
+        outcome = outcome.line(
+            Mark::Plain,
+            lang.tr(
+                "Extrais ce zip par-dessus une copie du jeu pour l'essayer.",
+                "Extract this zip over a copy of the game to try it.",
+            ),
+        );
+    }
     warn_about_export(
         context,
         &state,
@@ -254,10 +276,16 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
         )
         .hint(context.told(
             lang.tr(
-                "Choisis « Traduire tout ce qui reste », ou écris-les avec « Corriger les lignes \
-                 bloquées ».",
-                "Choose \"Translate all that is left\", or write them with \"Correct the lines \
-                 that block\".",
+                format!(
+                    "Choisis {}. Pour les écrire toi-même : {}.",
+                    Entry::Everything.named(lang),
+                    Entry::Correct.named(lang)
+                ),
+                format!(
+                    "Choose {}. To write them yourself: {}.",
+                    Entry::Everything.named(lang),
+                    Entry::Correct.named(lang)
+                ),
             ),
             lang.tr(
                 format!("Traduis le reste : {program} translate {id}"),
@@ -280,8 +308,8 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
         )
         .hint(context.told(
             lang.tr(
-                "Choisis « Corriger les lignes bloquées ».",
-                "Choose \"Correct the lines that block\".",
+                format!("Choisis {}.", Entry::Correct.named(lang)),
+                format!("Choose {}.", Entry::Correct.named(lang)),
             ),
             lang.tr(
                 format!("Vois-les : {program} segments {id} --critical"),
