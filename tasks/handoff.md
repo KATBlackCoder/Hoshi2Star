@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, PR #50 « une fin visible, et relire dans le menu » relue et fusionnée ; ensuite, essai par l'utilisateur, puis plan WB).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #51 « glossaire simple » relue et fusionnée ; ensuite, essai par l'utilisateur, puis plan WB).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -16,7 +16,7 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, à relire
+## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, fusionné, à essayer
 
 - Demande : « il faut rendre le glossary simple et eviter les noms avec beaucoup de nom comme dans un dictionnaire ».
 - Branche `claude/relaxed-bohr-io4l63`, depuis `85fd421`. Journal : `docs/journal/2026-12-25-glossaire-simple.md`.
@@ -26,7 +26,11 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - **Visible dans l'app :** les deux règles du pipeline (reprise sans appel, une nouvelle demande au plus).
 - Contrôles cloud verts : 1044 tests Rust avec `--features cli`, 916 sans (12 ignorés), 244 Vitest ; fmt, Clippy (deux versions), typecheck et lint sans erreur.
 - **Non vérifié :** vrai modèle, vrai jeu, app lancée, Windows.
-- **Prochaine action :** relire et fusionner la branche, puis l'utilisateur recompile le CLI et refait « Tout faire » sur une copie neuve de `mz`.
+- PR #51 relue (rien de bloquant) et fusionnée le 2026-12-25 (`493316a`, commit relu `039b62b`). Tests non relancés en local.
+- **Prochaine action :** l'utilisateur recompile le CLI et refait « Tout faire » sur une copie neuve de `mz` : liste courte, question sur Lynn / Rin si
+  elle revient, nom corrigé repris dans les lignes. Un vrai jeu reste à essayer (CL-10), 50 lignes d'abord.
+- **Ensuite, si l'essai est bon :** plan WB, `docs/plans/2026-12-25-page-navigateur.md`, relu face au code : relire sa partie « Noms » face à GS, puis lot 0
+  (rangement) dans le cloud, puis lot 1. Rien n'est codé. Remplace CL-11 et CL-12.
 
 ## Une fin visible, et relire dans le menu (2026-12-25, Claude, session cloud) — plan CV, fusionné, à essayer
 
@@ -41,10 +45,7 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - **Essai par l'utilisateur (2026-12-25)**, CLI recompilé, Ollama, `gemma4:e4b`, copie neuve de `mv_mz/mz` dans `~/Hoshi2Star/Jeux/petit-jeu` : ancien projet
   retiré, « Tout faire » jusqu'au zip (34/34, 0 critique, zip valide), dossier du zip ouvert. 2 lignes signalées, dont « Magician Lynn » : le
   glossaire se contredit (リン = Lynn, 魔法使いリン = Rin the Wizard).
-- **En cours :** glossaire simple, plan GS, session cloud, branche `claude/relaxed-bohr-io4l63`, PR à venir : liste courte, noms liés, nom identique
-  repris sans modèle, ligne redemandée une fois.
-- **Prochaine action :** relire puis fusionner la PR de GS sur accord de l'utilisateur, qui l'essaie. Un vrai jeu reste à essayer (CL-10).
-- **Ensuite :** page dans le navigateur, plan WB prêt, relu face au code (WB-D6, D10, D11 : ajouts au cœur), lot 0 (rangement) dans le cloud après GS, puis lot 1 : `docs/plans/2026-12-25-page-navigateur.md`. Rien n'est codé. Remplace CL-11 et CL-12.
+- **Suite :** plan GS, section précédente.
 
 ## Corrections du menu et dossier des jeux (2026-12-25, Claude, session cloud) — plan CU, fusionné, à essayer
 
