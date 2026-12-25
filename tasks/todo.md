@@ -4,8 +4,8 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 
 | Quoi | État |
 |---|---|
-| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) fusionné (PR #55), à essayer ; lot 2 (Noms, WB-9) fusionné (PR #56), à essayer ; lots 3 (à chacun son rôle, WB-14 à WB-17) et 4 (page plus claire, WB-18 à WB-23) à coder ensemble dans le cloud ; remplace CL-11 et CL-12 |
-| **Plan GJ — gros jeux et pauses** (plus bas) | Fusionné (PR #57), à essayer ; ensuite lots 3 et 4 du plan WB |
+| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) fusionné (PR #55), à essayer ; lot 2 (Noms, WB-9) fusionné (PR #56), à essayer ; lots 3 (à chacun son rôle, WB-14 à WB-17) et 4 (page plus claire, WB-18 à WB-23) codés, à relire puis à fusionner ; remplace CL-11 et CL-12 |
+| **Plan GJ — gros jeux et pauses** (plus bas) | Fusionné (PR #57), à essayer |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |

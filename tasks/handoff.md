@@ -1,9 +1,18 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, PR #57, plan GJ : gros jeux, export, pauses ; relue et fusionnée).
+**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB, lots 3 et 4 : menu plus court, page plus claire ; codés et poussés, à relire).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
+
+## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, à relire
+
+- Branche `claude/relaxed-bohr-io4l63`, depuis `952c554`, deux commits de code. Journal : `docs/journal/2026-12-25-wb-lots-3-4-menu-page.md` (choix, écarts, essais, captures avant et après).
+- Lot 3 (WB-14 à WB-17) : six entrées, navigateur en premier quand il faut décider, tout se corrige encore sans navigateur, « Tout traduire, et relire dans le navigateur ».
+- Lot 4 (WB-18 à WB-23) : présentation de la page seulement ; aucune route, dépendance ni réglage en plus. App inchangée.
+- Contrôles verts : 1116 tests Rust avec `--features cli`, 931 sans (12 ignorés), 287 Vitest ; fmt, Clippy (deux versions), typecheck, lint (10 avertissements anciens), fabrication de l'app.
+- **Non vérifié :** vrai jeu, vrai modèle, Wolf, Firefox, Windows, lecteur d'écran, app lancée.
+- **Prochaine action :** relire, ouvrir la PR, fusionner sur l'accord de l'utilisateur ; puis il recompile (`pnpm cli:build`) et essaie (WB-10).
 
 ## Gros jeux, export et pauses (2026-12-25, Claude, session cloud) — plan GJ, fusionné, à essayer
 
@@ -14,7 +23,7 @@
 - Essayé : jeu fabriqué de 100 562 lignes, jusqu'au zip ; page dans Chromium pendant un export du terminal ; vraie pause d'une minute dans le menu, puis Ctrl+C.
 - **Non vérifié :** vrai jeu, vrai modèle, Wolf à cette taille, app lancée, Windows.
 - Relue en entier puis fusionnée le 2026-12-25 (PR #57, `953d0d0`), rien de bloquant ; contrôles non relancés en local. Vu à la relecture, pas corrigé : importer un pack de traduction pendant un export de l'app n'est pas empêché non plus (CL-D8) ; un commentaire mal placé au-dessus de `GAME_ORDER` (`core/segments.rs`).
-- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`), puis essaie l'export, les noms et les pauses. En cours dans le cloud, sur sa demande : lots 3 et 4 du plan WB (menu plus court, page plus claire), en un seul lancement ; ensuite relire, ouvrir la PR, fusionner sur son accord.
+- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`), puis essaie l'export, les noms et les pauses. Lots 3 et 4 du plan WB : codés depuis, voir plus haut.
 
 ## Les noms dans la page (2026-12-25, Claude, session cloud) — plan WB, lot 2, fusionné, à essayer
 

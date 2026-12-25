@@ -1,7 +1,7 @@
 # Plan WB — Lire et corriger dans le navigateur, servi par `hoshi2star-cli`
 
 **Date :** 2026-12-25 — Claude (session locale)
-**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) fusionné (PR #55), à essayer, lot 2 (Noms) fusionné (PR #56), à essayer, lot 3 (menu) pas commencé.
+**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) fusionné (PR #55), à essayer, lot 2 (Noms) fusionné (PR #56), à essayer, lots 3 (menu) et 4 (page plus claire) codés le 2026-12-25, à relire (`docs/journal/2026-12-25-wb-lots-3-4-menu-page.md`).
 **Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
@@ -289,29 +289,29 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
 **Lot 3 — À chacun son rôle (une PR, après le lot 2)**
 
 Après les noms, pas avant : « Relire et corriger » ouvrirait sinon une page où ils manquent.
-- [ ] **WB-14. Menu du jeu plus court.** Premier niveau : « Tout faire », « Relire et corriger dans le navigateur », « Exporter le jeu », « Plus d'options… », « Changer de projet », « Quitter ».
+- [x] **WB-14. Menu du jeu plus court.** Premier niveau : « Tout faire », « Relire et corriger dans le navigateur », « Exporter le jeu », « Plus d'options… », « Changer de projet », « Quitter ».
   - « Relire et corriger dans le navigateur » remplace « Relire et corriger… » et « Ouvrir dans le navigateur ». La page s'ouvre sur « À corriger » si des lignes bloquent, avec leur nombre dans
     l'entrée ; sinon, sur la dernière ligne lue. Plus d'entrée séparée « Corriger les lignes bloquées » au premier niveau.
   - « Voir l'avancement » disparaît du menu : une ligne au-dessus de la liste dit combien de lignes sont traduites et combien restent à corriger, quand ce nombre est connu. Le contrôle
     complet n'est pas relancé à chaque affichage du menu. La commande `status` reste.
   - « Plus d'options… », puis « Corriger sans navigateur… » : les quatre entrées actuelles de « Relire et corriger… », telles quelles.
   - La liste des projets garde « Ouvrir dans le navigateur ». Un seul projet ou plusieurs : rien d'autre n'y change.
-- [ ] **WB-15. Le navigateur en premier quand il faut décider.** Lignes qui bloquent pendant « Tout faire », et noms qui se contredisent avant la traduction : « dans le navigateur » est le
+- [x] **WB-15. Le navigateur en premier quand il faut décider.** Lignes qui bloquent pendant « Tout faire », et noms qui se contredisent avant la traduction : « dans le navigateur » est le
   premier choix, celui d'Entrée. Corriger ici reste proposé en dessous. Si le navigateur ne peut pas s'ouvrir, le terminal donne l'adresse et propose de corriger sur place.
-- [ ] **WB-16. Relire pendant la traduction.** Le menu n'est pas disponible pendant qu'elle tourne. Dans la question « combien de lignes ? », ajouter un choix « Tout traduire, et relire dans le
+- [x] **WB-16. Relire pendant la traduction.** Le menu n'est pas disponible pendant qu'elle tourne. Dans la question « combien de lignes ? », ajouter un choix « Tout traduire, et relire dans le
   navigateur » : la page s'ouvre, puis la traduction commence. Pas de question en plus, et les deux choix actuels ne changent pas. Une ligne qui attend sa traduction reste refusée (CL-D9).
-- [ ] **WB-17.** Textes de la page et du terminal qui nomment une entrée disparue : les corriger par `cli/entries.rs`. `docs/cli.md` présenté selon les deux rôles, `docs/cli-ia.md`, `docs/architecture.md`,
+- [x] **WB-17.** Textes de la page et du terminal qui nomment une entrée disparue : les corriger par `cli/entries.rs`. `docs/cli.md` présenté selon les deux rôles, `docs/cli-ia.md`, `docs/architecture.md`,
   ADR-012, `CHANGELOG.md`, journal.
 
 **Lot 4 — Une page plus claire (même lancement que le lot 3, commits séparés)**
 
 Demandé par l'utilisateur le 2026-12-25 : « améliorer du design en simple ». Seule la présentation change : correction, refus, annulation, contrôle, export et raccourcis restent les mêmes.
-- [ ] **WB-18. Accueil.** Barre d'avancement et pourcentage sur chaque jeu, en plus du nombre de lignes.
-- [ ] **WB-19. Menu du haut.** Nombre à côté des écrans quand il est connu (« Lignes · 12 à corriger »). Il ne lance pas de contrôle : le nombre vient du dernier contrôle complet (WB-D10), sinon rien.
-- [ ] **WB-20. Un seul code d'état** sur les écrans Lignes et Noms : couleur, icône et mot. Vert : bon ; orange : signalé ; rouge : à corriger ; gris : non traduit. Jamais la couleur seule.
-- [ ] **WB-21. Tableau plus calme.** Traduction bien visible, numéro et fichier plus discrets, trait de couleur à gauche de la ligne en cours. Autant de lignes à l'écran qu'avant, à peu près.
-- [ ] **WB-22. Avancement.** Trois chiffres (traduites, restantes, à corriger si connu), puis une seule action principale selon la situation.
-- [ ] **WB-23. Fin de l'export.** Encadré vert « Ton jeu est prêt », avec le bouton du dossier. Les avertissements restent visibles.
+- [x] **WB-18. Accueil.** Barre d'avancement et pourcentage sur chaque jeu, en plus du nombre de lignes.
+- [x] **WB-19. Menu du haut.** Nombre à côté des écrans quand il est connu (« Lignes · 12 à corriger »). Il ne lance pas de contrôle : le nombre vient du dernier contrôle complet (WB-D10), sinon rien.
+- [x] **WB-20. Un seul code d'état** sur les écrans Lignes et Noms : couleur, icône et mot. Vert : bon ; orange : signalé ; rouge : à corriger ; gris : non traduit. Jamais la couleur seule.
+- [x] **WB-21. Tableau plus calme.** Traduction bien visible, numéro et fichier plus discrets, trait de couleur à gauche de la ligne en cours. Autant de lignes à l'écran qu'avant, à peu près.
+- [x] **WB-22. Avancement.** Trois chiffres (traduites, restantes, à corriger si connu), puis une seule action principale selon la situation.
+- [x] **WB-23. Fin de l'export.** Encadré vert « Ton jeu est prêt », avec le bouton du dossier. Les avertissements restent visibles.
 - Couleurs du thème existant (`src/theme.css`), composants de `src/components/ui/`. Pas d'animation, de police, de graphique, de dépendance ni de réglage en plus. L'app ne change pas.
 - Contraste AA en clair et en sombre, clavier et fenêtre étroite vérifiés dans un vrai navigateur. Captures avant et après, en clair et en sombre, avec un jeu fabriqué, pour que l'utilisateur
   juge avant la fusion : `docs/journal/captures/wb-lot-4/`.
