@@ -20,11 +20,12 @@ use tokio::sync::oneshot;
 
 use super::access::{self, Access, Refused, Session, CONTENT_POLICY};
 use super::answer::{Answer, ApiError, Json};
+use super::export::Exports;
 use super::link::Link;
 use super::read::Checks;
-use super::{page, read, write, Target};
+use super::{export, page, read, write, Target};
 use crate::cli::entries::Entry;
-use crate::cli::output::{exit, CliError};
+use crate::cli::output::{exit, Block, CliError, Mark};
 use crate::cli::Context;
 use crate::core::segments::Correction;
 use crate::state::AppState;
@@ -40,6 +41,7 @@ pub struct Site {
     pub state: AppState,
     pub link: Arc<Link>,
     pub checks: Checks,
+    pub exports: Exports,
     port: u16,
     access: Access,
     /// The last correction of each session, to undo it.
@@ -90,11 +92,28 @@ impl Server {
     pub fn was_opened(&self) -> bool {
         self.site.access.was_entered()
     }
+
+    /// Whether the page is exporting this project.
+    pub fn is_exporting(&self, project_id: &str) -> bool {
+        self.site.exports.is_running(project_id)
+    }
 }
 
 impl Drop for Server {
     fn drop(&mut self) {
         drop(self.stop.take());
+        if self.site.exports.any_running() {
+            let context = &self.site.context;
+            context.ui.notice_block(Block::Line(
+                Mark::Plain,
+                context.lang().tr(
+                    "Un export lancé depuis la page n'est pas fini : j'attends sa fin. Ctrl+C pour \
+                     l'abandonner ; l'ancien zip resterait comme il est.",
+                    "An export started from the page is not over: waiting for its end. Ctrl+C to \
+                     give it up; the previous zip would stay as it is.",
+                ),
+            ));
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -113,8 +132,8 @@ fn run(
     stopped: oneshot::Receiver<()>,
 ) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        // A long check on one, the other requests on the other.
-        .worker_threads(2)
+        // A long check, a long export, and the other requests.
+        .worker_threads(3)
         .thread_name("web")
         .enable_all()
         .build();
@@ -126,8 +145,12 @@ fn run(
         match open(context, link).await {
             Ok((listener, site)) => {
                 let router = router(Arc::clone(&site));
-                if started.send(Ok(site)).is_ok() {
+                if started.send(Ok(Arc::clone(&site))).is_ok() {
                     serve(listener, router, stopped).await;
+                    // What was asked for is done: only the tab may be gone.
+                    while site.exports.any_running() {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
                 }
             }
             Err(error) => drop(started.send(Err(error))),
@@ -147,6 +170,7 @@ async fn open(context: Context, link: Arc<Link>) -> Result<(TcpListener, Arc<Sit
         state,
         link,
         checks: Checks::default(),
+        exports: Exports::default(),
         port,
         access: Access::default(),
         corrections: Mutex::default(),
@@ -177,6 +201,8 @@ fn router(site: Arc<Site>) -> Router {
         .route("/segments", get(read::segments))
         .route("/check", get(read::check))
         .route("/position", put(write::position))
+        .route("/export", post(export::export))
+        .route("/export/folder", post(export::folder))
         .route("/segments/{segment}/context", get(read::context))
         .route("/segments/{segment}", put(write::correct))
         .route("/segments/{segment}/undo", post(write::undo));
@@ -285,6 +311,8 @@ async fn enter(State(site): State<Arc<Site>>, Json(asked): Json<Entering>) -> An
     ]
     .into_iter()
     .map(|(name, entry)| (name.to_string(), json!(entry.named(lang))))
+    // A button of the page has the name of the entry.
+    .chain([("export".to_string(), json!(Entry::Export.label(lang)))])
     .collect();
     Ok(Json(json!({
         "key": key,

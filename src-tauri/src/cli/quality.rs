@@ -13,6 +13,7 @@ use crate::commands::export::{
 use crate::commands::text_fit::get_text_fit_core;
 use crate::core::qa::QaError;
 use crate::core::report::preview_project;
+use crate::domain::types::Project;
 use crate::state::AppState;
 
 /// Lines detailed by `qa`: the first ones, critical errors first.
@@ -139,12 +140,21 @@ pub async fn qa(context: &Context, asked: &str) -> CommandResult {
 }
 
 pub async fn export(context: &Context, asked: &str) -> CommandResult {
-    let lang = context.lang();
     let state = context.state().await?;
     let project = projects::find(context, &state, asked).await?;
+    export_project(context, &state, &project).await
+}
+
+/// The export of the commands, the menu and the page.
+pub async fn export_project(
+    context: &Context,
+    state: &AppState,
+    project: &Project,
+) -> CommandResult {
+    let lang = context.lang();
     let id = project.id.get(..8).unwrap_or(&project.id).to_string();
     let before = zip_content(&Path::new(&project.game_path).join(RELEASE_ZIP_NAME));
-    let export = export_complete_project_core(&state, &project.id)
+    let export = export_complete_project_core(state, &project.id)
         .await
         .map_err(|error| export_error(context, error, &id))?;
     let unchanged = before.is_some() && before == zip_content(Path::new(&export.zip_path));
@@ -157,7 +167,7 @@ pub async fn export(context: &Context, asked: &str) -> CommandResult {
     // The menu says it at the end, after the warnings.
     if !context.in_menu {
         outcome = outcome
-            .title(projects::project_title(&project))
+            .title(projects::project_title(project))
             .line(Mark::Ok, lang.tr("Jeu exporté.", "Game exported."))
             .fields(vec![("Zip".to_string(), export.zip_path)]);
         if unchanged {
@@ -177,14 +187,7 @@ pub async fn export(context: &Context, asked: &str) -> CommandResult {
             ),
         );
     }
-    warn_about_export(
-        context,
-        &state,
-        &project.id,
-        &export.preflight,
-        &mut outcome,
-    )
-    .await;
+    warn_about_export(context, state, &project.id, &export.preflight, &mut outcome).await;
     Ok(outcome)
 }
 
