@@ -253,15 +253,11 @@ async fn run_target(target_language: &str, character_target: &str, item_target: 
     .await
     .unwrap();
     assert_eq!(results[0].translated_text, character_target);
-    {
-        let contexts = provider.translation_contexts.lock().unwrap();
-        assert_eq!(contexts.len(), 1);
-        assert!(contexts[0]
-            .terminology_hints
-            .iter()
-            .any(|hint| hint.source == "勇者アオイ" && hint.target == character_target));
-        assert!(contexts[0].terminology_hints.len() <= 20);
-    }
+    // The line is the name itself: nothing is asked. What is sent for the
+    // other lines is tested with the pipeline.
+    assert!(results[0].from_tm);
+    assert_eq!(provider.translate_calls.load(Ordering::Relaxed), 0);
+    assert!(provider.translation_contexts.lock().unwrap().is_empty());
 
     let (qa, _) = report::preview_project(pool, &project_id).await.unwrap();
     assert_eq!(qa.critical_count, 0);

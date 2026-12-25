@@ -2,12 +2,14 @@
 //!
 //! ## Flow (per batch)
 //! 1. Deduplicate by hash (`batch::dedup_by_hash`)
-//! 2. For each unique segment: check TM — if exact match, skip LLM
+//! 2. For each unique segment, skip the LLM if its translation is known: what
+//!    a person wrote (TM), then the glossary when the line is a whole name of
+//!    it, then the same name elsewhere in the game
 //! 3. Tokenize remaining segments (ADR-002: placeholders → ⟦ph_N⟧)
 //! 4. Send tokenized batch to the provider via `split::llm_translate_with_split`
 //! 5. Validate + restore placeholders; retry up to `MAX_RETRIES` times if invalid
 //! 6. Judge the answers with the project QA and ask again, alone, for the
-//!    critical ones (`reception.rs`)
+//!    critical ones and for those that leave out a name (`reception.rs`)
 //! 7. Persist the batch's `target_text`/`status` to the DB immediately
 //!    (incremental persistence — a crash mid-run only loses the in-flight batch)
 //! 8. Emit `h2s://llm/segments-updated` (the batch's persisted `target_text`/
@@ -27,10 +29,12 @@
 //! Recursive batch-split logic lives in `split.rs`.
 //! Event payload types live in `progress.rs`.
 
-use crate::core::{project_lock::LockError, qa, terminology::resolver, tm};
+use crate::core::terminology::normalize::normalize_term;
+use crate::core::terminology::resolver::{self, QaTerminologyRule};
+use crate::core::{project_lock::LockError, qa, tm};
 use crate::engines::detector::Engine as GameEngine;
 use crate::llm::batch;
-use crate::llm::context::{self, PromptContextClass};
+use crate::llm::context::{self, PromptContextClass, SegmentContextBundle};
 use crate::llm::progress::{
     CoolingPayload, ProgressPayload, RunEvent, RunEvents, SegmentUpdatePayload,
 };
@@ -56,7 +60,8 @@ use crate::llm::provider::DEFAULT_BATCH_SIZE;
 pub struct TranslationResult {
     pub id: String,
     pub translated_text: String,
-    /// `true` when the translation came from the TM (no LLM call was made).
+    /// `true` when the translation came from the TM, from the same name in the
+    /// game or from the glossary (no LLM call was made).
     pub from_tm: bool,
     /// `true` when the translation has a critical QA error (status `needs_review`).
     pub needs_review: bool,
@@ -167,30 +172,37 @@ fn result_status(r: &TranslationResult) -> &'static str {
 ///
 /// Returns how many other rows were repaired: earlier source fallbacks of
 /// the same canonical name that now receive this batch's translation.
+///
+/// A line translated `again` is only written over the text it had when it was
+/// chosen: a correction made since then is kept, and the result is `failed`.
 async fn persist_batch_results(
     db: &SqlitePool,
-    results: &[TranslationResult],
+    results: &mut [TranslationResult],
     corrections: &[Correction],
+    again: Option<&HashMap<String, String>>,
 ) -> Result<usize, PipelineError> {
     let mut tx = db
         .begin()
         .await
         .map_err(|error| PipelineError::Database(error.to_string()))?;
-    for r in results.iter().filter(|result| !result.failed) {
+    for r in results.iter_mut().filter(|result| !result.failed) {
         let status = result_status(r);
-        sqlx::query(
+        let written = sqlx::query(
             "UPDATE segments \
-             SET target_text = ?, status = ?, qa_score = ?, \
+             SET target_text = ?2, status = ?3, qa_score = ?4, \
                  updated_at = datetime('now') \
-             WHERE id = ?",
+             WHERE id = ?1 AND (?5 IS NULL OR target_text = ?5)",
         )
+        .bind(&r.id)
         .bind(&r.translated_text)
         .bind(status)
         .bind(i64::from(r.qa_score))
-        .bind(&r.id)
+        .bind(again.and_then(|texts| texts.get(&r.id)))
         .execute(&mut *tx)
         .await
-        .map_err(|error| PipelineError::Database(error.to_string()))?;
+        .map_err(|error| PipelineError::Database(error.to_string()))?
+        .rows_affected();
+        r.failed = again.is_some() && written == 0;
     }
     for Correction { result, previous } in corrections {
         sqlx::query(
@@ -327,12 +339,13 @@ where
         cooldown,
         global_progress,
         None,
+        None,
         on_progress,
     )
     .await
 }
 
-/// Core loop. `cancel`, when set, stops the run before the next batch; the
+/// Core loop. `again`: see [`rerun`]. `cancel`, when set, stops the run before the next batch; the
 /// batches already handled stay persisted and `cancelled` is reported.
 #[allow(clippy::too_many_arguments)]
 async fn run_controlled<P, F>(
@@ -344,6 +357,7 @@ async fn run_controlled<P, F>(
     mut cooldown: Option<&mut CooldownState>,
     global_progress: Option<(usize, usize)>,
     cancel: Option<&AtomicBool>,
+    again: Option<&HashMap<String, String>>,
     mut on_progress: F,
 ) -> Result<PipelineRunOutcome, PipelineError>
 where
@@ -367,8 +381,16 @@ where
             cancelled = true;
             break;
         }
-        let batch_outcome =
-            translate_batch(batch_segments, provider, &context, &lang_pair, db, &written).await;
+        let batch_outcome = translate_batch(
+            batch_segments,
+            provider,
+            &context,
+            &lang_pair,
+            db,
+            &written,
+            again,
+        )
+        .await;
 
         // A run with a listener consumes metrics per batch for live reporting.
         // Tests and the upcoming isolated pilot keep them available for an
@@ -381,7 +403,7 @@ where
         }
 
         let Reception {
-            results: batch_results,
+            results: mut batch_results,
             corrections,
             metrics: pipeline_metrics,
         } = batch_outcome.map_err(|error| match error {
@@ -399,7 +421,7 @@ where
             events.emit(RunEvent::PipelineMetrics(pipeline_metrics));
         }
 
-        repaired += persist_batch_results(db, &batch_results, &corrections).await?;
+        repaired += persist_batch_results(db, &mut batch_results, &corrections, again).await?;
 
         if let Some(events) = events {
             let updates: Vec<SegmentUpdatePayload> = batch_results
@@ -492,14 +514,106 @@ where
         cooldown,
         global_progress,
         Some(cancel),
+        None,
+        |_, _| {},
+    )
+    .await
+}
+
+/// [`run`] for lines that already have a translation, given in `current` by
+/// line: each keeps it unless the new one is better for the QA, without a
+/// critical error. Such a line is `failed`, and nothing is written.
+#[allow(clippy::too_many_arguments)]
+pub async fn rerun<P>(
+    segments: Vec<(String, String)>,
+    current: &HashMap<String, String>,
+    provider: &P,
+    context: TranslationContext,
+    db: &SqlitePool,
+    events: &dyn RunEvents,
+    cooldown: Option<&mut CooldownState>,
+    global_progress: Option<(usize, usize)>,
+    cancel: &AtomicBool,
+) -> Result<PipelineRunOutcome, PipelineError>
+where
+    P: LlmProvider,
+{
+    run_controlled(
+        segments,
+        provider,
+        context,
+        db,
+        Some(events),
+        cooldown,
+        global_progress,
+        Some(cancel),
+        Some(current),
         |_, _| {},
     )
     .await
 }
 
 // ---------------------------------------------------------------------------
-// Batch translation (TM → LLM with adaptive split)
+// Batch translation (TM and glossary → LLM with adaptive split)
 // ---------------------------------------------------------------------------
+
+/// The translations of the same name in the other lines of its kind, the last
+/// one first; only that one unless `all` are asked for.
+async fn same_name_elsewhere(
+    id: &str,
+    db: &SqlitePool,
+    all: bool,
+) -> Result<Vec<(String, String)>, PipelineError> {
+    sqlx::query_as(
+        "SELECT candidate.id, candidate.target_text FROM segments current \
+         JOIN source_files current_file ON current.source_file_id = current_file.id \
+         JOIN source_files candidate_file \
+           ON candidate_file.project_id = current_file.project_id \
+         JOIN segments candidate ON candidate.source_file_id = candidate_file.id \
+         WHERE current.id = ? AND candidate.id != current.id \
+           AND candidate.segment_kind = current.segment_kind \
+           AND candidate.source_text = current.source_text \
+           AND candidate.status IN ('translated', 'reviewed') \
+           AND TRIM(candidate.target_text) != '' \
+         ORDER BY candidate.updated_at DESC, candidate.rowid LIMIT ?",
+    )
+    .bind(id)
+    .bind(if all { -1 } else { 1 })
+    .fetch_all(db)
+    .await
+    .map_err(|error| PipelineError::Database(error.to_string()))
+}
+
+/// The translation of a line that is, as a whole, a name of the glossary.
+/// None for a name that is only informative, that has two translations, or
+/// whose translation would be a critical error for this line.
+fn glossary_translation<'a>(
+    source: &str,
+    rules: &'a [QaTerminologyRule],
+    bundle: &SegmentContextBundle,
+    context: &TranslationContext,
+) -> Option<&'a str> {
+    let text = normalize_term(source, &context.source_lang).ok()?;
+    let mut targets = rules
+        .iter()
+        .filter(|rule| rule.is_expected())
+        .filter(|rule| normalize_term(&rule.source, &context.source_lang).is_ok_and(|t| t == text))
+        .map(|rule| rule.target.as_str());
+    let target = targets.next()?;
+    if targets.any(|other| other != target) || !tm::is_reusable(source, target) {
+        return None;
+    }
+    let verdict = qa::check_segment(
+        source,
+        target,
+        &[],
+        &context.engine,
+        bundle.segment_kind.as_deref().unwrap_or("unknown"),
+        bundle.context_json.as_deref(),
+        bundle.json_key.as_deref(),
+    );
+    (!verdict.has_critical_errors()).then_some(target)
+}
 
 async fn translate_batch<P>(
     segments: &[(String, String)],
@@ -508,6 +622,7 @@ async fn translate_batch<P>(
     lang_pair: &str,
     db: &SqlitePool,
     written: &HashMap<String, String>,
+    again: Option<&HashMap<String, String>>,
 ) -> Result<Reception, PipelineError>
 where
     P: LlmProvider,
@@ -564,31 +679,25 @@ where
                         == PromptContextClass::Canonical
                 })
                 .unwrap_or(false);
-        if is_canonical {
-            let reused: Option<String> = sqlx::query_scalar(
-                "SELECT candidate.target_text FROM segments current \
-                 JOIN source_files current_file ON current.source_file_id = current_file.id \
-                 JOIN source_files candidate_file \
-                   ON candidate_file.project_id = current_file.project_id \
-                 JOIN segments candidate ON candidate.source_file_id = candidate_file.id \
-                 WHERE current.id = ? AND candidate.id != current.id \
-                   AND candidate.segment_kind = current.segment_kind \
-                   AND candidate.source_text = current.source_text \
-                   AND candidate.status IN ('translated', 'reviewed') \
-                   AND TRIM(candidate.target_text) != '' \
-                 ORDER BY candidate.updated_at DESC, candidate.rowid LIMIT 1",
-            )
-            .bind(&seg.id)
-            .fetch_optional(db)
-            .await
-            .map_err(|error| PipelineError::Database(error.to_string()))?;
-            if let Some(target) = reused.filter(|target| tm::is_reusable(&seg.text, target)) {
-                for &orig_idx in idx_map.get(&seg.dedup_key).into_iter().flatten() {
-                    translations[orig_idx] = Some((Some(target.clone()), true));
-                }
-                continue;
-            }
-        }
+        let by_hand = tm_hits
+            .get(&seg.hash)
+            .map(|entry| entry.target_text.as_str())
+            .filter(|target| tm::is_reusable(&seg.text, target));
+        let same_name = if is_canonical {
+            // A line still to be translated again is not a source.
+            let outdated = |id: &str| {
+                again.is_some_and(|texts| texts.contains_key(id))
+                    && written.get(id).is_none_or(String::is_empty)
+            };
+            same_name_elsewhere(&seg.id, db, again.is_some())
+                .await?
+                .into_iter()
+                .find(|(id, _)| !outdated(id))
+                .map(|(_, target)| target)
+                .filter(|target| tm::is_reusable(&seg.text, target))
+        } else {
+            None
+        };
         // The current TM schema is source-hash-only. It cannot prove that an
         // MV/MZ dialogue/name came from the same semantic kind or scene, so do
         // not let a historical ambiguous entry bypass engine-owned context.
@@ -601,16 +710,23 @@ where
                         == PromptContextClass::Isolated
                 })
                 .unwrap_or(true);
-        if allows_unscoped_tm {
-            if let Some(entry) = tm_hits
-                .get(&seg.hash)
-                .filter(|entry| tm::is_reusable(&seg.text, &entry.target_text))
-            {
-                for &orig_idx in idx_map.get(&seg.dedup_key).into_iter().flatten() {
-                    translations[orig_idx] = Some((Some(entry.target_text.clone()), true));
-                }
-                continue;
+        // What a person wrote for this very line comes before the glossary:
+        // only they write in the memory. What the model wrote comes after.
+        let known = same_name
+            .as_deref()
+            .filter(|target| by_hand == Some(*target))
+            .or(by_hand.filter(|_| allows_unscoped_tm))
+            .or_else(|| {
+                let rules = qa_rules.get(&seg.id).map_or(&[][..], Vec::as_slice);
+                let bundle = &context_bundles[original_index];
+                glossary_translation(&seg.text, rules, bundle, context)
+            })
+            .or(same_name.as_deref());
+        if let Some(target) = known {
+            for &orig_idx in idx_map.get(&seg.dedup_key).into_iter().flatten() {
+                translations[orig_idx] = Some((Some(target.to_string()), true));
             }
+            continue;
         }
         to_translate.push(unique_idx);
     }
@@ -727,6 +843,7 @@ where
                 bundle,
                 prompt_context,
                 rules: qa_rules.remove(id).unwrap_or_default(),
+                current: again.and_then(|texts| texts.get(id)).cloned(),
             }
         })
         .collect();
@@ -1102,6 +1219,7 @@ mod tests {
             "ja-en",
             &db,
             &HashMap::new(),
+            None,
         )
         .await
         .unwrap();
@@ -1141,6 +1259,7 @@ mod tests {
             "ja-en",
             &db,
             &HashMap::new(),
+            None,
         )
         .await
         .unwrap();
@@ -1616,7 +1735,7 @@ mod tests {
         .await
         .unwrap();
         for (id, source, kind, sequence) in [
-            ("term-name", "勇者", "actor_name", 0_i64),
+            ("term-name", "勇者の証", "actor_name", 0_i64),
             ("term-dialogue", "剣を取れ", "dialogue", 1_i64),
         ] {
             sqlx::query(
@@ -1681,12 +1800,12 @@ mod tests {
         }
 
         let provider = MockProvider::new(vec![
-            Ok(vec!["Hero".to_string()]),
+            Ok(vec!["Hero's Proof".to_string()]),
             Ok(vec!["Take the Sword".to_string()]),
         ]);
         run_inner(
             vec![
-                ("term-name".to_string(), "勇者".to_string()),
+                ("term-name".to_string(), "勇者の証".to_string()),
                 ("term-dialogue".to_string(), "剣を取れ".to_string()),
             ],
             &provider,
@@ -2932,6 +3051,7 @@ mod tests {
             None,
             Some(&cancel),
             // The user presses "Stop" while the first batch is running.
+            None,
             |_, _| cancel.store(true, Ordering::SeqCst),
         )
         .await
@@ -2949,4 +3069,7 @@ mod tests {
             (String::new(), "untranslated".to_string())
         );
     }
+
+    /// Names of the glossary in the lines (plan GS).
+    mod names;
 }

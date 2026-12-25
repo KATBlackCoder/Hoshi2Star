@@ -41,6 +41,8 @@ taper, aucune IA nécessaire.
    personnel. Mets-y une **copie** de chaque jeu, un dossier par jeu, puis « Réessayer ». Ensuite, choisis le jeu dans la liste, puis sa langue
    et celle de la traduction. « Autre dossier… » permet de coller le chemin d'un jeu rangé ailleurs.
 3. **« Tout faire »** : le programme cherche les noms, les traduit, puis demande combien de lignes traduire.
+   - Si deux noms se contredisent (`リン → Lynn`, mais `魔法使いリン → Rin the Wizard`), il les montre avant les lignes : corrige l'un des deux,
+     ou « Continuer ainsi ». Sans réponse, rien ne change.
    - « Tout traduire directement » : il traduit tout, contrôle, et écrit le zip dans le dossier du jeu, sans autre question.
    - « Choisir un nombre… » : il traduit ce nombre de lignes, te les montre (20 au plus), puis repose la question pour le reste.
 4. **La fin.** Entre deux traits : le jeu est traduit, le nombre de lignes, le chemin du zip et quoi en faire. Puis « Ouvrir le dossier du
@@ -66,8 +68,11 @@ Bon à savoir :
   dit lequel manque. Un texte sur plusieurs lignes se tape ligne par ligne.
 - **« Voir les lignes signalées »** montre celles qui ne bloquent pas l'export (par exemple un nom traduit autrement que prévu). Garde-les, ou
   choisis-en une pour la corriger.
-- **« Relire les noms »** : choisis un nom pour changer sa traduction. Les lignes déjà traduites ne sont pas réécrites ; celles qui n'ont pas le
-  nouveau nom sont ensuite dans les lignes signalées.
+- **« Relire les noms »** : une liste courte, les plus utilisés d'abord, par exemple `リン → Rin · 12 lignes`. Un nom qui en contient un autre est
+  juste en dessous (`└`). Choisis un nom pour le corriger ou le retirer, ou « Ajouter un nom… ».
+  - Après une correction, le programme compte les lignes déjà traduites sans le nouveau nom et propose de les retraduire (Non par défaut).
+    Une ligne ne change que si la nouvelle réponse est meilleure. Celles que tu as corrigées toi-même ne sont jamais retraduites.
+  - **Retirer un nom vaut pour tous tes jeux.** Les lignes déjà traduites ne changent pas. L'ajouter de nouveau le remet en service.
 - **« Retirer ce projet de la liste »** demande une confirmation. Perdu : les traductions du projet, ses noms traduits, ses options, la copie des
   fichiers d'origine. Gardé : le dossier du jeu, le zip, les lignes que tu as corrigées toi-même (mémoire de traduction), les noms partagés avec
   tous les projets. Refusé pendant une traduction de ce projet.
@@ -110,7 +115,7 @@ hoshi2star-cli export 3fa94c21                   écrit hoshi2star.zip dans le d
 | `models [--provider] [--url]` | Les modèles du serveur. |
 | `options <projet> [--text-fit on\|off] [--enable\|--disable <catégorie>]` | Ajustement du texte et textes en plus. |
 | `glossary scan\|list\|add\|edit\|archive\|translate <projet>` | Noms et termes du jeu. |
-| `translate <projet> [--limit N]` | Traduit ce qui reste. |
+| `translate <projet> [--limit N \| --again <TERME>]` | Traduit ce qui reste. `--again` : retraduit les lignes déjà traduites sans la traduction de ce nom. |
 | `segments <projet> [--status] [--critical] [--search]` | Lire les lignes. |
 | `set <projet>` | Écrire des corrections, lues en JSON sur l'entrée standard. |
 | `qa <projet>` | Erreurs trouvées. Le code de sortie reste 0. `linesByType` compte les lignes, `report.errorsByType` les erreurs. |
@@ -126,6 +131,18 @@ echo '[{"id": "37bbe061-e319-4fa4-a338-2c4e05c21db6", "target": "Aoi"}]' | hoshi
 
 **Phrase voisine recopiée.** Si le modèle ajoute à une ligne le texte de la suivante, la réponse est refusée et la ligne redemandée seule, deux
 fois au plus. Sans bonne réponse, elle reste non traduite et comptée en échec (code 3).
+
+**Noms.** `glossary list` donne la liste courte : personnages, lieux et noms propres, ce que tu as ajouté ou modifié, puis les objets,
+compétences, classes, états et mots de menu présents dans au moins deux lignes. `glossary translate`, « Tout faire » et le contrôle des noms
+manquants suivent la même liste. Rien n'est supprimé : `--all` et `--search` montrent tout.
+
+- `--json` : `lines` (nombre de lignes), `linkedTo` (nom contenu dans celui-ci) et `contradictions` (paires `name`, `inside`), aussi annoncées
+  dans `warnings` (`names_contradict`).
+- `glossary add` et `edit` rendent `linesToRedo` (lignes à retraduire avec `translate --again`) et `linesProtected` (laissées, car
+  peut-être écrites à la main).
+- Une ligne qui est exactement un nom du glossaire reprend sa traduction, sans appel au modèle ; ta propre correction de cette ligne passe avant.
+- Une ligne traduite sans un nom attendu est redemandée seule, une fois. La seconde réponse n'est gardée que si le contrôle la trouve meilleure.
+- `translate --again` : code 3 si des lignes ont gardé leur ancienne traduction, faute de meilleure réponse.
 
 **Export.** Il est refusé si une ligne n'est pas traduite ou a une erreur QA critique. Aucune option ne contourne ce refus.
 Une marque technique `⟦ph_…⟧` restée dans une traduction est une erreur critique (`unknown_placeholder`).
@@ -197,5 +214,6 @@ doublée d'un signe : `✓` réussi, `!` à revoir, `✗` erreur.
 - La langue interne d'un jeu MV/MZ (`locale`) n'est pas changée : l'export avertit. Celui de l'app peut le faire.
 - Wolf RPG : `glossary scan` ne trouve que les noms des personnages qui parlent.
 - Archiver un terme agit sur tous les projets. Un nouveau scan peut le remettre si des lignes ont changé.
-- `glossary list` et `translate` se limitent aux noms ; `--all` ajoute les mots ordinaires.
+- Un objet dont le nom composé (炎の剣) est cité dans des dialogues n'y est pas toujours reconnu : il peut manquer à la liste courte. Ajoute-le.
+- Lignes importées d'un pack `.h2s` sans sa mémoire de traduction : rien ne dit qu'une personne les a écrites. `--again` peut les retraduire.
 - Pas de commande pour supprimer un projet : le menu ou l'app. Pas de mise à jour d'un jeu ni de pack `.h2s` : l'app les garde.

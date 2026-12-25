@@ -1,5 +1,23 @@
 # Tasks — Hoshi2Star
 
+## Plan GS — un glossaire simple (2026-12-25)
+
+Branche `claude/relaxed-bohr-io4l63`, depuis `85fd421` (PR #50 fusionnée). Demande de l'utilisateur, relayée par une autre session Claude : « il faut
+rendre le glossary simple et eviter les noms avec beaucoup de nom comme dans un dictionnaire ». Les règles vont dans le cœur partagé
+(`core/terminology`, `llm`) : la page du plan WB les reprendra.
+
+- [x] GS-1 Liste courte, dans la requête `names_only` : noms propres et termes de l'utilisateur toujours ; objets, compétences, classes, états et
+  mots de menu à partir de deux lignes. Rien n'est supprimé en base.
+- [x] GS-2 `core/terminology/names.rs` : ordre (lignes, noms liés ensemble). « Relire les noms » : `リン → Rin · 12 lignes`.
+- [x] GS-3 Menu : corriger, ajouter, retirer. Retirer vaut pour tous les projets (statut de l'entrée) : c'est dit avant le oui.
+- [x] GS-4 Noms propres qui se contredisent : `names.rs`, montrés avant les lignes, choix de l'utilisateur, « continuer ainsi » possible.
+- [x] GS-5 Ligne égale à un nom du glossaire : traduction reprise sans appel. Une correction à la main de cette ligne gagne.
+- [x] GS-6 Nom non respecté : un seul appel de plus par ligne, réponse gardée seulement si son score QA est meilleur, sans erreur critique.
+- [x] GS-7 Nom corrigé : retraduire sur demande les lignes qui ne le respectent pas (`translate --again <NOM>`). Protégées : lignes relues, et
+  toute ligne dont le texte a une entrée en mémoire de traduction. L'ancienne traduction reste, sauf réponse meilleure.
+- [x] GS-8 Commentaire de `write_zip` remis à sa place.
+- [x] GS-9 Tests, contrôles complets, écrans relus, docs, journal, reprise.
+
 ## Plan CV — une fin visible, et relire dans le menu (2026-12-25)
 
 Branche `claude/relaxed-bohr-io4l63`, depuis `37d8a9c` (PR #49 fusionnée). Demande de l'utilisateur après son second essai, relayée par une autre

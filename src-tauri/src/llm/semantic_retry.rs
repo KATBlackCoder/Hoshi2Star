@@ -6,12 +6,16 @@
 //! against the original semantic context before it can replace the first
 //! output.
 
-use crate::core::{qa, terminology::resolver::QaTerminologyRule};
+use crate::core::{
+    qa,
+    terminology::resolver::{hints_after_miss, QaTerminologyRule},
+};
 use crate::llm::context::SegmentPromptContext;
 use crate::llm::provider::{LlmProvider, TranslationContext};
 use crate::llm::split::{llm_translate_with_split, PipelineBatchMetrics};
 use crate::llm::tokenizer::Tokenized;
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 
 pub(crate) struct SemanticRetryRequest<'a> {
     pub source_text: &'a str,
@@ -34,11 +38,7 @@ pub(crate) async fn retry<P: LlmProvider>(
     provider: &P,
     db: &SqlitePool,
 ) -> SemanticRetryOutcome {
-    let reduced_context = request.prompt_context.cloned().map(|mut context| {
-        context.previous.clear();
-        context.following.clear();
-        context
-    });
+    let reduced_context = without_neighbors(request.prompt_context);
 
     let mut metrics = PipelineBatchMetrics::default();
     for prompt_context in [reduced_context, None] {
@@ -83,4 +83,47 @@ pub(crate) async fn retry<P: LlmProvider>(
         recovered_target: None,
         metrics,
     }
+}
+
+fn without_neighbors(context: Option<&SegmentPromptContext>) -> Option<SegmentPromptContext> {
+    context.cloned().map(|mut context| {
+        context.previous.clear();
+        context.following.clear();
+        context
+    })
+}
+
+/// A line whose answer left out names of the glossary.
+pub(crate) struct NameRetryRequest<'a> {
+    pub tokenized: &'a Tokenized,
+    pub translation_context: &'a TranslationContext,
+    pub terminology_rules: &'a [QaTerminologyRule],
+    /// Entries of the names that were left out.
+    pub missed: &'a HashSet<String>,
+    pub prompt_context: Option<&'a SegmentPromptContext>,
+}
+
+/// Ask for a line once, alone, with the names it left out as required ones.
+/// One request, whatever comes back: this is not worth more.
+pub(crate) async fn ask_for_names<P: LlmProvider>(
+    request: NameRetryRequest<'_>,
+    provider: &P,
+) -> Option<String> {
+    let mut context = request.translation_context.clone();
+    context.segment_contexts = vec![without_neighbors(request.prompt_context)];
+    context.terminology_hints = hints_after_miss(request.terminology_rules, |rule| {
+        request.missed.contains(&rule.entry_id)
+    });
+    let answer = provider
+        .translate(vec![request.tokenized.text.clone()], context)
+        .await;
+    let answer = match answer {
+        Ok(answers) => answers.into_iter().next()?,
+        Err(error) => {
+            log::warn!("[h2s] a line without its names could not be asked again: {error}");
+            return None;
+        }
+    };
+    let restored = request.tokenized.restore(&answer).ok()?;
+    (!restored.trim().is_empty()).then_some(restored)
 }

@@ -237,8 +237,8 @@ fn glossary_translate_splits_the_requests_cut_by_a_gateway() {
     let world = World::new();
     let (server, id) = scanned(&world, "mz");
     let names = terms(&world, &id, &[]).len();
-    assert!(names > 20, "{names}");
-    server.fail_when(|call| (call.texts.len() > 5).then_some(524));
+    assert!(names > 8, "{names}");
+    server.fail_when(|call| (call.texts.len() > 2).then_some(524));
 
     let run = world.run_json(&["glossary", "translate", &id]);
 
@@ -246,8 +246,9 @@ fn glossary_translate_splits_the_requests_cut_by_a_gateway() {
     assert_eq!(run.json()["data"]["translated"], names);
     let sizes = request_sizes(&server);
     // Never the same request twice, and the size that works is kept.
-    assert_eq!(sizes[..3], [20, 10, 5], "{sizes:?}");
-    assert!(sizes[3..].iter().all(|size| *size <= 5), "{sizes:?}");
+    assert_eq!(sizes[..2], [names, names / 2], "{sizes:?}");
+    let works = sizes.iter().position(|size| *size <= 2).unwrap();
+    assert!(sizes[works..].iter().all(|size| *size <= 2), "{sizes:?}");
 }
 
 #[test]
@@ -295,4 +296,127 @@ fn the_batch_size_of_the_settings_bounds_the_terms_of_a_request() {
     world.data(&["glossary", "translate", &id]);
     let sizes = request_sizes(&server);
     assert!(sizes.iter().all(|size| *size <= 4), "{sizes:?}");
+}
+
+// ── Plan GS: a short list of names ───────────────────────────────────────────
+
+fn sources(list: &serde_json::Value) -> Vec<String> {
+    let terms = list["terms"].as_array().unwrap().iter();
+    terms
+        .map(|term| term["source"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn the_list_is_short_and_nothing_is_lost() {
+    let world = World::new();
+    let (_server, id) = scanned(&world, "mz");
+    let list = world.data(&["glossary", "list", &id]);
+    let names = sources(&list);
+    assert_eq!(names.len(), 10, "{names:?}");
+    for kept in ["リン", "魔法使いリン", "案内人", "ゴールド"] {
+        assert!(names.iter().any(|name| name == kept), "{kept}: {names:?}");
+    }
+    let lines: Vec<_> = (list["terms"].as_array().unwrap().iter())
+        .map(|term| term["lines"].as_i64().unwrap())
+        .collect();
+    assert_eq!(lines.iter().max(), lines.first(), "{lines:?}");
+    // Linked names follow each other.
+    let wizard = names
+        .iter()
+        .position(|name| name == "魔法使いリン")
+        .unwrap();
+    assert_eq!(names[wizard - 1], "リン");
+    assert_eq!(list["terms"][wizard]["linkedTo"], "リン");
+
+    let word = "防御力";
+    assert!(!names.iter().any(|name| name == word));
+    let all = sources(&world.data(&["glossary", "list", &id, "--all"]));
+    assert!(all.len() > 70 && all.iter().any(|name| name == word));
+    let found = world.data(&["glossary", "list", &id, "--search", word]);
+    assert!(sources(&found).iter().any(|name| name == word));
+    // Once the user gave its translation, it stays.
+    world.data(&["glossary", "edit", &id, word, "--target", "Défense"]);
+    let names = sources(&world.data(&["glossary", "list", &id]));
+    assert!(names.iter().any(|name| name == word), "{names:?}");
+}
+
+#[test]
+fn contradictions_are_told_and_change_nothing() {
+    let world = World::new();
+    let (server, id) = scanned(&world, "mz");
+    server.answer("リン", "Lynn");
+    server.answer("魔法使いリン", "Rin the Wizard");
+    let run = world.run_json(&["glossary", "translate", &id]);
+    assert_eq!(run.code, 0, "{run:#?}");
+    let warned = |run: &crate::world::Run| {
+        let answer = run.json();
+        let mut warnings = answer["warnings"].as_array().unwrap().iter();
+        warnings.any(|warning| warning["code"] == "names_contradict")
+    };
+    assert!(warned(&run), "{run:#?}");
+    // Also when the page shows neither of them.
+    let run = world.run_json(&["glossary", "list", &id, "--limit", "1"]);
+    assert!(warned(&run), "{run:#?}");
+    let pairs = run.json()["data"]["contradictions"].clone();
+    assert_eq!(pairs.as_array().unwrap().len(), 1, "{pairs}");
+    assert_eq!(pairs[0]["name"]["target"], "Rin the Wizard");
+    assert_eq!(pairs[0]["inside"]["target"], "Lynn");
+
+    world.data(&["glossary", "edit", &id, "リン", "--target", "Rin"]);
+    let run = world.run_json(&["glossary", "list", &id]);
+    assert!(!warned(&run), "{run:#?}");
+}
+
+#[test]
+fn a_corrected_name_is_applied_on_request_but_not_to_lines_written_by_hand() {
+    let world = World::new();
+    let (server, id) = scanned(&world, "mz");
+    world.data(&["glossary", "translate", &id]);
+    world.data(&["translate", &id]);
+    let targets = || {
+        let found = world.data(&["segments", &id, "--search", "ゴールド"])["segments"].clone();
+        let target = |whole: bool| {
+            let mut lines = found.as_array().unwrap().iter();
+            let line = lines.find(|line| (line["source"] == "ゴールド") == whole);
+            line.unwrap().clone()
+        };
+        (target(true), target(false))
+    };
+    let before = targets().1["target"].clone();
+
+    let saved = world.data(&["glossary", "edit", &id, "ゴールド", "--target", "Or"]);
+    assert_eq!(saved["linesToRedo"], 2, "{saved}");
+    assert_eq!(saved["linesProtected"], 0, "{saved}");
+    // The model does no better for the sentence: it keeps its translation.
+    let calls = server.calls().len();
+    let run = world.run_json(&["translate", &id, "--again", "ゴールド"]);
+    assert_eq!(run.code, 3, "{run:#?}");
+    let (name, sentence) = targets();
+    assert_eq!(name["target"], "Or");
+    assert_eq!(sentence["target"], before);
+    // Once, and once more for the name.
+    assert_eq!(server.calls().len() - calls, 2);
+
+    server.answer("所持金は⟦ph_0⟧ゴールドです。", "Tu as ⟦ph_0⟧ en or.");
+    let run = world.run_json(&["translate", &id, "--again", "ゴールド"]);
+    assert_eq!(run.code, 0, "{run:#?}");
+    let (_, sentence) = targets();
+    assert_eq!(sentence["target"], "Tu as \\V[1] en or.");
+    let calls = server.calls().len();
+    let run = world.run_json(&["translate", &id, "--again", "ゴールド"]);
+    assert_eq!((run.code, server.calls().len()), (0, calls), "{run:#?}");
+
+    // A sentence written by hand is left alone.
+    let edit = serde_json::json!([{ "id": sentence["id"], "target": "Il te reste \\V[1] en or." }]);
+    let run = world.run_with_input(&["--json", "set", &id], &edit.to_string());
+    assert_eq!(run.code, 0, "{run:#?}");
+    let saved = world.data(&["glossary", "edit", &id, "ゴールド", "--target", "Pièces"]);
+    assert_eq!(saved["linesToRedo"], 1, "{saved}");
+    assert_eq!(saved["linesProtected"], 1, "{saved}");
+    let run = world.run_json(&["translate", &id, "--again", "ゴールド"]);
+    assert_eq!(run.code, 0, "{run:#?}");
+    let (name, sentence) = targets();
+    assert_eq!(name["target"], "Pièces");
+    assert_eq!(sentence["target"], "Il te reste \\V[1] en or.");
 }

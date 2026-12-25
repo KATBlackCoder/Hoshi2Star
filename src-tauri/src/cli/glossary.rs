@@ -9,14 +9,16 @@ use serde_json::{json, Value};
 
 use crate::cli::args::{GlossaryAction, GlossaryListArgs, ModelArgs, ProjectArg, TermArgs};
 use crate::cli::entries::Entry;
-use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome};
+use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::progress::Meter;
 use crate::cli::{projects, server, signals, Context};
 use crate::commands::terminology::{
     save_term_core, scan_terminology_core, terminology_provider, translate_terminology_core,
     TermChange, TranslateTerminologyCommandInput, TranslateTermsError,
 };
-use crate::core::terminology::repository::{self, MAX_PAGE_SIZE};
+use crate::core::terminology::names::{self, Name};
+use crate::core::terminology::renamed::outdated_lines;
+use crate::core::terminology::repository;
 use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
 use crate::core::terminology::translator::{terms_per_request, OnGatewayTimeout};
 use crate::core::terminology::types::{
@@ -29,6 +31,8 @@ use crate::state::AppState;
 
 /// Time between two progress lines.
 const LINE_INTERVAL: Duration = Duration::from_secs(5);
+/// Pairs of names that contradict each other, in one message.
+const CONTRADICTIONS_SHOWN: usize = 5;
 
 pub async fn glossary(context: &Context, action: GlossaryAction) -> CommandResult {
     match action {
@@ -94,26 +98,15 @@ fn term_error(context: &Context, error: TerminologyError) -> CliError {
     }
 }
 
-/// The active terms a query finds, page after page.
+/// The active terms a query finds.
 async fn all_terms(
     context: &Context,
     state: &AppState,
-    mut query: TerminologyQuery,
+    query: TerminologyQuery,
 ) -> Result<Vec<TerminologyEntryView>, CliError> {
-    query.page = 0;
-    query.page_size = MAX_PAGE_SIZE;
-    let mut terms = Vec::new();
-    loop {
-        let page = repository::list(&state.db, &query)
-            .await
-            .map_err(|error| term_error(context, error))?;
-        let last = page.items.len() < MAX_PAGE_SIZE as usize;
-        terms.extend(page.items);
-        if last {
-            return Ok(terms);
-        }
-        query.page += 1;
-    }
+    names::all_entries(&state.db, query)
+        .await
+        .map_err(|error| term_error(context, error))
 }
 
 fn query(project: &Project) -> TerminologyQuery {
@@ -135,6 +128,7 @@ fn term_json(term: &TerminologyEntryView) -> Value {
         "type": term.semantic_type,
         "partOfSpeech": term.part_of_speech,
         "count": term.occurrence_count,
+        "lines": term.line_count,
         "enforcement": translation.map(|translation| translation.enforcement),
         "global": translation.is_some_and(|translation| translation.project_id.is_none()),
         "examples": term
@@ -143,6 +137,54 @@ fn term_json(term: &TerminologyEntryView) -> Value {
             .map(|context| &context.source_text)
             .collect::<Vec<_>>(),
     })
+}
+
+/// The short list of a project: what is shown, translated and counted.
+fn names_of(project: &Project) -> TerminologyQuery {
+    TerminologyQuery {
+        names_only: true,
+        ..query(project)
+    }
+}
+
+/// Names that contradict each other, one inside the other.
+fn contradictions_json(terms: &[TerminologyEntryView]) -> Vec<Value> {
+    names::contradictions(terms)
+        .into_iter()
+        .map(|found| {
+            json!({
+                "name": term_json(found.name),
+                "inside": term_json(found.inside),
+            })
+        })
+        .collect()
+}
+
+/// Said to whoever runs the commands: the menu asks about it instead.
+fn warn_of_contradictions(outcome: &mut Outcome, lang: Lang, found: &[Value]) {
+    if found.is_empty() {
+        return;
+    }
+    let text = |term: &Value| {
+        let field = |name: &str| term[name].as_str().unwrap_or_default().to_string();
+        format!("{} → {}", field("source"), field("target"))
+    };
+    let mut pairs: Vec<String> = found
+        .iter()
+        .take(CONTRADICTIONS_SHOWN)
+        .map(|pair| format!("{} / {}", text(&pair["inside"]), text(&pair["name"])))
+        .collect();
+    if found.len() > pairs.len() {
+        pairs.push("…".into());
+    }
+    let pairs = pairs.join(" ; ");
+    outcome.warn(
+        "names_contradict",
+        lang.tr(
+            format!("Des noms se contredisent : {pairs}. À corriger avec glossary edit, ou à laisser."),
+            format!("Names contradict each other: {pairs}. Correct them with glossary edit, or leave them."),
+        ),
+    );
 }
 
 async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
@@ -197,15 +239,7 @@ async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
     let status = status?;
 
     let everything = all_terms(context, &state, query(&project)).await?;
-    let names = all_terms(
-        context,
-        &state,
-        TerminologyQuery {
-            names_only: true,
-            ..query(&project)
-        },
-    )
-    .await?;
+    let names = all_terms(context, &state, names_of(&project)).await?;
     let left = names
         .iter()
         .filter(|term| term.translation.is_none())
@@ -256,18 +290,36 @@ async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
 async fn list(context: &Context, args: GlossaryListArgs) -> CommandResult {
     let lang = context.lang();
     let (state, project) = opened(context, &args.project).await?;
-    let terms = all_terms(
+    // Whoever looks for a word wants it, name or not.
+    let short_list = !args.all && args.search.is_none();
+    let mut terms = all_terms(
         context,
         &state,
         TerminologyQuery {
             search: args.search.clone(),
-            // Whoever looks for a word wants it, name or not.
-            names_only: !args.all && args.search.is_none(),
-            untranslated_only: args.untranslated,
+            names_only: short_list,
             ..query(&project)
         },
     )
     .await?;
+    // Among all of them: one may be on another page, or translated.
+    let contradictions = if short_list {
+        contradictions_json(&terms)
+    } else {
+        Vec::new()
+    };
+    if args.untranslated {
+        terms.retain(|term| term.translation.is_none());
+    }
+    let terms: Vec<Name> = if short_list {
+        names::in_order(terms)
+    } else {
+        let name = |entry| Name {
+            entry,
+            linked_to: None,
+        };
+        terms.into_iter().map(name).collect()
+    };
     let shown: Vec<_> = terms
         .iter()
         .skip(args.offset as usize)
@@ -277,9 +329,18 @@ async fn list(context: &Context, args: GlossaryListArgs) -> CommandResult {
         "projectId": project.id,
         "total": terms.len(),
         "offset": args.offset,
-        "terms": shown.iter().map(|term| term_json(term)).collect::<Vec<_>>(),
+        "terms": shown
+            .iter()
+            .map(|name| {
+                let mut term = term_json(&name.entry);
+                term["linkedTo"] = json!(name.linked_to);
+                term
+            })
+            .collect::<Vec<_>>(),
+        "contradictions": contradictions,
     }))
     .title(projects::project_title(&project));
+    warn_of_contradictions(&mut outcome, lang, &contradictions);
     if shown.is_empty() {
         outcome = outcome.line(Mark::Plain, lang.tr("Aucun terme.", "No term."));
         let scanned = repository::was_scanned(&state.db, &project.id)
@@ -292,14 +353,15 @@ async fn list(context: &Context, args: GlossaryListArgs) -> CommandResult {
     }
     let rows = shown
         .iter()
-        .map(|term| {
+        .map(|name| {
+            let term = &name.entry;
             vec![
                 term.canonical_text.clone(),
                 term.translation
                     .as_ref()
                     .map_or_else(|| "-".into(), |known| known.target_text.clone()),
                 term.semantic_type.clone(),
-                lang.number(term.occurrence_count),
+                lang.number(term.line_count),
             ]
         })
         .collect();
@@ -310,7 +372,7 @@ async fn list(context: &Context, args: GlossaryListArgs) -> CommandResult {
                 lang.tr("Terme", "Term"),
                 lang.tr("Traduction", "Translation"),
                 lang.tr("Type", "Type"),
-                lang.tr("Fois", "Times"),
+                lang.tr("Lignes", "Lines"),
             ],
             rows,
         )
@@ -363,22 +425,30 @@ async fn save(
         .as_ref()
         .map_or("-", |known| known.target_text.as_str())
         .to_string();
-    let count = lang.number(term.occurrence_count);
-    let mut outcome = Outcome::new(json!({ "projectId": project.id, "term": term_json(&term) }))
-        .title(projects::project_title(project))
-        .line(
-            Mark::Ok,
-            lang.tr(
-                format!(
-                    "{} → {target} ({}), {count} fois dans ce jeu.",
-                    term.canonical_text, term.semantic_type
-                ),
-                format!(
-                    "{} → {target} ({}), {count} times in this game.",
-                    term.canonical_text, term.semantic_type
-                ),
+    let outdated = outdated_lines(&state.db, &project.id, &term.id)
+        .await
+        .map_err(|error| term_error(context, error))?;
+    let lines = lang.lines(term.line_count as usize);
+    let mut outcome = Outcome::new(json!({
+        "projectId": project.id,
+        "term": term_json(&term),
+        "linesToRedo": outdated.lines.len(),
+        "linesProtected": outdated.protected,
+    }))
+    .title(projects::project_title(project))
+    .line(
+        Mark::Ok,
+        lang.tr(
+            format!(
+                "{} → {target}, dans {lines} de ce jeu.",
+                term.canonical_text
             ),
-        );
+            format!(
+                "{} → {target}, in {lines} of this game.",
+                term.canonical_text
+            ),
+        ),
+    );
     if global {
         outcome = outcome.line(
             Mark::Plain,
@@ -408,7 +478,8 @@ async fn save(
     .fetch_one(&state.db)
     .await
     .map_err(|error| context.engine_error(error))?;
-    if done > 0 {
+    // The menu asks what to do with them.
+    if done > 0 && !context.in_menu {
         let done = lang.lines(done as usize);
         outcome.warn(
             "lines_already_translated",
@@ -423,10 +494,18 @@ async fn save(
             super::shell_quoted(&term.canonical_text)
         ));
     }
+    if !outdated.lines.is_empty() {
+        outcome = outcome.next(format!(
+            "translate {} --again {}",
+            short(project),
+            super::shell_quoted(&term.canonical_text)
+        ));
+    }
     Ok(outcome.next(format!("glossary list {}", short(project))))
 }
 
-async fn known(
+/// The entry of a term that must exist.
+pub async fn known(
     context: &Context,
     state: &AppState,
     project: &Project,
@@ -694,6 +773,10 @@ async fn translate(
         );
     }
     if translated > 0 {
+        if !context.in_menu {
+            let names = all_terms(context, &state, names_of(&project)).await?;
+            warn_of_contradictions(&mut outcome, lang, &contradictions_json(&names));
+        }
         // CL-D7: a wrong name would spread to the whole game.
         outcome = outcome.line(
             Mark::Warn,

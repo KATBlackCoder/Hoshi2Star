@@ -73,7 +73,7 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `menu/games.rs`, `games.rs` | « Ouvrir un jeu… » et choix du dossier des jeux ; recherche des jeux de ce dossier, en lecture seule. |
 | `entries.rs` | Entrées du menu d'un jeu, sur deux niveaux. Les messages y prennent leur nom : ils ne peuvent pas en citer une absente. |
 | `menu/ending.rs` | Fin d'un export : résumé, puis question ; ouverture du dossier dans le gestionnaire de fichiers. |
-| `menu/names.rs`, `menu/project.rs` | Relire et corriger les noms (`glossary edit`) ; dossier introuvable et retrait d'un projet (`delete_project_core`). |
+| `menu/names.rs`, `menu/project.rs` | Relire, corriger, ajouter, retirer les noms (`glossary …`), noms qui se contredisent ; dossier introuvable et retrait d'un projet (`delete_project_core`). |
 | `menu/correct.rs`, `reasons.rs` | Lignes bloquées ou signalées, par le code de `set` et la liste de l'export ; erreurs QA en mots simples, pour le menu seul. |
 | `menu/setup.rs` | Serveur et modèle choisis dans le menu : premier lancement, « Réglages », « Tout faire ». |
 | `ollama.rs` | Ollama dans le menu : trouvé ou non, comment l'installer ou le démarrer, téléchargement d'un modèle avec sa barre. |
@@ -114,7 +114,7 @@ mise en page.
 | `qa.rs` | Règles QA d'un segment (enum `QaError`) et score. |
 | `report.rs` | Aperçu QA, audit avant export (bloque sur erreur critique), rapport HTML. |
 | `text_fit/` | **Mise en page commune** (ADR-009) : trait `TextBox` et échelle unique `fit()` (`fit.rs`), réglages et choix de l'adaptateur `engine_fit()` (`settings.rs`), polices (`font.rs`), coupure des lignes (`wrap.rs`), jetons (`token.rs`), fenêtre mesurée (`measured.rs`), scan (`scan.rs`). Seul `engine_fit()` lit le moteur. |
-| `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). |
+| `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). `names.rs` : ordre de la liste courte (`names_only`, dans `repository.rs`), noms liés, contradictions. `renamed.rs` : lignes à retraduire après un changement de nom, sans celles d'une personne. |
 | `originals.rs` | Instantané d'origine des fichiers MV/MZ (le format est dans `engines/mv_mz/originals.rs`). |
 | `project_lock.rs` | Verrou par projet entre opérations et entre programmes (`<data_dir>/locks/`, libéré par le système si le programme plante) : `ProjectLock::acquire` pour opérer, `for_edit` pour écrire une ligne ; `WolfUnpackLock` pour le déchiffrement Wolf. |
 | `run_status.rs` | État du dernier run d'un projet, dans un fichier que tout programme peut lire. |
@@ -126,13 +126,13 @@ mise en page.
 
 | Chemin | Rôle |
 |---|---|
-| `pipeline.rs` | Orchestration par lots : dédoublonnage, TM, jetons, contexte, appel, restauration, QA, écriture, événements, pauses. |
+| `pipeline.rs` | Orchestration par lots : dédoublonnage, TM, ligne égale à un nom du glossaire, jetons, contexte, appel, restauration, QA, écriture, événements, pauses. |
 | `provider.rs` | Trait `LlmProvider` et `OpenAiCompatibleProvider` (Ollama et API compatibles). |
 | `ollama.rs` | Propre à Ollama : télécharger un modèle (`/api/pull`), modèles conseillés et leur taille. |
 | `tokenizer.rs` | Codes d'échappement → `⟦ph_N⟧` avant envoi, restauration après (ADR-002). `unknown_marks` : règle unique des marques inventées par le modèle, pour la réception, la QA et la TM. |
 | `gateway.rs` | Délais dépassés (HTTP 524) : taille de lot qui passe, panne après trois lignes ou termes seuls. |
 | `split.rs`, `semantic_retry.rs` | Découpe récursive d'un lot en échec ; nouvel essai d'un seul segment, sans ses voisines. |
-| `reception.rs` | Dernier contrôle avant l'écriture : règle de `core/qa.rs`, avec les traductions des voisines du même lot ; redemande la ligne fautive seule. |
+| `reception.rs` | Dernier contrôle avant l'écriture : règle de `core/qa.rs`, avec les traductions des voisines du même lot ; redemande la ligne fautive seule, et une fois celle à qui il manque un nom ; une ligne retraduite (`pipeline::rerun`) garde son texte sauf réponse meilleure. |
 | `batch.rs`, `progress.rs`, `prompts.rs` | Lots et dédoublonnage ; événements `h2s://llm/*` (`RunEvent`, trait `RunEvents` : le pipeline ne connaît pas Tauri) ; gabarits (`src-tauri/prompts/`). |
 | `context/` | Contexte envoyé au LLM, par moteur (`mv_mz.rs`, `wolf.rs`). |
 

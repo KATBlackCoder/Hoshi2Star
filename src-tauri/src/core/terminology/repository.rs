@@ -32,6 +32,7 @@ struct EntryRow {
     origin: String,
     confidence: f64,
     occurrence_count: i64,
+    line_count: i64,
     translation_id: Option<String>,
     target_language: Option<String>,
     translation_project_id: Option<String>,
@@ -87,7 +88,8 @@ fn push_occurrence_join<'args>(
     project_id: Option<&'args str>,
 ) {
     builder.push(
-        " LEFT JOIN (SELECT entry_id, SUM(occurrence_count) AS occurrence_count \
+        " LEFT JOIN (SELECT entry_id, SUM(occurrence_count) AS occurrence_count, \
+          COUNT(DISTINCT segment_id) AS line_count \
           FROM terminology_occurrences",
     );
     if let Some(project_id) = project_id {
@@ -139,9 +141,20 @@ fn push_common_filters<'args>(
             .push_bind(status.as_str());
     }
     if query.names_only {
-        builder.push(
-            " AND (entry.semantic_type != 'general' OR entry.part_of_speech = 'proper_noun')",
-        );
+        // A translation without a provider was written by a person.
+        builder
+            .push(
+                " AND (entry.part_of_speech = 'proper_noun' \
+                  OR entry.origin IN ('manual', 'import', 'legacy_glossary') \
+                  OR (entry.semantic_type != 'general' AND occurrence.line_count > 1) \
+                  OR EXISTS (SELECT 1 FROM terminology_translations written \
+                     WHERE written.entry_id = entry.id AND written.provider_id IS NULL \
+                       AND written.target_language = ",
+            )
+            .push_bind(query.target_language.trim().to_lowercase())
+            .push(" AND (written.project_id IS NULL OR written.project_id = ")
+            .push_bind(query.project_id.as_deref())
+            .push(")))");
     }
     if query.untranslated_only {
         builder
@@ -183,6 +196,7 @@ pub async fn list(pool: &SqlitePool, query: &TerminologyQuery) -> Result<Paginat
                 entry.normalized_text, entry.reading, entry.part_of_speech, \
                 entry.semantic_type, entry.sense_key, entry.status, entry.origin, \
                 entry.confidence, COALESCE(occurrence.occurrence_count, 0) AS occurrence_count, \
+                COALESCE(occurrence.line_count, 0) AS line_count, \
                 translation.id AS translation_id, \
                 translation.target_language AS target_language, \
                 translation.project_id AS translation_project_id, \
@@ -392,6 +406,7 @@ impl EntryRow {
             origin: TermOrigin::from_str(&self.origin)?,
             confidence: self.confidence,
             occurrence_count: self.occurrence_count,
+            line_count: self.line_count,
             translation,
             has_project_translation: self.has_project_translation != 0,
             has_global_translation: self.has_global_translation != 0,
@@ -447,6 +462,7 @@ pub async fn create_entry(
         origin: TermOrigin::Manual,
         confidence: 1.0,
         occurrence_count: 0,
+        line_count: 0,
         translation: None,
         has_project_translation: false,
         has_global_translation: false,
@@ -505,6 +521,7 @@ pub async fn update_entry(
         origin: current_origin(pool, &input.id).await?,
         confidence: current_confidence(pool, &input.id).await?,
         occurrence_count: occurrence_count(pool, &input.id, None).await?,
+        line_count: 0,
         translation: None,
         has_project_translation: false,
         has_global_translation: false,

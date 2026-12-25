@@ -257,25 +257,18 @@ pub fn measure_line_units(line: &str) -> f32 {
 // ---------------------------------------------------------------------------
 
 fn check_terminology(target: &str, rules: &[QaTerminologyRule]) -> Vec<QaError> {
-    let target_lower = target.to_lowercase();
     rules
         .iter()
-        .filter_map(|rule| {
+        .filter(|rule| !rule.is_respected_by(target))
+        .map(|rule| {
             let mut accepted = vec![rule.target.clone()];
             accepted.extend(rule.accepted_targets.iter().cloned());
-            if accepted
-                .iter()
-                .any(|candidate| target_lower.contains(&candidate.to_lowercase()))
-            {
-                return None;
-            }
-            let severity = terminology_severity(rule);
-            Some(QaError::TerminologyMismatch {
+            QaError::TerminologyMismatch {
                 entry_id: rule.entry_id.clone(),
                 source_term: rule.source.clone(),
                 expected_targets: accepted,
-                severity,
-            })
+                severity: terminology_severity(rule),
+            }
         })
         .collect()
 }

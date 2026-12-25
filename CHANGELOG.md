@@ -15,6 +15,9 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - The lines that block the export are shown with the reason in plain words, and can be corrected in the menu, starting from the current text. The check is done again after each one.
   - The menu ends a finished game with a separate block (lines, path of the zip, what to do with it) and a question: open the folder of the zip, go back, or quit. It says so when nothing has changed since the last zip.
   - The lines that are only pointed out can be read, kept or corrected in the menu, and the translation of a name can be changed there.
+  - The names of a game are a short list: characters, places and proper nouns, what you added or changed, and the items, skills, classes, states and menu words used in at least two lines. The most used come first, with their number of lines, and linked names together. Nothing is deleted: `glossary list --all` and `--search` show everything.
+  - Names can be corrected, added and removed in the menu. Names that contradict each other (one inside the other, with two translations) are shown before the lines are translated; you choose, or go on as they are.
+  - After a name is changed, the lines already translated without it can be translated again, on request (`translate --again`). Lines you corrected are never touched, and a line only changes for a better answer.
   - A project can be removed from the menu after a confirmation that says what is lost and what is kept. A project whose game folder is gone is marked in `list`, `status` and the menu, and never removed on its own.
   - The menu of a game has two levels: the usual entries first, the others behind "Read and correct…" and "More options…".
   - `qa` counts the lines of each error, not the errors; `--json` gives both (`linesByType`, `errorsByType`).
@@ -28,6 +31,7 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 - Change the settings to be read from disk again when they open, before each save and before each translation or A/B comparison. What another program changed in the meantime is shown, used and kept; the API key stays in memory for the same server only.
 - Change database writes to wait up to 60 seconds, instead of 5, for the one in progress, so that opening a large game no longer stops a translation of another project.
 - Change what happens when a gateway cuts a long request (HTTP 524, after 100 seconds on a RunPod proxy): the batch is split in two and the next ones keep a size that works, instead of the same batch being sent again until the translation stops. Three single lines cut in a row still stop it. Glossary terms are split the same way; a term that times out even alone is left untranslated and the others are saved.
+- Change how the glossary is applied while translating, in the app and in `hoshi2star-cli`. A line that is exactly a name of the glossary takes its translation without asking the model; your own correction of that line comes first. A line translated without an expected name is asked again alone, once at most, and the new answer is kept only if the QA finds it better.
 - Explain, in French and in English, that the app must be updated when the database comes from a newer, incompatible version.
 
 ### Fixed

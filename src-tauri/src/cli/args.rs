@@ -146,6 +146,9 @@ pub struct TranslateArgs {
     /// Ne traduire que N lignes, pour juger la qualité et la durée
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     pub limit: Option<u32>,
+    /// Retraduire les lignes déjà traduites qui n'ont pas la traduction de ce nom
+    #[arg(long, value_name = "TERME", conflicts_with = "limit")]
+    pub again: Option<String>,
     /// Minutes de travail avant une pause
     #[arg(long, value_name = "MIN", value_parser = clap::value_parser!(u64).range(1..=1440))]
     pub rest_every: Option<u64>,
@@ -216,7 +219,7 @@ pub enum GlossaryAction {
         project: ProjectArg,
         #[command(flatten)]
         model: ModelArgs,
-        /// Traduire aussi les mots ordinaires
+        /// Traduire tous les termes, et pas seulement la liste courte des noms
         #[arg(long)]
         all: bool,
     },
@@ -253,7 +256,7 @@ pub struct TermArgs {
 pub struct GlossaryListArgs {
     #[command(flatten)]
     pub project: ProjectArg,
-    /// Montrer aussi les mots ordinaires
+    /// Montrer tous les termes, et pas seulement la liste courte des noms
     #[arg(long)]
     pub all: bool,
     /// Seulement les termes sans traduction
@@ -338,11 +341,11 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Ne plus utiliser un terme, dans aucun projet", "Stop using a term, in any project"),
     ("Un ou plusieurs termes, écrits comme dans le jeu", "One or more terms, written as in the game"),
     ("Faire traduire par le modèle les noms qui n'ont pas de traduction", "Have the model translate the names without a translation"),
-    ("Traduire aussi les mots ordinaires", "Also translate the ordinary words"),
+    ("Traduire tous les termes, et pas seulement la liste courte des noms", "Translate every term, and not only the short list of names"),
     ("Sorte de terme : character, place, item, skill, general…", "Kind of term: character, place, item, skill, general…"),
     ("Force : required (exigé), preferred (préféré) ou contextual (indicatif)", "Strength: required, preferred or contextual (a mere hint)"),
     ("Utiliser aussi cette traduction dans les autres projets", "Also use this translation in the other projects"),
-    ("Montrer aussi les mots ordinaires", "Also show the ordinary words"),
+    ("Montrer tous les termes, et pas seulement la liste courte des noms", "Show every term, and not only the short list of names"),
     ("Seulement les termes sans traduction", "Only the terms without a translation"),
     ("Chercher un terme, nom ou mot ordinaire", "Look for a term, name or ordinary word"),
     ("Nombre de termes montrés (100 par défaut, 500 au plus)", "Number of terms shown (100 by default, 500 at most)"),
@@ -373,6 +376,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Serveur : ollama, lmstudio, openai, huggingface ou custom", "Server: ollama, lmstudio, openai, huggingface or custom"),
     ("Adresse du serveur ; demande aussi --provider", "Address of the server; also needs --provider"),
     ("Ne traduire que N lignes, pour juger la qualité et la durée", "Only translate N lines, to judge quality and duration"),
+    ("Retraduire les lignes déjà traduites qui n'ont pas la traduction de ce nom", "Translate again the translated lines that do not have the translation of this name"),
     ("Minutes de travail avant une pause", "Minutes of work before a rest"),
     ("Minutes de pause ; 0 = aucune pause", "Minutes of rest; 0 = no rest"),
     ("Modèle à utiliser", "Model to use"),
