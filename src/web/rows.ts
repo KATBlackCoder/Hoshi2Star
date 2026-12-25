@@ -3,9 +3,10 @@ import type { Line } from "./types";
 /** Lines per page: never all of them, the page would become slow (WB-D16). */
 export const SIZES = [25, 50, 100, 200];
 
-/** The first line of the page that holds the one at `offset`. */
+/** The first line of the page that holds the one at `offset`: the first page for
+ * -1, the last line of an empty list. */
 export const pageStart = (offset: number, size: number) =>
-  Math.floor(offset / size) * size;
+  Math.max(0, Math.floor(offset / size) * size);
 
 /** Less than this is the end of the line before. */
 const SLIVER = 8;

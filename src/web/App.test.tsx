@@ -333,6 +333,20 @@ describe("lines", () => {
     await waitFor(async () => expect(await field("行51")).toHaveFocus());
   }, 10_000);
 
+  it("goes to the first page of a search that finds nothing", async () => {
+    const server = fakeServer(many(3));
+    open(server);
+    await userEvent.type(await screen.findByRole("searchbox"), "absent");
+    expect(await screen.findByText(/^Aucune ligne de ce genre/)).toBeVisible();
+    await userEvent.type(screen.getByLabelText("Page"), "{Enter}");
+    await waitFor(() => {
+      const read = server.sent("GET").filter(({ path }) => /absent/.test(path));
+      expect(read.length).toBeGreaterThan(1);
+    });
+    expect(await screen.findByText(/^Aucune ligne de ce genre/)).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("undoes the last correction", async () => {
     const server = fakeServer([["はい", "Oui"]]);
     open(server);
