@@ -1,7 +1,7 @@
 # Plan WB — Lire et corriger dans le navigateur, servi par `hoshi2star-cli`
 
 **Date :** 2026-12-25 — Claude (session locale)
-**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54), à essayer, lot 2 pas commencé.
+**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) et lot 2 pas commencés.
 **Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
@@ -17,7 +17,7 @@ Parcours visé :
 1. Lancer « Tout faire ». Des lignes bloquent : choisir « Corriger dans le navigateur ».
 2. La page s'ouvre directement sur ces lignes, avec la raison de chacune.
 3. Corriger ; c'est enregistré tout de suite.
-4. Revenir au terminal et appuyer sur Entrée : il contrôle et fait le zip. Fermer la page n'arrête rien.
+4. Exporter depuis la page (lot 1c), ou revenir au terminal et appuyer sur Entrée : il contrôle et fait le zip. Fermer la page n'arrête rien.
 
 La page s'ouvre aussi à tout moment depuis le menu, pour relire.
 
@@ -41,8 +41,8 @@ La page s'ouvre aussi à tout moment depuis le menu, pour relire.
   types et les fonctions sans dépendance à l'app (surlignage des codes, niveaux de score). Elle n'importe jamais `@tauri-apps` ni les stores.
   React est gardé (choix confirmé le 2026-12-25) : Svelte ou Vue obligeraient à refaire et à entretenir en double les composants, le surlignage, les
   traductions et les tests, pour un gain faible sur une page locale. À revoir seulement devant un problème mesuré.
-- **WB-D3. Première version : trois écrans.** Lignes et Avancement au lot 1, Noms au lot 2, plus le choix du projet. Traduire,
-  retraduire, exporter, ouvrir un jeu, retirer un projet et changer les réglages restent dans le terminal.
+- **WB-D3. Première version : trois écrans.** Lignes et Avancement au lot 1, Noms au lot 2, plus le choix du projet. Exporter est
+  ajouté au lot 1c (WB-D17). Traduire, retraduire, ouvrir un jeu, retirer un projet et changer les réglages restent dans le terminal.
 - **WB-D4. Aucune règle métier dans le serveur.** Il appelle les mêmes cœurs que le terminal et l'app. L'export reste aussi strict.
 - **WB-D5. Suivi par relecture toutes les 2 s**, seulement quand l'onglet est visible. La base et le verrou suffisent, même si la traduction tourne dans un
   autre terminal ou dans l'app. Les lignes affichées sont relues aussi, jamais celle en cours de saisie. Pas de WebSocket.
@@ -74,11 +74,15 @@ La page s'ouvre aussi à tout moment depuis le menu, pour relire.
   se distinguent par leur dossier, ici et dans le menu du terminal (vu à l'essai du 2026-12-25 : deux copies du même jeu, deux entrées identiques).
 - **WB-D15. Rangement ciblé, pas de refactorisation générale.** Vérifié à `ffdc7e5` : `core/`, `llm/`, `engines/` et `db/` n'appellent ni `commands/`, ni
   `cli/`, ni Tauri ; cette séparation est bonne. Mais les actions partagées sont dans `commands/`, le dossier de l'app. On déplace seulement celles
-  dont la page a besoin. Ouvrir, traduire et exporter y restent, comme `llm/pipeline.rs` et les moteurs : ils marchent, et la page ne les appelle pas.
+  dont la page a besoin. Ouvrir, traduire et exporter y restent, comme `llm/pipeline.rs` et les moteurs : ils marchent. La page n'appelle ni ouvrir ni traduire ;
+  pour exporter, elle passe par la fonction du terminal (WB-D17).
 - **WB-D16. Les lignes sont dans un tableau.** Demande de l'utilisateur après son premier essai (2026-12-25) : sur 10 000 lignes, une suite de blocs est difficile à
   gérer ; un tableau permet de choisir combien de lignes afficher. Maquette montrée, puis acceptée. Colonnes : numéro, fichier, texte du jeu, traduction, état.
   25, 50, 100 ou 200 lignes par page, un numéro de page à taper, un fichier à la fois. Jamais toutes les lignes d'un coup : la page deviendrait lente.
   Seule la présentation change : correction, refus, annulation et contrôle restent ceux du lot 1.
+- **WB-D17. Exporter depuis la page.** Demande de l'utilisateur après l'essai du tableau (2026-12-25) : « ajoute le fait de pouvoir export comme dans le cmd au web ».
+  Même export que « Exporter le jeu » du menu : même fonction (`cli/quality.rs`, qui appelle `export_complete_project_core`), mêmes refus, mêmes avertissements, même
+  fichier. Rien ne permet de passer outre un refus. La page ne choisit ni le dossier, ni le nom du fichier, ni une option. Traduire reste dans le terminal.
 
 ## Sécurité
 
@@ -95,7 +99,8 @@ Une page locale n'est pas privée par nature : tout site ouvert dans le navigate
 5. Politique de contenu : scripts, styles, polices et connexions du programme seulement ; affichage dans un cadre interdit. Certains
    composants repris (`sonner`, zones de défilement) peuvent ajouter leurs styles à la volée : les vérifier ou s'en passer, sans assouplir la règle.
 6. Les textes du jeu et du modèle sont affichés comme du texte, jamais comme du HTML.
-7. La clé API n'est ni lue, ni affichée, ni modifiable. La page ne reçoit aucun chemin de fichier à ouvrir et ne change pas l'adresse du serveur.
+7. La clé API n'est ni lue, ni affichée, ni modifiable. La page n'envoie jamais de chemin de fichier et ne change pas l'adresse du serveur.
+   Après un export, elle affiche où est le zip ; « Ouvrir le dossier du zip » ne reçoit que le projet, et le programme retrouve le dossier lui-même (WB-D17).
 8. Taille des requêtes et nombre de lignes par réponse limités.
 
 ## Routes
@@ -113,6 +118,8 @@ Toutes en JSON, sous `/api/`, avec la clé de session, sauf la première.
 | `PUT /api/projects/{id}/segments/{segment}` | Corriger une ligne ; renvoie son verdict | `update_segments_core`, avec le texte attendu |
 | `POST /api/projects/{id}/segments/{segment}/undo` | Annuler la dernière correction | nouveau, dans le cœur |
 | `PUT /api/projects/{id}/position` | Retenir la dernière ligne lue ; rendue par `status` | nouveau, petit fichier du dossier de données |
+| `POST /api/projects/{id}/export` | Exporter le jeu ; rend l'emplacement du zip et les avertissements (lot 1c) | `cli/quality.rs`, `export_complete_project_core` |
+| `POST /api/projects/{id}/export/folder` | Ouvrir le dossier du zip sur ce PC (lot 1c) | `cli/opening.rs` |
 | `GET /api/projects/{id}/terms` | Noms : liste courte, groupes, contradictions, recherche | règles de GS |
 | `POST /api/projects/{id}/terms` | Ajouter un nom | règles de GS |
 | `PUT /api/projects/{id}/terms/{term}` | Corriger un nom | règles de GS |
@@ -139,7 +146,7 @@ Erreurs : `{ "error": { "code", "message" } }`, avec les mêmes codes que `--jso
   « N lignes déjà traduites n'ont pas ce nom », avec un lien vers ces lignes. Les retraduire se fait dans le terminal, qui le propose au retour. Rien
   n'est réécrit automatiquement.
 - **Avancement** : barre, nombre de lignes, « Traduction en cours » ou « Rien en cours », et ce qu'il reste à faire dans le terminal. Pendant une traduction, les
-  autres écrans affichent un bandeau qui y mène.
+  autres écrans affichent un bandeau qui y mène. « Exporter le jeu » et son résultat y sont aussi (lot 1c).
 - Page fermée côté terminal : « Le programme est arrêté. Relance-le depuis le terminal. » Une saisie non enregistrée reste à l'écran.
 - Français et anglais, selon le réglage existant. Clair et sombre. Utilisable au clavier.
 
@@ -231,8 +238,25 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
   - **Un fichier à la fois :** liste des fichiers du jeu avec leur nombre de lignes, combinable avec les quatre filtres et la recherche. Le nombre
     de « À corriger » reste celui de tout le jeu (WB-D13), et la page dit quand la liste n'en montre qu'une partie.
   - **Saisies non enregistrées** gardées quand on change de page, de fichier ou de nombre de lignes.
-  - Fait le 2026-12-25 : `docs/journal/2026-12-25-wb-lot-1b-tableau.md` (choix, écarts, mesures). À relire.
+  - Fait le 2026-12-25 : `docs/journal/2026-12-25-wb-lot-1b-tableau.md` (choix, écarts, mesures). Relu, fusionné (PR #54), essayé par l'utilisateur.
   - Mesurer sur environ 20 000 lignes avec 200 lignes affichées : ouverture d'une page, saisie, relecture toutes les 2 s.
+
+**Lot 1c — Exporter depuis la page (une petite PR)**
+- [ ] **WB-12.** Bouton « Exporter le jeu » (WB-D17), nommé par `cli/entries.rs`.
+  - **Où :** sur l'écran Avancement, et en bas de l'écran Lignes quand il ne reste rien à corriger, à côté de « l'export est possible ».
+  - **Avant :** s'il y a des saisies non enregistrées sur ce jeu, la page dit combien et qu'elles ne seront pas dans le zip ; l'utilisateur choisit d'exporter ou de revenir.
+  - **Pendant :** « Export en cours ». Un seul export à la fois, même avec deux clics ou deux onglets. Une correction refusée à ce moment garde sa saisie. Les autres écrans ne disent
+    pas « Traduction en cours » : aujourd'hui, la page le dit dès que le projet est occupé.
+  - **Réussi :** mêmes informations que la fin du menu : nombre de lignes, emplacement du zip, contenu identique au zip précédent, avertissements, comment jouer, et
+    « Ouvrir le dossier du zip ». Si le dossier ne s'ouvre pas, son emplacement est affiché.
+  - **Refusé :** la raison et le nombre de lignes, avec un bouton vers « À corriger ». Projet occupé : le dire, sans attendre sans fin.
+  - **Une fois lancé, l'export va au bout**, même si l'onglet est fermé ou rechargé. Quitter le menu pendant un export : le terminal attend sa fin, ou prévient.
+  - **Le zip est remplacé d'un seul coup.** Aujourd'hui, `commands/export.rs::write_zip` écrit directement par-dessus l'ancien : une coupure laisserait un zip abîmé.
+    Écrire à côté puis renommer, comme `utils/atomic.rs`. Sert aussi à l'app et au terminal ; contenu du zip inchangé.
+  - **« Tout faire » qui attend :** après un export depuis la page, Entrée dans le terminal reprend normalement et dit que le contenu est identique.
+  - Les phrases qui envoient au terminal pour le zip (Avancement, bas de l'écran Lignes) proposent aussi la page. ADR-012, `docs/cli.md`, `docs/architecture.md` à jour.
+- [ ] **WB-13.** Numéro de page quand une recherche ne trouve rien : Entrée demande une position négative, refusée par le programme (`src/web/LinesScreen.tsx`, `go` du `Pager`).
+  Trouvé à la lecture : le reproduire par un test, puis corriger.
 
 **Lot 2 — Noms (une PR)**
 - [ ] **WB-9.** Écran Noms : corriger, ajouter, retirer, contradictions en haut. Entrée « Relire dans le navigateur », attente et proposition de
@@ -258,6 +282,8 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
 - **Lot 0 :** même nombre de tests avant et après ; diff lu avec `git diff --color-moved` : seulement des déplacements, imports et visibilités ; textes archivés
   identiques aux anciens ; liens des documents vérifiés.
 - **Jeu en cours :** changer de jeu dans le terminal, dans la page, et terminal en attente sur un autre jeu pendant une saisie.
+- **Export (lot 1c) :** même zip que celui du terminal, octet pour octet ou à contenu égal ; refus avec lignes vides, critiques, et les deux ; projet occupé ; deux demandes en même temps ;
+  onglet fermé pendant l'export ; écriture qui échoue : l'ancien zip est intact ; sans clé ou depuis un autre site : refusé ; aucun chemin envoyé par la page.
 - **Contrôles habituels :** fmt, Clippy et tests Rust avec et sans `--features cli`, typecheck, lint, Vitest. Dans le cloud, jamais sur le PC de l'utilisateur.
 
 ## Risques
@@ -272,4 +298,4 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
 
 ## Hors de ce plan
 
-Lancer une traduction ou un export depuis la page, accès depuis un téléphone ou un autre PC, compte ou mot de passe, retrait de l'app.
+Lancer une traduction depuis la page, télécharger le zip par le navigateur, accès depuis un téléphone ou un autre PC, compte ou mot de passe, retrait de l'app.

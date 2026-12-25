@@ -5,17 +5,20 @@
 **Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Les lignes dans un tableau (2026-12-25, Claude, session cloud) — plan WB, lot 1b, fusionné, à essayer
+## Les lignes dans un tableau (2026-12-25, Claude, session cloud) — plan WB, lot 1b, fusionné, essayé
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `8d4f2af`. Journal : `docs/journal/2026-12-25-wb-lot-1b-tableau.md` (choix, écarts, mesures).
 - Fait : WB-11. Tableau, 25 à 200 lignes par page (choix gardé), numéro de page à taper, un fichier à la fois avec tous les filtres et la recherche.
 - Écriture, conflit, annulation, sécurité, nombre « À corriger » et export : inchangés. Aucune dépendance ajoutée.
 - PR #54 relue et fusionnée le 2026-12-25 (`887f2a8`, commit relu `cfd26f6`). Corrigé avant la fusion (`c49eff5`) : des lignes étaient sautées à la page suivante quand la liste avait raccourci. Tests non relancés en local.
 - **Défaut mineur restant**, trouvé à la lecture, pas reproduit : recherche sans résultat, puis Entrée dans le numéro de page : position négative, donc une erreur au lieu de la liste vide
-  (`src/web/LinesScreen.tsx`, `go` du `Pager`, quand `total` vaut 0). À corriger avec le lot 2, avec un test.
+  (`src/web/LinesScreen.tsx`, `go` du `Pager`, quand `total` vaut 0). À corriger au lot 1c (WB-13), avec un test.
 - Contrôles cloud verts : 1091 tests Rust avec `--features cli`, 926 sans (12 ignorés), 267 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
 - **Non vérifié :** vrai jeu, page pendant une vraie traduction, Firefox, Windows, app lancée.
-- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`) et essaie le tableau. Ensuite le lot 2 (Noms) sur son accord : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
+- **Essai de l'utilisateur (2026-12-25, petit jeu) :** tableau validé (« Oui, c'est bon »). `pnpm cli:build` en 1 min 02 ; 25 lignes par page gardées ; une ligne corrigée dans la page, puis
+  exportée depuis le menu : la correction est dans le zip. Non essayé : vrai jeu.
+- **Sa demande :** exporter aussi depuis la page, comme dans le terminal. Ajouté au plan : WB-D17, lot 1c (WB-12, WB-13).
+- **Prochaine action :** lot 1c dans le cloud, sur son accord. Ensuite le lot 2 (Noms) : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
 
 ## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, fusionné, essayé
 
