@@ -88,7 +88,10 @@ pub async fn undo(
     };
     let undone = undo_correction_core(&site.state, &correction).await;
     site.link.forget_blocked();
-    if !matches!(undone, Err(UndoRefusal::Pending | UndoRefusal::Failed(_))) {
+    if !matches!(
+        undone,
+        Err(UndoRefusal::Pending | UndoRefusal::Exporting | UndoRefusal::Failed(_))
+    ) {
         // Done, or never possible again.
         site.corrections().remove(&session);
     }
@@ -123,6 +126,9 @@ pub async fn undo(
             &site.context,
             EditRefusal::Pending(vec![segment]),
         ))),
+        Err(UndoRefusal::Exporting) => {
+            Err(site.refused(edit_error(&site.context, EditRefusal::Exporting)))
+        }
         Err(UndoRefusal::Failed(message)) => Err(site.failed(message)),
     }
 }

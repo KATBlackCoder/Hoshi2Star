@@ -14,7 +14,7 @@ use crate::{
         terminology::resolver,
         text_fit, tm,
     },
-    db::{pool, project_context::ProjectContext},
+    db::{json_list, pool, project_context::ProjectContext},
     domain::types::{Segment, SegmentSearchResult},
     engines::detector::Engine,
     engines::mv_mz::layout::message::is_fitted_segment,
@@ -100,10 +100,6 @@ impl SegmentFilter {
 }
 
 /// One bind however many lines: SQLite limits their number.
-fn json_list(ids: &[String]) -> Result<String, sqlx::Error> {
-    serde_json::to_string(ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))
-}
-
 /// The order of the game: file after file. Every list and every number of a
 /// line follows it.
 const GAME_ORDER: &str = " ORDER BY sf.file_name, s.rowid";
@@ -373,16 +369,17 @@ async fn save(
     .await?;
 
     // Held until the line is written: a run starting now waits for it.
-    let edit = match ProjectLock::for_edit(&state.data_dir, &project_id) {
-        Ok(lock) => Some(lock),
-        Err(LockError::Busy) => {
-            refuse_pending_segment(&state.db, id)
-                .await
-                .map_err(SaveError::Failed)?;
-            None
-        }
-        Err(error) => return Err(SaveError::Failed(error.to_string())),
-    };
+    let edit = EditHold::take(state, &project_id).map_err(|error| match error {
+        HoldError::Exporting => SaveError::Failed(format!(
+            "{EXPORT_RUNNING}: this game is being exported; nothing was written"
+        )),
+        HoldError::Failed(message) => SaveError::Failed(message),
+    })?;
+    if edit.is_busy() {
+        refuse_pending_segment(&state.db, id)
+            .await
+            .map_err(SaveError::Failed)?;
+    }
 
     let mut tx = pool::begin_write(&state.db).await?;
     #[derive(sqlx::FromRow)]
@@ -515,6 +512,47 @@ async fn fetch_segment(id: &str, db: &SqlitePool) -> Result<Segment, sqlx::Error
 /// Stable marker of an edit refused because a run will translate the line.
 pub const SEGMENT_PENDING_IN_RUN: &str = "segment_pending_in_run";
 
+/// Stable marker of an edit refused because an export has checked the lines
+/// and is writing them.
+pub const EXPORT_RUNNING: &str = "export_running";
+
+/// What a correction holds while it writes.
+struct EditHold {
+    /// None if an operation has the project: only its translated lines can be
+    /// corrected (CL-D9).
+    project: Option<ProjectLock>,
+    _export: ProjectLock,
+}
+
+/// Why nothing can be corrected in a project.
+enum HoldError {
+    Exporting,
+    Failed(String),
+}
+
+impl EditHold {
+    fn take(state: &AppState, project_id: &str) -> Result<Self, HoldError> {
+        let failed = |error: LockError| HoldError::Failed(error.to_string());
+        // First: the export of the terminal has the project too.
+        let export = match ProjectLock::against_export(&state.data_dir, project_id) {
+            Err(LockError::Busy) => return Err(HoldError::Exporting),
+            held => held.map_err(failed)?,
+        };
+        let project = match ProjectLock::for_edit(&state.data_dir, project_id) {
+            Err(LockError::Busy) => None,
+            held => Some(held.map_err(failed)?),
+        };
+        Ok(Self {
+            project,
+            _export: export,
+        })
+    }
+
+    fn is_busy(&self) -> bool {
+        self.project.is_none()
+    }
+}
+
 /// A new translation for one line; empty to remove it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -536,6 +574,8 @@ pub enum EditRefusal {
     Unknown(Vec<String>),
     /// Lines a running operation is still going to write.
     Pending(Vec<String>),
+    /// An export has checked the lines and is writing them.
+    Exporting,
     /// This line no longer holds the expected text, but `target`.
     Changed { id: String, target: String },
     /// The database failed; the lines before this one may be written.
@@ -569,12 +609,11 @@ pub async fn update_segments_core(
         return Err(EditRefusal::Duplicates(duplicates));
     }
 
-    // Held until the last line is written: no run starts in between.
-    let busy = match ProjectLock::for_edit(&state.data_dir, project_id) {
-        Ok(lock) => Ok(lock),
-        Err(LockError::Busy) => Err(()),
-        Err(error) => return Err(EditRefusal::Failed(error.to_string())),
-    };
+    // Held until the last line is written: no run, no export starts in between.
+    let hold = EditHold::take(state, project_id).map_err(|error| match error {
+        HoldError::Exporting => EditRefusal::Exporting,
+        HoldError::Failed(message) => EditRefusal::Failed(message),
+    })?;
     let (mut unknown, mut pending) = (Vec::new(), Vec::new());
     for edit in &edits {
         let line: Option<bool> = sqlx::query_scalar(&format!(
@@ -589,7 +628,7 @@ pub async fn update_segments_core(
         .map_err(failed)?;
         match line {
             None => unknown.push(edit.id.clone()),
-            Some(true) if busy.is_err() => pending.push(edit.id.clone()),
+            Some(true) if hold.is_busy() => pending.push(edit.id.clone()),
             Some(_) => {}
         }
     }
@@ -675,6 +714,8 @@ pub enum UndoRefusal {
     MemoryChanged,
     /// A running operation is going to translate this line.
     Pending,
+    /// An export has checked the lines and is writing them.
+    Exporting,
     Failed(String),
 }
 
@@ -693,16 +734,13 @@ pub async fn undo_correction_core(
     correction: &Correction,
 ) -> Result<Segment, UndoRefusal> {
     let id = correction.segment_id.as_str();
-    let edit = match ProjectLock::for_edit(&state.data_dir, &correction.project_id) {
-        Ok(lock) => Some(lock),
-        Err(LockError::Busy) => {
-            if is_pending(&state.db, id).await?.unwrap_or(false) {
-                return Err(UndoRefusal::Pending);
-            }
-            None
-        }
-        Err(error) => return Err(UndoRefusal::Failed(error.to_string())),
-    };
+    let edit = EditHold::take(state, &correction.project_id).map_err(|error| match error {
+        HoldError::Exporting => UndoRefusal::Exporting,
+        HoldError::Failed(message) => UndoRefusal::Failed(message),
+    })?;
+    if edit.is_busy() && is_pending(&state.db, id).await?.unwrap_or(false) {
+        return Err(UndoRefusal::Pending);
+    }
 
     // One transaction that writes from the start: what is compared here is
     // what is replaced.

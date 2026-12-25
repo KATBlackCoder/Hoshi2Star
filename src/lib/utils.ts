@@ -9,11 +9,12 @@ export function cn(...inputs: ClassValue[]) {
 /**
  * Markers of a refusal because another operation holds the project, in this
  * app or in the command-line tool (`LockError` in `core/project_lock.rs`,
- * `SEGMENT_PENDING_IN_RUN` in `commands/project.rs`).
+ * `SEGMENT_PENDING_IN_RUN` and `EXPORT_RUNNING` in `core/segments.rs`).
  */
 const LOCK_ERRORS = [
   ["project_busy", "lockErrors.projectBusy"],
   ["segment_pending_in_run", "lockErrors.segmentPendingInRun"],
+  ["export_running", "lockErrors.exportRunning"],
 ] as const
 
 /** What to tell the user when `error` is such a refusal, else `null`. */

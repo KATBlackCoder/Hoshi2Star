@@ -13,7 +13,7 @@ use crate::core::qa::QaError;
 use crate::core::report::preview_project;
 use crate::core::segments::{
     list_project_segments, untranslated_ids, update_segments_core, Corrected, EditRefusal,
-    SegmentEdit, SegmentFilter,
+    SegmentEdit, SegmentFilter, EXPORT_RUNNING,
 };
 use crate::state::AppState;
 
@@ -382,6 +382,16 @@ pub fn edit_error(context: &Context, refusal: EditRefusal) -> CliError {
         )
         .hint(ids.join("\n"))
         .details(json!({ "ids": ids })),
+        EditRefusal::Exporting => CliError::new(
+            exit::BUSY,
+            EXPORT_RUNNING,
+            lang.tr(
+                "Un export de ce jeu est en cours, ici ou ailleurs. Rien n'a été écrit : \
+                 enregistre après sa fin.",
+                "An export of this game is running, here or elsewhere. Nothing was written: save \
+                 after its end.",
+            ),
+        ),
         EditRefusal::Changed { id, target } => CliError::new(
             exit::BUSY,
             "segment_changed",

@@ -10,7 +10,7 @@ use crate::cli::quality::is_critical;
 use crate::cli::segments::{self, one_line, BlockedLine};
 use crate::cli::web::{Screen, Target};
 use crate::cli::{reasons, runtime};
-use crate::core::segments::SegmentEdit;
+use crate::core::segments::{SegmentEdit, EXPORT_RUNNING};
 
 /// Lines pointed out shown at a time.
 const PAGE: usize = 8;
@@ -63,8 +63,10 @@ impl Menu<'_> {
                     Answer::Skipped => break,
                     Answer::Stopped => break 'lines,
                 };
-                if let Err(error) = self.write(id, line_id, target) {
-                    return failed(written, &error);
+                match self.write(id, line_id, target)? {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(error) => return failed(written, &error),
                 }
                 written = true;
                 blocked = match self.blocked(id) {
@@ -175,15 +177,39 @@ impl Menu<'_> {
         Ok(target)
     }
 
-    /// Save a translation, by the code of `set`.
-    fn write(&self, id: &str, line_id: &str, target: String) -> Result<(), CliError> {
+    /// Save a translation, by the code of `set`. During an export, what was
+    /// typed is kept until it can be saved: false if the user gives it up.
+    fn write(
+        &self,
+        id: &str,
+        line_id: &str,
+        target: String,
+    ) -> Result<Result<bool, CliError>, dialoguer::Error> {
+        let lang = self.lang();
         let edit = SegmentEdit {
             id: line_id.to_string(),
             target,
             expected: None,
         };
-        runtime()?.block_on(segments::write(self.context, id, vec![edit]))?;
-        Ok(())
+        loop {
+            let written = runtime().and_then(|runtime| {
+                runtime.block_on(segments::write(self.context, id, vec![edit.clone()]))
+            });
+            let error = match written {
+                Ok(_) => return Ok(Ok(true)),
+                Err(error) if error.code == EXPORT_RUNNING => error,
+                Err(error) => return Ok(Err(error)),
+            };
+            say_error(self, &error);
+            let lines = [
+                lang.tr("Enregistrer maintenant", "Save now"),
+                lang.tr("Laisser la ligne telle quelle", "Leave the line as it is"),
+            ];
+            let prompt = lang.tr("Que faire de ton texte ?", "What to do with your text?");
+            if self.choose(prompt, &lines, 0)? != Some(0) {
+                return Ok(Ok(false));
+            }
+        }
     }
 
     /// The lines pointed out without preventing the export, a page at a time:
@@ -277,10 +303,12 @@ impl Menu<'_> {
         let Some(target) = self.typed_translation(line)? else {
             return Ok(Ok(()));
         };
-        let after = self
-            .write(id, &line.id, target)
-            .and_then(|()| self.blocked(id));
-        let after = match after {
+        match self.write(id, &line.id, target)? {
+            Ok(true) => {}
+            Ok(false) => return Ok(Ok(())),
+            Err(error) => return Ok(Err(error)),
+        }
+        let after = match self.blocked(id) {
             Ok(after) => after,
             Err(error) => return Ok(Err(error)),
         };

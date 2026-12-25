@@ -70,6 +70,7 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
 |---|---|
 | `project_busy` | Une autre opération travaille sur le projet. `status` dit laquelle. |
 | `segment_pending_in_run` | La ligne va être traduite par le run en cours. Corrige-la après. |
+| `export_running` | Un export contrôle puis écrit les lignes. Rien n'a été écrit : recommence après sa fin. |
 | `batch_size_above_cap` | Baisse le lot, ou change de profil. |
 | `export_untranslated` | Retour à l'étape 6. |
 | `copied_game` | Le dossier est la copie d'un jeu déjà ouvert. Lis `hint` et demande à l'utilisateur. |

@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
+use hoshi2star_lib::core::project_lock::ProjectLock;
 use serde_json::Value;
 
 use crate::server::{Download, MockServer, MODEL};
 use crate::terminal::{plain, wait_until, Terminal};
 use crate::wolf::packed_game;
-use crate::world::World;
+use crate::world::{block_on, World};
 
 const PROJECTS: &str = "Réglages (serveur";
 const ACTIONS: &str = "Changer de projet";
@@ -470,6 +471,25 @@ fn a_blocked_line_is_corrected_then_the_game_exported() {
 }
 
 #[test]
+fn a_line_typed_during_an_export_is_kept_until_its_end() {
+    let (world, _server, mut menu) = blocked_menu();
+    let id = world.query("SELECT id FROM projects").remove(0);
+    // As an export of the app, or of another terminal, holds it.
+    let export = block_on(ProjectLock::for_export(&world.data_dir(), &id)).unwrap();
+    menu.choose(&[LINE, LINE_END], 0);
+    menu.answer(&[TYPED, "Or perdu."], " \\V[1] pièces");
+    let kept = "Que faire de ton texte ?";
+    menu.choose(&["Un export de ce jeu est en cours", kept, "Laisser"], 0);
+    menu.read(&["Un export de ce jeu est en cours", kept, "Laisser"]);
+    let saved = "SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'";
+    assert_eq!(world.query(saved), ["Or perdu."]);
+    drop(export);
+    menu.press("\r");
+    menu.read(&["ne bloque plus", "Le jeu est traduit", END]);
+    assert_eq!(world.query(saved), ["Or perdu. \\V[1] pièces"]);
+}
+
+#[test]
 fn a_blocked_line_can_be_left_as_it_is() {
     let (world, _server, mut menu) = blocked_menu();
     // Emptied, then skipped with Esc, then from its own entry.
@@ -739,12 +759,7 @@ fn a_project_is_removed_only_after_a_yes() {
 
 /// As a translation holds it.
 pub fn hold_project(world: &World, id: &str) -> std::fs::File {
-    let folder = world.data_dir().join("locks");
-    let path = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.to_string_lossy().contains(id))
-        .unwrap();
+    let path = world.data_dir().join(format!("locks/{id}.lock"));
     let file = std::fs::File::open(path).unwrap();
     file.lock().unwrap();
     file
@@ -1138,4 +1153,41 @@ fn another_games_folder_is_chosen_in_the_settings() {
     after.as_object_mut().unwrap().remove("games_dir");
     assert_eq!(after, before);
     assert!(folder.join("Deux/www/data").is_dir());
+}
+
+#[test]
+fn the_rests_are_chosen_in_the_settings() {
+    let (world, _server, _id) = ready();
+    let rests = || {
+        let kept: Value = serde_json::from_str(&settings(&world)).unwrap();
+        [kept["rest_every_mins"].clone(), kept["rest_mins"].clone()]
+    };
+    // Set elsewhere: shown as it is, and kept as long as nothing is chosen.
+    world.data(&["config", "set", "rest_every_mins", "45", "rest_mins", "7"]);
+    let before = settings(&world);
+    let mut menu = Terminal::menu(&world);
+    let current = |menu: &mut Terminal, now: &str| {
+        menu.pick(&["Que changer ?", "Ne rien changer"], "Les pauses");
+        menu.read(&[now, "Quelles pauses ?", "Ne rien changer"]);
+    };
+    let list = ["Quel projet ?", "Quitter"];
+    menu.pick(&list, "Réglages");
+    current(&mut menu, "Réglage actuel : 7 min toutes les 45 min.");
+    menu.press("\r");
+    menu.pick(&list, "Réglages");
+    current(&mut menu, "Réglage actuel : 7 min toutes les 45 min.");
+    menu.press("\u{1b}");
+    menu.pick(&list, "Réglages");
+    assert_eq!(settings(&world), before);
+
+    // Read again by the commands and the app, under the same keys.
+    let mut change = |now: &str, choice: &str, kept: [u64; 2]| {
+        menu.pick(&["Que changer ?", "Ne rien changer"], "Les pauses");
+        menu.pick(&[now, "Quelles pauses ?", "Ne rien changer"], choice);
+        menu.pick(&["Réglages enregistrés", list[0], list[1]], "Réglages");
+        assert_eq!(rests(), kept.map(Value::from));
+    };
+    change("7 min toutes les 45 min", "Doux", [10, 5]);
+    change("actuel : Doux", "Sans pause", [20, 0]);
+    change("actuel : Sans pause", "Normal", [20, 3]);
 }

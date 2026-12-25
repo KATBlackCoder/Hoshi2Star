@@ -29,6 +29,7 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - `qa` counts the lines of each error, not the errors; `--json` gives both (`linesByType`, `errorsByType`).
   - On the first launch, or when the server or its model is missing, the menu explains how to install or start Ollama, offers to download a model with a progress bar, or lets you choose another server. It never installs Ollama itself.
   - The export is refused while a line is untranslated or has a critical QA error.
+  - The rests of a long translation are chosen in "Settings": Normal (3 minutes every 20), Gentle (5 minutes every 10) or No rest, for a rented server. They are the settings of the app; values set elsewhere are shown and kept.
   - The API key is read from `HOSHI2STAR_API_KEY` only, and is never written or shown.
   - Linux only for now, built by the "CLI" workflow or with `pnpm cli:build`; it is not in the installers. See `docs/cli.md`, and `docs/cli-ia.md` for an AI.
 
@@ -49,6 +50,10 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - The rule about marks is sent to the model only when the batch holds some.
 - Fix a game text that already holds `⟦ph_0⟧` next to an escape code never being translated.
 - Fix a model picked automatically in the settings being able to replace one chosen while the list was loading.
+- Fix the check, the export and the lists of lines to correct failing on a game of more than 32,766 lines ("too many SQL variables"), in the app and in `hoshi2star-cli`.
+- Fix the search for names never ending on a very large game: about 2 minutes for 100,000 lines.
+- Fix a line corrected during an export going into the zip without having been checked. The correction is now refused until the export ends, in the app, the page and the terminal, and what was typed is kept.
+- Fix Enter doing nothing in a cell of the app whose text could not be saved: it now tries again.
 - Fix 0 minutes of rest being replaced by 3 in "Translate all".
 - Fix a translation that could not start ending without any message.
 - Fix a failed removal of font size prefixes before an export ending without any message.

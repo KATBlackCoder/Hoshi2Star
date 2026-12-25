@@ -343,19 +343,20 @@ async fn load_segment_page(
     project_id: &str,
     cursor: Option<&str>,
 ) -> Result<Vec<SegmentRow>> {
+    // CROSS JOIN: the lines are read in the order of their index, so a page
+    // costs a page. Otherwise SQLite sorts the whole game for each one.
     sqlx::query_as(
         "SELECT segment.id, segment.source_text, segment.segment_kind, segment.json_key, \
                 segment.speaker, segment.context_json, file.file_name, file.file_type, \
                 scanned.source_hash AS previous_hash \
          FROM segments segment \
-         JOIN source_files file ON file.id = segment.source_file_id \
+         CROSS JOIN source_files file ON file.id = segment.source_file_id \
          LEFT JOIN terminology_segment_scans scanned ON scanned.segment_id = segment.id \
-         WHERE file.project_id = ? AND (? IS NULL OR segment.id > ?) \
+         WHERE file.project_id = ? AND segment.id > ? \
          ORDER BY segment.id LIMIT ?",
     )
     .bind(project_id)
-    .bind(cursor)
-    .bind(cursor)
+    .bind(cursor.unwrap_or_default())
     .bind(SCAN_CHUNK_SIZE)
     .fetch_all(pool)
     .await
@@ -482,7 +483,10 @@ async fn persist_segment(
     analyzer_version: &str,
     analyzed: &AnalyzedSegment,
 ) -> Result<i64> {
-    sqlx::query("DELETE FROM terminology_occurrences WHERE segment_id = ?")
+    // With the project, an index leads to the line; without it, every
+    // occurrence is read again for each line of the game.
+    sqlx::query("DELETE FROM terminology_occurrences WHERE project_id = ? AND segment_id = ?")
+        .bind(project_id)
         .bind(&analyzed.segment.id)
         .execute(&mut **transaction)
         .await?;

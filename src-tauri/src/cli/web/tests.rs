@@ -894,6 +894,27 @@ async fn a_run_keeps_the_lines_it_is_going_to_translate() {
     assert_eq!(site.correct(&key, "s3", "", "Chat").status, 200);
 }
 
+/// By the app or another terminal: this server does not know about it.
+#[tokio::test]
+async fn an_export_started_elsewhere_keeps_every_line() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    assert_eq!(site.correct(&key, "s1", "Epee", "Épée").status, 200);
+    let export = ProjectLock::for_export(&site.state.data_dir, "p")
+        .await
+        .unwrap();
+    let undo = || site.send(&key, "POST /api/projects/p/segments/s1/undo", None);
+    for reply in [site.correct(&key, "s1", "Épée", "Lame"), undo()] {
+        assert_eq!(
+            (reply.status, reply.code().as_str()),
+            (409, "export_running")
+        );
+    }
+    drop(export);
+    // Refused, the correction can still be undone.
+    assert_eq!(undo().status, 200);
+}
+
 #[tokio::test]
 async fn the_status_names_the_waiting_game_and_the_last_line_read() {
     let site = Site::with(&LINES).await;

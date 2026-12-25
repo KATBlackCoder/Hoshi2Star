@@ -91,7 +91,8 @@ interface EditableCellProps {
   segmentId: string;
   initialValue: string;
   rowIndex: number;
-  onSave: (id: string, text: string) => Promise<void>;
+  /** Whether the text was saved. */
+  onSave: (id: string, text: string) => Promise<boolean>;
   onTabNext: (currentIndex: number) => void;
   ariaLabel: string;
 }
@@ -124,28 +125,25 @@ const EditableCell = memo(function EditableCell({
     setValue(initialValue);
   }
 
-  function handleBlur() {
-    if (value !== savedRef.current) {
-      savedRef.current = value;
-      void onSave(segmentId, value);
-    }
+  function save() {
+    if (value === savedRef.current) return;
+    const before = savedRef.current;
+    savedRef.current = value;
+    void onSave(segmentId, value).then((isSaved) => {
+      // Refused: the text stays in the cell, and Enter sends it again.
+      if (!isSaved && savedRef.current === value) savedRef.current = before;
+    });
   }
 
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (value !== savedRef.current) {
-        savedRef.current = value;
-        void onSave(segmentId, value);
-      }
+      save();
     }
 
     if (e.key === "Tab") {
       e.preventDefault();
-      if (value !== savedRef.current) {
-        savedRef.current = value;
-        void onSave(segmentId, value);
-      }
+      save();
       // The grid ignores a Tab on its last row.
       onTabNext(rowIndex);
     }
@@ -160,7 +158,7 @@ const EditableCell = memo(function EditableCell({
       value={value}
       rows={1}
       onChange={(e) => setValue(e.target.value)}
-      onBlur={handleBlur}
+      onBlur={save}
       onKeyDown={handleKeyDown}
       spellCheck={false}
     />
@@ -191,7 +189,8 @@ const SourceCell = memo(function SourceCell({ text }: { text: string }) {
 const helper = createColumnHelper<Segment>();
 
 export interface SegmentColumnMeta {
-  onSave: (id: string, text: string) => Promise<void>;
+  /** Whether the text was saved. */
+  onSave: (id: string, text: string) => Promise<boolean>;
   onTabNext: (currentIndex: number) => void;
   onTranslate: (segmentId: string) => void;
   t: (key: string) => string;

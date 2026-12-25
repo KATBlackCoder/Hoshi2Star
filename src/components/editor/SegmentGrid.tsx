@@ -233,10 +233,12 @@ export function SegmentGrid() {
         if (id === activeSegmentIdRef.current) {
           setActiveSegment(id, updated.sourceText, updated.targetText);
         }
+        return true;
       } catch (err) {
         // A failed save kept the row's old value — tell the user instead of
         // rejecting silently (callers fire-and-forget this promise).
         toast.error(t("segmentGrid.saveError", { error: errorMessage(err) }));
+        return false;
       }
     },
     [setActiveSegment, t],

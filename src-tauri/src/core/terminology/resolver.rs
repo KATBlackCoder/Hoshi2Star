@@ -5,6 +5,7 @@ use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
 
 use super::types::{Enforcement, PartOfSpeech};
 use super::Result;
+use crate::db::json_list;
 use crate::llm::provider::{terminology_prompt_fragment, TerminologyHint};
 
 const MAX_HINTS: usize = 20;
@@ -130,18 +131,20 @@ pub async fn resolve_for_request(
         .push(" AND (candidate.project_id = ")
         .push_bind(project_id.clone());
     builder.push(" OR candidate.project_id IS NULL) ORDER BY CASE WHEN candidate.project_id = ");
-    builder.push_bind(project_id);
+    builder.push_bind(project_id.clone());
     builder.push(
         " THEN 0 ELSE 1 END, candidate.updated_at DESC LIMIT 1) \
          WHERE entry.status = 'active' AND trim(translation.target_text) != '' \
-           AND occurrence.segment_id IN (",
+           AND occurrence.project_id = ",
     );
-    let mut separated = builder.separated(",");
-    for segment_id in segment_ids {
-        separated.push_bind(segment_id);
-    }
-    separated.push_unseparated(
-        ") GROUP BY entry.id, translation.id ORDER BY \
+    // With the project, an index leads to the lines; without it, every entry
+    // of the library is read.
+    builder
+        .push_bind(project_id)
+        .push(" AND occurrence.segment_id IN (SELECT value FROM json_each(");
+    builder.push_bind(json_list(segment_ids)?);
+    builder.push(
+        ")) GROUP BY entry.id, translation.id ORDER BY \
         CASE translation.enforcement WHEN 'required' THEN 0 WHEN 'preferred' THEN 1 ELSE 2 END, \
         SUM(occurrence.occurrence_count) DESC, entry.normalized_text LIMIT ",
     );
@@ -252,17 +255,14 @@ pub async fn resolve_qa_rules_for_segments(
 }
 
 async fn project_for_segments(pool: &SqlitePool, segment_ids: &[String]) -> Result<Option<String>> {
-    let mut builder = QueryBuilder::<Sqlite>::new(
+    let projects: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT file.project_id FROM segments segment \
          JOIN source_files file ON file.id = segment.source_file_id \
-         WHERE segment.id IN (",
-    );
-    let mut separated = builder.separated(",");
-    for segment_id in segment_ids {
-        separated.push_bind(segment_id);
-    }
-    separated.push_unseparated(") LIMIT 2");
-    let projects: Vec<String> = builder.build_query_scalar().fetch_all(pool).await?;
+         WHERE segment.id IN (SELECT value FROM json_each(?)) LIMIT 2",
+    )
+    .bind(json_list(segment_ids)?)
+    .fetch_all(pool)
+    .await?;
     if projects.len() > 1 {
         return Err(super::TerminologyError::InvalidInput(
             "one provider request cannot mix terminology from multiple projects".into(),
@@ -278,15 +278,14 @@ async fn load_variants(
     if translation_ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let mut builder = QueryBuilder::<Sqlite>::new(
-        "SELECT translation_id, text FROM terminology_target_variants WHERE translation_id IN (",
-    );
-    let mut separated = builder.separated(",");
-    for translation_id in translation_ids {
-        separated.push_bind(translation_id);
-    }
-    separated.push_unseparated(") ORDER BY translation_id, normalized_text");
-    let rows: Vec<(String, String)> = builder.build_query_as().fetch_all(pool).await?;
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT translation_id, text FROM terminology_target_variants \
+         WHERE translation_id IN (SELECT value FROM json_each(?)) \
+         ORDER BY translation_id, normalized_text",
+    )
+    .bind(json_list(translation_ids)?)
+    .fetch_all(pool)
+    .await?;
     let mut variants = HashMap::new();
     for (translation_id, text) in rows {
         variants
@@ -414,6 +413,65 @@ mod tests {
         assert_eq!(rules["s1"][0].accepted_targets, vec!["The Champion"]);
         assert_eq!(rules["s2"].len(), 1);
         assert_eq!(rules["s2"][0].enforcement, Enforcement::Required);
+    }
+
+    /// SQLite accepts 32,766 values in a statement; a big game has more lines.
+    #[tokio::test]
+    async fn a_game_with_more_lines_than_sqlite_accepts_values() {
+        const LINES: usize = 33_000;
+        let (_directory, pool) = seeded_pool().await;
+        // Each line holds a term of its own, with a variant.
+        sqlx::raw_sql(&format!(
+            "CREATE TEMP TABLE numbers AS WITH RECURSIVE n(i) AS \
+                 (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {LINES}) SELECT i FROM n; \
+             INSERT INTO segments (id, source_file_id, json_key, source_text, segment_kind) \
+                 SELECT 'n' || i, 'f1', '/n' || i, '名' || i, 'dialogue' FROM numbers; \
+             INSERT INTO terminology_entries (id, source_language, canonical_text, \
+                     normalized_text, part_of_speech, semantic_type, sense_key, status, origin, \
+                     confidence) \
+                 SELECT 'n' || i, 'ja', '名' || i, '名' || i, 'noun', 'character', '', 'active', \
+                        'manual', 1.0 FROM numbers; \
+             INSERT INTO terminology_occurrences (entry_id, project_id, segment_id, \
+                     surface_text, engine_kind, occurrence_count) \
+                 SELECT 'n' || i, 'p1', 'n' || i, '名' || i, 'dialogue', 1 FROM numbers; \
+             INSERT INTO terminology_translations (id, entry_id, target_language, target_text, \
+                     enforcement, confidence) \
+                 SELECT 'n' || i, 'n' || i, 'en', 'Name' || i, 'required', 1.0 FROM numbers; \
+             INSERT INTO terminology_target_variants (id, translation_id, text, normalized_text) \
+                 SELECT 'n' || i, 'n' || i, 'N' || i, 'n' || i FROM numbers; \
+             INSERT INTO projects (id, name, engine, game_path, source_language, target_language) \
+                 VALUES ('p2', 'Other', 'mv_mz', '/tmp/other', 'ja', 'en'); \
+             INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
+                 VALUES ('f2', 'p2', 'Map001.json', '/tmp/o/Map001.json', 'map'); \
+             INSERT INTO segments (id, source_file_id, json_key, source_text, segment_kind) \
+                 VALUES ('other', 'f2', '/1', '名', 'dialogue');"
+        ))
+        .execute(&mut *pool.acquire().await.unwrap())
+        .await
+        .unwrap();
+
+        let mut ids: Vec<String> = (1..=LINES).map(|i| format!("n{i}")).collect();
+        let rules = resolve_qa_rules_for_segments(&pool, &ids, "en")
+            .await
+            .unwrap();
+        assert_eq!(rules.len(), LINES);
+        let last = &rules[&format!("n{LINES}")][0];
+        assert_eq!(last.accepted_targets, [format!("N{LINES}")]);
+        assert_eq!(
+            resolve_for_request(&pool, &ids, "en", 100_000)
+                .await
+                .unwrap()
+                .len(),
+            MAX_HINTS
+        );
+
+        // The only line of another project is the last one: still refused.
+        ids.push("other".to_string());
+        let mixed = resolve_qa_rules_for_segments(&pool, &ids, "en").await;
+        assert!(matches!(
+            mixed,
+            Err(super::super::TerminologyError::InvalidInput(_))
+        ));
     }
 
     #[tokio::test]

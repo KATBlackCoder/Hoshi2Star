@@ -1,6 +1,6 @@
 //! Tauri commands for LLM translation and provider discovery.
 
-use crate::db::project_context::ProjectContext;
+use crate::db::{json_list, project_context::ProjectContext};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
@@ -58,17 +58,14 @@ async fn projects_of(
             .fetch_all(db)
             .await;
     }
-    let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-    let query = format!(
+    sqlx::query_scalar(
         "SELECT DISTINCT sf.project_id FROM segments s \
          JOIN source_files sf ON sf.id = s.source_file_id \
-         WHERE s.id IN ({placeholders}) ORDER BY sf.project_id"
-    );
-    let mut query = sqlx::query_scalar(&query);
-    for id in ids {
-        query = query.bind(id);
-    }
-    query.fetch_all(db).await
+         WHERE s.id IN (SELECT value FROM json_each(?)) ORDER BY sf.project_id",
+    )
+    .bind(json_list(ids)?)
+    .fetch_all(db)
+    .await
 }
 
 /// Launch a batch LLM translation in a background task (non-blocking).
@@ -102,13 +99,14 @@ pub async fn translate_segments(
 
     // Fetch (id, source_text) pairs — either from explicit ids or from file
     let pairs: Vec<(String, String)> = if !ids.is_empty() {
-        let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-        let query = format!("SELECT id, source_text FROM segments WHERE id IN ({placeholders})");
-        let mut q = sqlx::query_as::<_, (String, String)>(&query);
-        for id in &ids {
-            q = q.bind(id);
-        }
-        q.fetch_all(&state.db).await.map_err(|e| e.to_string())?
+        sqlx::query_as(
+            "SELECT id, source_text FROM segments \
+             WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(json_list(&ids).map_err(|e| e.to_string())?)
+        .fetch_all(&state.db)
+        .await
+        .map_err(|e| e.to_string())?
     } else if let Some(ref fid) = file_id {
         sqlx::query_as::<_, (String, String)>(&format!(
             "SELECT id, source_text FROM segments \
