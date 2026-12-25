@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::project::Known;
 use super::{typed_folder, Answer, Ended, Menu};
 use crate::cli::games::{self, Found, Game};
 use crate::cli::guided::{say_error, Steps};
@@ -238,8 +239,7 @@ impl Menu<'_> {
             return Ok(None);
         };
         if let Some(project) = known[chosen] {
-            let title = projects::project_title(project);
-            return self.actions(&(project.id.clone(), title)).map(Some);
+            return self.actions(&Known::of(project)).map(Some);
         }
         self.open_game(&game.path.to_string_lossy()).map(Some)
     }

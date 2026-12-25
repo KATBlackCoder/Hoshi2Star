@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::cli::args::{GlossaryAction, GlossaryListArgs, ModelArgs, ProjectArg, TermArgs};
+use crate::cli::entries::Entry;
 use crate::cli::output::{exit, CliError, CommandResult, Mark, Outcome};
 use crate::cli::progress::Meter;
 use crate::cli::{projects, server, signals, Context};
@@ -659,12 +660,14 @@ async fn translate(
             context.told(
                 lang.tr(
                     format!(
-                        "{count} termes sans réponse utilisable ({reason}). Choisis de nouveau \
-                         « Traduire les noms », ou écris-les dans l'app (Glossaire)."
+                        "{count} termes sans réponse utilisable ({reason}). Pour les écrire \
+                         toi-même : {}.",
+                        Entry::Names.named(lang)
                     ),
                     format!(
-                        "{count} terms without a usable answer ({reason}). Choose \"Translate the \
-                         names\" again, or write them in the app (Glossary)."
+                        "{count} terms without a usable answer ({reason}). To write them \
+                         yourself: {}.",
+                        Entry::Names.named(lang)
                     ),
                 ),
                 lang.tr(
@@ -696,10 +699,16 @@ async fn translate(
             Mark::Warn,
             context.told(
                 lang.tr(
-                    "Regarde les noms avec « Relire les noms » avant de traduire les lignes : une \
-                     erreur se retrouverait dans tout le jeu.",
-                    "Look at the names with \"Read the names\" before translating the lines: a \
-                     mistake would spread to the whole game.",
+                    format!(
+                        "Regarde les noms avant de traduire les lignes : une erreur se \
+                         retrouverait dans tout le jeu. Pour les corriger : {}.",
+                        Entry::Names.named(lang)
+                    ),
+                    format!(
+                        "Look at the names before translating the lines: a mistake would spread \
+                         to the whole game. To correct them: {}.",
+                        Entry::Names.named(lang)
+                    ),
                 ),
                 lang.tr(
                     "Relis les noms avec « glossary list » avant de lancer « translate » : une \
@@ -732,8 +741,8 @@ pub async fn warn_if_never_scanned(
         let (id, lang) = (short(project), context.lang());
         let how = context.told(
             lang.tr(
-                "choisis « Chercher les noms »",
-                "choose \"Look for the names\"",
+                format!("choisis {}", Entry::Scan.named(lang)),
+                format!("choose {}", Entry::Scan.named(lang)),
             ),
             format!("glossary scan {id}"),
         );

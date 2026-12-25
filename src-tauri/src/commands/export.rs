@@ -464,7 +464,7 @@ pub async fn export_debug_project(
 }
 
 /// Archive written by [`export_project`], the one users distribute.
-const RELEASE_ZIP_NAME: &str = "hoshi2star.zip";
+pub(crate) const RELEASE_ZIP_NAME: &str = "hoshi2star.zip";
 /// Archive written by [`export_debug_project`], for testing in game only.
 const DEBUG_ZIP_NAME: &str = "hoshi2star-debug.zip";
 
@@ -1338,6 +1338,20 @@ async fn collect_wolf_zip_entries(
 }
 
 /// Write a zip archive at `path` containing the given `(relative_path, bytes)` entries.
+/// What a zip holds: name, checksum and size of each file, by name. None if
+/// it is missing or cannot be read.
+#[cfg(feature = "cli")]
+pub(crate) fn zip_content(path: &Path) -> Option<Vec<(String, u32, u64)>> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
+    let mut content = Vec::new();
+    for index in 0..archive.len() {
+        let file = archive.by_index_raw(index).ok()?;
+        content.push((file.name().to_string(), file.crc32(), file.size()));
+    }
+    content.sort();
+    Some(content)
+}
+
 fn write_zip(
     path: &Path,
     entries: Vec<(String, Vec<u8>)>,

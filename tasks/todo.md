@@ -1,5 +1,22 @@
 # Tasks — Hoshi2Star
 
+## Plan CV — une fin visible, et relire dans le menu (2026-12-25)
+
+Branche `claude/relaxed-bohr-io4l63`, depuis `37d8a9c` (PR #49 fusionnée). Demande de l'utilisateur après son second essai, relayée par une autre
+session Claude : il a refait le même zip quatre fois, « je narrive pas a zip ».
+
+- [x] CV-1 Bloc de fin après l'export, puis « Ouvrir le dossier du zip », « Retour au menu », « Quitter ».
+- [x] CV-2 Rien de nouveau : le zip est refait puis comparé, entrée par entrée, à l'ancien. Fiable sans rien enregistrer (traduction, option,
+  fichier du jeu, version du programme) ; « Refaire le zip » devient inutile.
+- [x] CV-3 « Retirer ce projet de la liste » : cœur partagé avec `delete_project`, Non par défaut, refusé si une opération est en cours. Pas de
+  commande CLI : le menu seul en a besoin.
+- [x] CV-4 Dossier du jeu introuvable : `list`, `status` (`folderMissing`), menu.
+- [x] CV-5 « Voir les lignes signalées », avec correction facultative.
+- [x] CV-6 Corriger un nom dans « Relire les noms ».
+- [x] CV-7 `qa` : nombre de lignes par erreur (`linesByType`), et non d'erreurs.
+- [x] CV-8 Menu à deux niveaux. `cli/entries.rs` donne les noms des entrées au menu et aux messages : un message ne peut pas en citer une absente.
+- [x] CV-9 Tests, contrôles complets, écrans relus, docs, journal, leçon, reprise.
+
 ## Plan CU — corrections après le premier essai du menu, et dossier des jeux (2026-12-25)
 
 Branche `claude/relaxed-bohr-io4l63`, depuis `8a603d0`. Suite de la PR #48. Demande de l'utilisateur, relayée par une autre session Claude.

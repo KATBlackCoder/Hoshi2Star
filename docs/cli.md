@@ -43,6 +43,18 @@ taper, aucune IA nécessaire.
 3. **« Tout faire »** : le programme cherche les noms, les traduit, puis demande combien de lignes traduire.
    - « Tout traduire directement » : il traduit tout, contrôle, et écrit le zip dans le dossier du jeu, sans autre question.
    - « Choisir un nombre… » : il traduit ce nombre de lignes, te les montre (20 au plus), puis repose la question pour le reste.
+4. **La fin.** Entre deux traits : le jeu est traduit, le nombre de lignes, le chemin du zip et quoi en faire. Puis « Ouvrir le dossier du
+   zip », « Retour au menu » ou « Quitter ». Si rien n'a changé depuis le dernier zip, c'est écrit : inutile de recommencer.
+
+Le menu d'un jeu a deux niveaux :
+
+| Entrée | Contenu |
+|---|---|
+| « Tout faire », « Voir l'avancement », « Exporter le jeu » | Directement. |
+| « Relire et corriger… » | Contrôler, corriger les lignes bloquées, voir les lignes signalées, relire les noms. |
+| « Plus d'options… » | Options du jeu, une étape à la fois (noms, lignes), retirer ce projet de la liste. |
+
+Si un contrôle a trouvé des lignes qui bloquent, « Corriger les lignes bloquées » apparaît aussi au premier niveau, avec leur nombre.
 
 Bon à savoir :
 
@@ -51,7 +63,16 @@ Bon à savoir :
   contrôle de nouveau, puis écrit le zip quand plus rien ne bloque.
 - **« Corriger les lignes bloquées »** fait la même chose à tout moment, aussi pour les lignes sans traduction. La traduction actuelle est
   déjà écrite : modifie-la, puis Entrée. Vide ou inchangée, la ligne est laissée telle quelle. Garde les codes du jeu comme `\V[1]` : le programme
-  dit lequel manque. Un texte sur plusieurs lignes se tape ligne par ligne. Un nom, ou une ligne qui ne bloque pas, se corrige dans l'app.
+  dit lequel manque. Un texte sur plusieurs lignes se tape ligne par ligne.
+- **« Voir les lignes signalées »** montre celles qui ne bloquent pas l'export (par exemple un nom traduit autrement que prévu). Garde-les, ou
+  choisis-en une pour la corriger.
+- **« Relire les noms »** : choisis un nom pour changer sa traduction. Les lignes déjà traduites ne sont pas réécrites ; celles qui n'ont pas le
+  nouveau nom sont ensuite dans les lignes signalées.
+- **« Retirer ce projet de la liste »** demande une confirmation. Perdu : les traductions du projet, ses noms traduits, ses options, la copie des
+  fichiers d'origine. Gardé : le dossier du jeu, le zip, les lignes que tu as corrigées toi-même (mémoire de traduction), les noms partagés avec
+  tous les projets. Refusé pendant une traduction de ce projet.
+- **« dossier introuvable »** : le jeu a été déplacé, supprimé, ou son disque n'est pas branché. Rien n'est retiré tout seul : remets-le à sa
+  place puis « Réessayer », ou retire le projet. Indiquer un nouvel emplacement n'est pas possible.
 - Le dossier des jeux se change dans « Réglages ». Le programme n'y déplace, n'y copie et n'y efface aucun jeu. Un jeu un niveau plus bas
   (archive extraite) est trouvé ; un raccourci (lien) n'est pas suivi ; ce qui n'est pas reconnu est compté.
 - Pour un jeu Wolf RPG empaqueté, il demande l'accord avant de déchiffrer, car cela change le dossier : travaille sur une copie.
@@ -82,9 +103,9 @@ hoshi2star-cli export 3fa94c21                   écrit hoshi2star.zip dans le d
 
 | Commande | Rôle |
 |---|---|
-| `list` | Les projets et leur avancement. |
+| `list` | Les projets et leur avancement ; « dossier introuvable » si le jeu n'est plus là (`folderMissing`). |
 | `open <dossier> [--from ja] [--to fr] [--unpack]` | Crée le projet, ou le rouvre. `--unpack` déchiffre un jeu Wolf RPG empaqueté. |
-| `status <projet>` | Avancement, activité en cours, options disponibles mais désactivées. |
+| `status <projet>` | Avancement, activité en cours, options disponibles mais désactivées, dossier introuvable (`folderMissing`). |
 | `config`, `config set <clé> <valeur>…` | Voir ou changer les réglages, ceux de l'app. |
 | `models [--provider] [--url]` | Les modèles du serveur. |
 | `options <projet> [--text-fit on\|off] [--enable\|--disable <catégorie>]` | Ajustement du texte et textes en plus. |
@@ -92,8 +113,8 @@ hoshi2star-cli export 3fa94c21                   écrit hoshi2star.zip dans le d
 | `translate <projet> [--limit N]` | Traduit ce qui reste. |
 | `segments <projet> [--status] [--critical] [--search]` | Lire les lignes. |
 | `set <projet>` | Écrire des corrections, lues en JSON sur l'entrée standard. |
-| `qa <projet>` | Erreurs trouvées. Le code de sortie reste 0. |
-| `export <projet>` | Le zip du jeu. |
+| `qa <projet>` | Erreurs trouvées. Le code de sortie reste 0. `linesByType` compte les lignes, `report.errorsByType` les erreurs. |
+| `export <projet>` | Le zip du jeu. `unchanged` : même contenu que le zip précédent. |
 
 Options communes : `--json`, `--data-dir <dossier>` (une autre base que celle de l'app), `--no-color`.
 
@@ -177,4 +198,4 @@ doublée d'un signe : `✓` réussi, `!` à revoir, `✗` erreur.
 - Wolf RPG : `glossary scan` ne trouve que les noms des personnages qui parlent.
 - Archiver un terme agit sur tous les projets. Un nouveau scan peut le remettre si des lignes ont changé.
 - `glossary list` et `translate` se limitent aux noms ; `--all` ajoute les mots ordinaires.
-- Pas de suppression de projet, de mise à jour d'un jeu ni de pack `.h2s` : l'app les garde.
+- Pas de commande pour supprimer un projet : le menu ou l'app. Pas de mise à jour d'un jeu ni de pack `.h2s` : l'app les garde.

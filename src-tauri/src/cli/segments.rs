@@ -180,7 +180,7 @@ fn read_edits(context: &Context) -> Result<Vec<SegmentEdit>, CliError> {
     Ok(edits)
 }
 
-/// A line that prevents the export.
+/// A line with something to look at.
 #[derive(Debug, Clone)]
 pub struct BlockedLine {
     pub id: String,
@@ -194,8 +194,10 @@ pub struct BlockedLine {
 pub struct Blocked {
     /// Critical errors first, then the first lines without a translation.
     pub lines: Vec<BlockedLine>,
+    /// How many there are, even those not in `lines`.
+    pub total: usize,
     /// Lines with errors that do not prevent the export.
-    pub remarks: usize,
+    pub pointed_out: Vec<BlockedLine>,
 }
 
 /// Lines without a translation read at a time: they are typed one by one.
@@ -208,18 +210,15 @@ pub async fn blocked(context: &Context, asked: &str) -> Result<Blocked, CliError
     let (_, details) = preview_project(&state.db, &project.id)
         .await
         .map_err(|error| context.engine_error(error))?;
-    let checked = details.len();
-    let mut lines: Vec<BlockedLine> = details
+    let (mut lines, pointed_out): (Vec<_>, Vec<_>) = details
         .into_iter()
-        .filter(|detail| is_critical(&detail.errors))
         .map(|detail| BlockedLine {
             id: detail.segment_id,
             source: detail.source_text,
             target: detail.target_text,
             errors: detail.errors,
         })
-        .collect();
-    let remarks = checked - lines.len();
+        .partition(|line| is_critical(&line.errors));
     let filter = SegmentFilter {
         status: Some("untranslated".to_string()),
         search: None,
@@ -228,8 +227,9 @@ pub async fn blocked(context: &Context, asked: &str) -> Result<Blocked, CliError
     let untranslated = list_project_segments(&state.db, &project.id, &filter, UNTRANSLATED, 0)
         .await
         .map_err(|error| context.engine_error(error))?;
+    let mut total = lines.len() + untranslated.total as usize;
     for segment in untranslated.items {
-        // Counted above if it holds a text all the same.
+        // Found above if it holds a text all the same.
         if !lines.iter().any(|line| line.id == segment.id) {
             lines.push(BlockedLine {
                 id: segment.id,
@@ -237,9 +237,15 @@ pub async fn blocked(context: &Context, asked: &str) -> Result<Blocked, CliError
                 target: segment.target_text,
                 errors: Vec::new(),
             });
+        } else {
+            total -= 1;
         }
     }
-    Ok(Blocked { lines, remarks })
+    Ok(Blocked {
+        lines,
+        total,
+        pointed_out,
+    })
 }
 
 pub async fn set(context: &Context, asked: &str) -> CommandResult {

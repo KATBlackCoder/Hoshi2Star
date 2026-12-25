@@ -50,6 +50,16 @@ pub fn project_title(project: &Project) -> String {
     )
 }
 
+/// Whether the game folder is no longer there. A disk that is not mounted
+/// looks the same.
+pub fn is_missing(project: &Project) -> bool {
+    !Path::new(&project.game_path).is_dir()
+}
+
+pub fn missing_mark(lang: Lang) -> String {
+    lang.tr("dossier introuvable", "folder not found")
+}
+
 /// The project a user means: its id, the start of its id, or its name.
 pub async fn find(context: &Context, state: &AppState, asked: &str) -> Result<Project, CliError> {
     let lang = context.lang();
@@ -111,9 +121,14 @@ pub async fn list(context: &Context) -> CommandResult {
     let mut entries = Vec::new();
     for project in &projects {
         let stats = stats(context, &state, &project.id).await?;
+        let missing = is_missing(project);
         rows.push(vec![
             short_id(project).to_string(),
-            project.name.clone(),
+            if missing {
+                format!("{} ({})", project.name, missing_mark(lang))
+            } else {
+                project.name.clone()
+            },
             engine_name(&project.engine).to_string(),
             format!("{} → {}", project.source_lang, project.target_lang),
             format!("{} %", percent(&stats)),
@@ -121,6 +136,7 @@ pub async fn list(context: &Context) -> CommandResult {
         ]);
         let mut entry = json!(project);
         entry["stats"] = json!(stats);
+        entry["folderMissing"] = json!(missing);
         entries.push(entry);
     }
     let outcome = Outcome::new(json!({ "projects": entries }));
@@ -235,8 +251,9 @@ pub async fn status(context: &Context, asked: &str) -> CommandResult {
         last_json["state"] = json!("interrupted");
     }
     let id = short_id(&project).to_string();
+    let missing = is_missing(&project);
     // Reading them scans the game: not while something works on it.
-    let available = if active {
+    let available = if active || missing {
         None
     } else {
         Some(options::available(&state, &project).await)
@@ -244,6 +261,7 @@ pub async fn status(context: &Context, asked: &str) -> CommandResult {
     let mut outcome = Outcome::new(json!({
         "project": project,
         "stats": stats,
+        "folderMissing": missing,
         "options": available.as_ref().map(options::Available::json),
         "run": { "active": active, "last": last_json },
     }))
@@ -252,7 +270,18 @@ pub async fn status(context: &Context, asked: &str) -> CommandResult {
     if let Some(available) = &available {
         available.report(lang, &id, &mut outcome);
     }
-    Ok(if active {
+    if missing {
+        outcome.warn(
+            "game_folder_missing",
+            lang.tr(
+                "Dossier du jeu introuvable : l'export est impossible. Remets-le à sa place, ou \
+                 branche son disque. Les traductions sont gardées.",
+                "Game folder not found: the export is impossible. Put it back, or connect its \
+                 disk. The translations are kept.",
+            ),
+        );
+    }
+    Ok(if active || missing {
         outcome
     } else if stats.resumable_count > 0 {
         outcome.next(format!("translate {id}"))

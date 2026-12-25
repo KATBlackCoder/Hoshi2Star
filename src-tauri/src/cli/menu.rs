@@ -4,9 +4,13 @@
 //! are chosen in `setup`.
 
 mod correct;
+mod ending;
 mod games;
+mod names;
+mod project;
 mod setup;
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::path::Path;
 
@@ -14,13 +18,15 @@ use dialoguer::theme::{ColorfulTheme, SimpleTheme, Theme};
 use dialoguer::{Input, Select};
 use serde_json::Value;
 
+use crate::cli::entries::{self, Entry};
 use crate::cli::guided::{self, Amount, Reply, Steps};
-use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark};
-use crate::cli::segments::{self, Blocked};
+use crate::cli::output::{exit, printable, Block, CliError, CommandResult, Lang, Mark};
+use crate::cli::segments::{self, one_line, Blocked};
 use crate::cli::{projects, signals, Context};
 use crate::commands::project::list_projects_core;
 use crate::core::settings::GAME_LANGUAGES;
 use crate::domain::types::Project;
+use project::Known;
 
 type Answer<T> = Result<Option<T>, dialoguer::Error>;
 /// Runs a command line, without printing its answer.
@@ -32,20 +38,9 @@ struct Menu<'a> {
     context: &'a Context,
     theme: Box<dyn Theme>,
     ask: Ask<'a>,
-}
-
-/// A line of the menu of a project.
-#[derive(Clone, Copy)]
-enum Action {
-    Everything,
-    /// A command that only needs the project.
-    Run(&'static [&'static str]),
-    Names,
-    Some,
-    Check,
-    Correct,
-    Leave,
-    Quit,
+    /// Lines that prevent the export of the current project, once something
+    /// had to count them. Forgotten as soon as it may have changed.
+    blocked: Cell<Option<usize>>,
 }
 
 /// How the menu of a project ended.
@@ -63,6 +58,13 @@ impl Ended {
     }
 }
 
+/// Where to go after an entry of the menu of a project.
+enum Next {
+    /// The same menu, with the exit code of the last command.
+    Here(u8),
+    Away(Ended),
+}
+
 /// Ask until the user leaves. Returns the exit code of the last command.
 pub fn show(context: &Context, ask: Ask) -> u8 {
     let colours = context.ui.colours_on_stderr();
@@ -76,6 +78,7 @@ pub fn show(context: &Context, ask: Ask) -> u8 {
         context,
         theme,
         ask,
+        blocked: Cell::new(None),
     };
     let code = menu.projects().unwrap_or(exit::INTERRUPTED);
     // Hidden by the lists, and left so after Ctrl+C.
@@ -121,6 +124,16 @@ fn forget_typed_keys() {
 /// Windows has no safe call for it without another dependency.
 #[cfg(not(unix))]
 fn forget_typed_keys() {}
+
+/// A line of a list on one row: a longer one would be drawn again wrongly.
+fn shortened(line: &str) -> String {
+    match console::Term::stderr().size_checked() {
+        Some((_, columns @ 20..)) => {
+            console::truncate_str(line, usize::from(columns) - 4, "…").into_owned()
+        }
+        _ => line.to_string(),
+    }
+}
 
 /// The languages to choose from: `usual` is always one of them.
 fn languages(usual: &str, without: Option<&str>) -> Vec<(String, String)> {
@@ -211,7 +224,9 @@ impl Steps for Menu<'_> {
     }
 
     fn blocked(&self, id: &str) -> Result<Blocked, CliError> {
-        super::runtime()?.block_on(segments::blocked(self.context, id))
+        let blocked = super::runtime()?.block_on(segments::blocked(self.context, id))?;
+        self.blocked.set(Some(blocked.total));
+        Ok(blocked)
     }
 
     fn correct(&self, id: &str) -> Result<bool, dialoguer::Error> {
@@ -239,9 +254,13 @@ impl Menu<'_> {
     /// The index of the chosen line; none with Esc or q.
     fn choose(&self, prompt: String, lines: &[String], default: usize) -> Answer<usize> {
         forget_typed_keys();
+        let lines: Vec<String> = lines
+            .iter()
+            .map(|line| shortened(&one_line(line)))
+            .collect();
         Select::with_theme(self.theme.as_ref())
             .with_prompt(prompt)
-            .items(lines)
+            .items(&lines)
             .default(default)
             .interact_opt()
     }
@@ -321,7 +340,33 @@ impl Menu<'_> {
 
     fn command(&self, args: &[&str]) -> Named {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        without_next((self.ask)(&args))
+        let answer = without_next((self.ask)(&args));
+        self.count_blocked(&answer);
+        answer
+    }
+
+    /// Keep the count of `qa`; a command that may change it makes it unknown.
+    fn count_blocked(&self, (name, result): &Named) {
+        match (*name, result) {
+            (Some("qa"), Ok(outcome)) => {
+                let count = |path| outcome.data.pointer(path).and_then(Value::as_u64);
+                let critical = count("/report/criticalCount").unwrap_or(0);
+                let blocked = critical + count("/untranslatedCount").unwrap_or(0);
+                self.blocked.set(Some(blocked as usize));
+            }
+            // The export changes no translation, but it may count.
+            (Some("export"), Err(error)) => {
+                let details = error.details.as_deref();
+                if let Some(critical) = details.and_then(|all| all["criticalCount"].as_u64()) {
+                    self.blocked.set(Some(critical as usize));
+                }
+            }
+            (
+                Some("export" | "status" | "options" | "segments" | "glossary list" | "models"),
+                _,
+            ) => {}
+            _ => self.blocked.set(None),
+        }
     }
 
     /// Print the answer of a command and return its exit code.
@@ -346,7 +391,16 @@ impl Menu<'_> {
                 Ok(projects) => projects,
                 Err(error) => return Ok(self.context.ui.finish(None, Err(error))),
             };
-            let mut lines: Vec<String> = projects.iter().map(|(_, title)| title.clone()).collect();
+            let mut lines: Vec<String> = projects
+                .iter()
+                .map(|project| {
+                    let mut line = printable(&project.title);
+                    if project.is_missing() {
+                        line += &format!(" · {}", projects::missing_mark(lang));
+                    }
+                    line
+                })
+                .collect();
             lines.push(lang.tr("Ouvrir un jeu…", "Open a game…"));
             lines.push(lang.tr(
                 "Réglages (serveur, modèle, dossier des jeux)",
@@ -359,7 +413,7 @@ impl Menu<'_> {
                 return Ok(code);
             };
             let ended = match chosen.checked_sub(projects.len()) {
-                None => self.actions(&projects[chosen])?,
+                None => self.project(&projects[chosen])?,
                 Some(0) => self.open()?,
                 Some(1) => Ended::back(self.settings()?),
                 Some(_) => return Ok(code),
@@ -371,7 +425,6 @@ impl Menu<'_> {
         }
     }
 
-    /// Ask for a game and its languages, open it, then offer its actions.
     /// Open the game of `folder`, then show what can be done with it.
     fn open_game(&self, folder: &str) -> Result<Ended, dialoguer::Error> {
         let lang = self.context.lang();
@@ -432,7 +485,7 @@ impl Menu<'_> {
         };
         let code = self.print(result);
         let opened = self.known_projects().unwrap_or_default();
-        match opened.iter().find(|(known, _)| Some(known) == id.as_ref()) {
+        match opened.iter().find(|known| Some(&known.id) == id.as_ref()) {
             Some(project) => self.actions(project),
             None => Ok(Ended::back(code)),
         }
@@ -481,111 +534,113 @@ impl Menu<'_> {
         })
     }
 
-    fn known_projects(&self) -> Result<Vec<(String, String)>, CliError> {
-        let projects = self.all_projects()?;
-        let titled = |project: Project| {
-            let title = projects::project_title(&project);
-            (project.id, title)
-        };
-        Ok(projects.into_iter().map(titled).collect())
+    fn known_projects(&self) -> Result<Vec<Known>, CliError> {
+        Ok(self.all_projects()?.iter().map(Known::of).collect())
     }
 
-    fn actions(&self, (id, title): &(String, String)) -> Result<Ended, dialoguer::Error> {
+    /// The menu of a game: its first level.
+    fn actions(&self, project: &Known) -> Result<Ended, dialoguer::Error> {
         let lang = self.context.lang();
-        let entries: [(String, Action); 13] = [
-            (
-                lang.tr(
-                    "Tout faire : noms, traduction, contrôle, zip",
-                    "Do everything: names, translation, check, zip",
-                ),
-                Action::Everything,
-            ),
-            (
-                lang.tr("Voir l'avancement", "Show the progress"),
-                Action::Run(&["status"]),
-            ),
-            (
-                lang.tr("Voir les options du jeu", "Show the options of the game"),
-                Action::Run(&["options"]),
-            ),
-            (
-                lang.tr("Chercher les noms", "Look for the names"),
-                Action::Run(&["glossary", "scan"]),
-            ),
-            (
-                lang.tr("Traduire les noms", "Translate the names"),
-                Action::Run(&["glossary", "translate"]),
-            ),
-            (lang.tr("Relire les noms", "Read the names"), Action::Names),
-            (
-                lang.tr(
-                    "Traduire un nombre de lignes…",
-                    "Translate a number of lines…",
-                ),
-                Action::Some,
-            ),
-            (
-                lang.tr("Traduire tout ce qui reste", "Translate all that is left"),
-                Action::Run(&["translate"]),
-            ),
-            (lang.tr("Contrôler", "Check"), Action::Check),
-            (
-                lang.tr(
-                    "Corriger les lignes bloquées",
-                    "Correct the lines that block",
-                ),
-                Action::Correct,
-            ),
-            (
-                lang.tr("Exporter le jeu", "Export the game"),
-                Action::Run(&["export"]),
-            ),
-            (
-                lang.tr("Changer de projet", "Change project"),
-                Action::Leave,
-            ),
-            (lang.tr("Quitter", "Quit"), Action::Quit),
-        ];
-        let lines: Vec<String> = entries.iter().map(|(line, _)| line.clone()).collect();
+        self.blocked.set(None);
         let mut code = exit::OK;
         loop {
+            let mut entries = entries::MAIN.to_vec();
+            let blocked = self.blocked.get().filter(|count| *count > 0);
+            if blocked.is_some() {
+                entries.insert(1, Entry::Correct);
+            }
+            let labels: Vec<String> = entries
+                .iter()
+                .map(|entry| match (entry, blocked) {
+                    (Entry::Correct, Some(count)) => {
+                        format!("{} ({})", entry.label(lang), lang.number(count as i64))
+                    }
+                    _ => entry.label(lang),
+                })
+                .collect();
             self.say_keys(&lang.tr("retour", "back"));
-            let chosen = self.choose(title.clone(), &lines, 0)?;
-            let action = chosen.map_or(Action::Leave, |chosen| entries[chosen].1);
-            code = match action {
-                Action::Everything => guided::translate_everything(self, id)?,
-                Action::Run(command) => {
-                    self.print(self.command(&[command, &[id.as_str()][..]].concat()))
-                }
-                Action::Names => self.names(id)?,
-                Action::Some => self.translate_some(id)?,
-                Action::Check => guided::check(self, id),
-                Action::Correct => self.correct_lines(id)?.exit,
-                Action::Leave => return Ok(Ended::back(code)),
-                Action::Quit => return Ok(Ended { code, quit: true }),
+            let chosen = self.choose(project.title.clone(), &labels, 0)?;
+            let ended = match chosen.map_or(Entry::Leave, |chosen| entries[chosen]) {
+                Entry::Leave => return Ok(Ended::back(code)),
+                Entry::Quit => return Ok(Ended { code, quit: true }),
+                Entry::Review => self.more(project, Entry::Review, &entries::REVIEW, code)?,
+                Entry::More => self.more(project, Entry::More, &entries::MORE, code)?,
+                entry => self.act(project, entry)?,
             };
+            match ended {
+                Next::Here(last) => code = last,
+                Next::Away(ended) => return Ok(ended),
+            }
         }
     }
 
-    /// The names of the game, a page at a time.
-    fn names(&self, id: &str) -> Result<u8, dialoguer::Error> {
+    /// The entries behind another one, until the user goes back.
+    fn more(
+        &self,
+        project: &Known,
+        group: Entry,
+        entries: &[Entry],
+        mut code: u8,
+    ) -> Result<Next, dialoguer::Error> {
         let lang = self.context.lang();
-        let mut offset = 0;
+        let mut lines: Vec<String> = entries.iter().map(|entry| entry.label(lang)).collect();
+        lines.push(lang.tr("Retour", "Back"));
         loop {
-            let from = offset.to_string();
-            let answer = self.command(&["glossary", "list", "--offset", &from, id]);
-            let more = answer.1.as_ref().ok().and_then(|outcome| {
-                let shown = outcome.data["terms"].as_array()?.len() as u64;
-                let last = outcome.data["offset"].as_u64()? + shown;
-                (shown > 0 && last < outcome.data["total"].as_u64()?).then_some(last)
-            });
-            let code = self.print(answer);
-            let question = lang.tr("Voir la suite ?", "Show the rest?");
-            match more {
-                Some(last) if self.yes_or_no(question, true)? => offset = last,
-                _ => return Ok(code),
+            let chosen = self.choose(group.label(lang), &lines, 0)?;
+            let Some(entry) = chosen.and_then(|chosen| entries.get(chosen)) else {
+                return Ok(Next::Here(code));
+            };
+            match self.act(project, *entry)? {
+                Next::Here(last) => code = last,
+                away => return Ok(away),
             }
         }
+    }
+
+    /// Do what an entry says.
+    fn act(&self, project: &Known, entry: Entry) -> Result<Next, dialoguer::Error> {
+        let id = project.id.as_str();
+        let run = |command: &[&str]| self.print(self.command(&[command, &[id]].concat()));
+        let code = match entry {
+            Entry::Everything => {
+                let done = guided::translate_everything(self, id)?;
+                match done.export {
+                    Some(export) => return self.finished(project, &export),
+                    None => done.exit,
+                }
+            }
+            Entry::Export => {
+                let answer = self.command(&["export", id]);
+                let export = answer.1.as_ref().ok().map(|outcome| outcome.data.clone());
+                let code = self.print(answer);
+                match export {
+                    Some(export) => return self.finished(project, &export),
+                    None => code,
+                }
+            }
+            Entry::Remove => match self.remove(project)? {
+                Some(ended) => return Ok(Next::Away(ended)),
+                None => exit::OK,
+            },
+            Entry::Status => run(&["status"]),
+            Entry::Options => run(&["options"]),
+            Entry::Scan => run(&["glossary", "scan"]),
+            Entry::TranslateNames => run(&["glossary", "translate"]),
+            Entry::TranslateAll => run(&["translate"]),
+            Entry::TranslateSome => self.translate_some(id)?,
+            Entry::Check => guided::check(self, id),
+            Entry::Correct => self.correct_lines(id)?.exit,
+            Entry::PointedOut => self.pointed_out(id)?,
+            Entry::Names => self.names(id)?,
+            // Not actions: the lists deal with them.
+            Entry::Review | Entry::More | Entry::Leave | Entry::Quit => exit::OK,
+        };
+        Ok(Next::Here(code))
+    }
+
+    fn finished(&self, project: &Known, export: &Value) -> Result<Next, dialoguer::Error> {
+        let ended = self.end(&project.id, &printable(&project.title), export)?;
+        Ok(ended.map_or(Next::Here(exit::OK), Next::Away))
     }
 }
 

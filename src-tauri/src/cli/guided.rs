@@ -8,6 +8,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use crate::cli::entries::Entry;
 use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark};
 use crate::cli::segments::{one_line, Blocked};
 
@@ -97,17 +98,28 @@ enum Halt {
     Prompt(#[from] dialoguer::Error),
 }
 
-/// From the project as it is to the zip of the game. Returns the exit code of
-/// what stopped it, 0 at the end or when the user said no.
-pub fn translate_everything(steps: &dyn Steps, id: &str) -> Result<u8, dialoguer::Error> {
+/// How the sequence ended.
+#[derive(Debug, PartialEq)]
+pub struct Done {
+    /// Of what stopped it, 0 at the end or when the user said no.
+    pub exit: u8,
+    /// The data of `export`, if it got there.
+    pub export: Option<Value>,
+}
+
+/// From the project as it is to the zip of the game.
+pub fn translate_everything(steps: &dyn Steps, id: &str) -> Result<Done, dialoguer::Error> {
     let sequence = Sequence {
         steps,
         lang: steps.lang(),
         id,
     };
     match sequence.run() {
-        Ok(()) => Ok(exit::OK),
-        Err(Halt::Stopped(code)) => Ok(code),
+        Ok(export) => Ok(Done {
+            exit: exit::OK,
+            export: Some(export),
+        }),
+        Err(Halt::Stopped(exit)) => Ok(Done { exit, export: None }),
         Err(Halt::Prompt(error)) => Err(error),
     }
 }
@@ -116,7 +128,11 @@ pub fn translate_everything(steps: &dyn Steps, id: &str) -> Result<u8, dialoguer
 pub fn check(steps: &dyn Steps, id: &str) -> u8 {
     let lang = steps.lang();
     let qa = steps.run(&["qa", id]);
-    if qa.exit != exit::OK || !is_blocked(&qa.data) {
+    if qa.exit != exit::OK {
+        return qa.exit;
+    }
+    if !is_blocked(&qa.data) {
+        say_pointed_out(steps, count(&qa.data, "/segmentsTotal") as usize);
         return qa.exit;
     }
     if let Err(error) = show_blocked(steps, id) {
@@ -126,8 +142,8 @@ pub fn check(steps: &dyn Steps, id: &str) -> u8 {
     steps.say(Block::Line(
         Mark::Plain,
         lang.tr(
-            "Pour les corriger ici : « Corriger les lignes bloquées ».",
-            "To correct them here: \"Correct the lines that block\".",
+            format!("Pour les corriger ici : {}.", Entry::Correct.named(lang)),
+            format!("To correct them here: {}.", Entry::Correct.named(lang)),
         ),
     ));
     qa.exit
@@ -175,17 +191,23 @@ fn show_blocked(steps: &dyn Steps, id: &str) -> Result<(), CliError> {
             ));
         }
     }
-    if blocked.remarks > 0 {
-        let others = lang.lines(blocked.remarks);
-        steps.say(Block::Line(
-            Mark::Plain,
-            lang.tr(
-                format!("Seulement signalé, sans bloquer l'export : {others}."),
-                format!("Only pointed out, without blocking the export: {others}."),
-            ),
-        ));
-    }
+    say_pointed_out(steps, blocked.pointed_out.len());
     Ok(())
+}
+
+fn say_pointed_out(steps: &dyn Steps, lines: usize) {
+    if lines == 0 {
+        return;
+    }
+    let lang = steps.lang();
+    let (lines, entry) = (lang.lines(lines), Entry::PointedOut.named(lang));
+    steps.say(Block::Line(
+        Mark::Plain,
+        lang.tr(
+            format!("Seulement signalé, sans bloquer l'export : {lines}. Pour voir : {entry}."),
+            format!("Only pointed out, without blocking the export: {lines}. To see: {entry}."),
+        ),
+    ));
 }
 
 /// An error of a command, said without ending the menu.
@@ -227,7 +249,7 @@ fn count(data: &Value, pointer: &str) -> i64 {
 }
 
 impl Sequence<'_> {
-    fn run(&self) -> Result<(), Halt> {
+    fn run(&self) -> Result<Value, Halt> {
         let status = self.ask(&["status", self.id])?;
         let left = left(&status);
         if left > 0 {
@@ -267,10 +289,16 @@ impl Sequence<'_> {
                 format!("Stopped: {names} without a translation."),
             ),
             lang.tr(
-                "Écris leur traduction dans l'app (Glossaire), puis choisis de nouveau « Tout \
-                 faire » : la suite reprendra ici.",
-                "Write their translation in the app (Glossary), then choose \"Do everything\" \
-                 again: it will go on from here.",
+                format!(
+                    "Écris leur traduction ({}), puis choisis de nouveau « Tout faire » : la suite \
+                     reprendra ici.",
+                    Entry::Names.named(lang)
+                ),
+                format!(
+                    "Write their translation ({}), then choose \"Do everything\" again: it will \
+                     go on from here.",
+                    Entry::Names.named(lang)
+                ),
             ),
         )
     }
@@ -373,10 +401,17 @@ impl Sequence<'_> {
         self.steps.say(Block::Line(
             Mark::Plain,
             lang.tr(
-                "Une ligne qui bloque l'export pourra être corrigée ici, après le contrôle. Pour un \
-                 nom ou une autre ligne, utilise l'app, de préférence avant de continuer.",
-                "A line that blocks the export can be corrected here, after the check. For a name \
-                 or another line, use the app, preferably before you go on.",
+                format!(
+                    "Un nom à corriger ? De préférence avant de continuer : {}. Une ligne qui \
+                     bloque l'export pourra être corrigée après le contrôle ; pour une autre, \
+                     utilise l'app.",
+                    Entry::Names.named(lang)
+                ),
+                format!(
+                    "A name to correct? Preferably before you go on: {}. A line that blocks the \
+                     export can be corrected after the check; for another one, use the app.",
+                    Entry::Names.named(lang)
+                ),
             ),
         ));
     }
@@ -387,6 +422,7 @@ impl Sequence<'_> {
         let qa = loop {
             let qa = self.step(lang.tr("Contrôler", "Check"), &["qa", self.id])?;
             if !is_blocked(&qa.data) {
+                say_pointed_out(self.steps, count(&qa.data, "/segmentsTotal") as usize);
                 return Ok(());
             }
             show_blocked(self.steps, self.id).map_err(|error| self.refuse(&error))?;
@@ -419,29 +455,26 @@ impl Sequence<'_> {
                 format!("Stopped before the export: {reasons}."),
             ),
             lang.tr(
-                "Corrige-les avec « Corriger les lignes bloquées » ou dans l'app, puis choisis de \
-                 nouveau « Tout faire » pour finir.",
-                "Correct them with \"Correct the lines that block\" or in the app, then choose \
-                 \"Do everything\" again to finish.",
+                format!(
+                    "Corrige-les ({}), puis choisis de nouveau « Tout faire » pour finir.",
+                    Entry::Correct.named(lang)
+                ),
+                format!(
+                    "Correct them ({}), then choose \"Do everything\" again to finish.",
+                    Entry::Correct.named(lang)
+                ),
             ),
         )
     }
 
-    fn export(&self) -> Result<(), Halt> {
+    /// The menu then says where the zip is.
+    fn export(&self) -> Result<Value, Halt> {
         let lang = self.lang;
         let export = self.step(
             lang.tr("Exporter le jeu", "Export the game"),
             &["export", self.id],
         )?;
-        let zip = export.data["zipPath"].as_str().unwrap_or_default();
-        self.steps.say(Block::Line(
-            Mark::Ok,
-            lang.tr(
-                format!("Terminé. Le jeu traduit est ici : {zip}"),
-                format!("Done. The translated game is here: {zip}"),
-            ),
-        ));
-        Ok(())
+        Ok(export.data)
     }
 
     /// One printed command. Lines or names to review are left to the caller;
@@ -555,8 +588,12 @@ mod tests {
         /// Exit code, then the commands printed and the questions.
         fn play(&self) -> (u8, Vec<String>) {
             self.said.borrow_mut().clear();
-            let code = translate_everything(self, "id").unwrap();
-            (code, self.ran.take())
+            let done = translate_everything(self, "id").unwrap();
+            assert_eq!(
+                done.export.is_some(),
+                self.ran.borrow().iter().any(|step| step == "export") && done.exit == exit::OK
+            );
+            (done.exit, self.ran.take())
         }
 
         fn says(&self, text: &str) -> bool {
@@ -643,6 +680,7 @@ mod tests {
                     json!({
                         "untranslatedCount": self.left.get(),
                         "report": { "criticalCount": self.critical.get() },
+                        "segmentsTotal": self.critical.get() + 4,
                     }),
                 ),
                 "export" => (exit::OK, json!({ "zipPath": "/jeu/hoshi2star.zip" })),
@@ -681,7 +719,8 @@ mod tests {
             };
             Ok(Blocked {
                 lines: (0..self.critical.get()).map(line).collect(),
-                remarks: 4,
+                total: self.critical.get() as usize,
+                pointed_out: (100..104).map(line).collect(),
             })
         }
 
@@ -715,7 +754,6 @@ mod tests {
             ran,
             [&NAMES[..], &["how many 100", "translate"], &END].concat()
         );
-        assert!(game.says("/jeu/hoshi2star.zip"));
         // Again: nothing is translated twice, only a new zip.
         assert_eq!(game.play(), (exit::OK, END.map(String::from).into()));
     }

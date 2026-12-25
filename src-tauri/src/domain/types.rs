@@ -242,7 +242,12 @@ pub struct QaReport {
     pub ok_count: i64,
     pub error_count: i64,
     pub critical_count: i64,
+    /// Errors, of which a line may have several of one type.
     pub errors_by_type: HashMap<String, usize>,
+    /// Lines with at least one error of the type. For the terminal only: the
+    /// answer to the app does not change.
+    #[serde(skip)]
+    pub lines_by_type: HashMap<String, usize>,
     pub terminology_issues: Vec<QaTerminologyIssue>,
 }
 

@@ -16,6 +16,16 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
+## Une fin visible, et relire dans le menu (2026-12-25, Claude, session cloud) — plan CV, à relire
+
+- Demande : huit corrections après le second essai de l'utilisateur (il ne voyait pas que son zip était fait). La PR #49 (plan CU) est fusionnée (`37d8a9c`).
+- Branche `claude/relaxed-bohr-io4l63`, depuis `37d8a9c`. Journal : `docs/journal/2026-12-25-cli-fin-visible.md`.
+- Fait : fin d'export et « rien de nouveau », menu à deux niveaux (`cli/entries.rs`), lignes signalées, noms corrigés, projet retiré, dossier
+  introuvable, `linesByType`.
+- Contrôles cloud verts : 1022 tests Rust avec `--features cli`, 902 sans, 244 Vitest ; fmt, Clippy (deux versions), typecheck et lint sans erreur.
+- **Non vérifié :** vrai modèle, vrai jeu, ouverture d'un vrai gestionnaire de fichiers, Windows, app lancée.
+- **Prochaine action :** ouvrir et relire la PR, puis essai par l'utilisateur.
+
 ## Corrections du menu et dossier des jeux (2026-12-25, Claude, session cloud) — plan CU, à relire
 
 - Demande : corriger ce que l'utilisateur a rencontré au premier essai du menu (Ollama 0.40.25, `gemma4:e4b`), et ajouter un dossier des jeux.
