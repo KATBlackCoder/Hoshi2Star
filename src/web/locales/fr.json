@@ -30,17 +30,43 @@
     "untranslated": "Non traduites"
   },
   "search": "Chercher dans le jeu ou la traduction",
+  "files": {
+    "label": "Fichier affiché",
+    "all": "Tous les fichiers ({{number}})",
+    "one": "{{name}} ({{number}})"
+  },
+  "narrowed": "La liste ne montre qu'une partie : {{total}} sur {{all}} dans tout le jeu.",
+  "showAll": "Tout montrer",
+  "columns": {
+    "number": "N°",
+    "file": "Fichier",
+    "source": "Texte du jeu",
+    "target": "Traduction",
+    "state": "État"
+  },
+  "states": {
+    "pointedOut": "Signalée",
+    "translated": "Traduite",
+    "untranslated": "Non traduite"
+  },
   "loading": "Chargement…",
   "empty": {
     "all": "Aucune ligne.",
-    "search": "Aucune ligne ne contient ce texte.",
     "toCorrect": "Aucune ligne à corriger.",
     "pointedOut": "Aucune ligne signalée.",
-    "untranslated": "Toutes les lignes ont une traduction."
+    "untranslated": "Toutes les lignes ont une traduction.",
+    "narrowed": "Aucune ligne de ce genre dans ce fichier ou pour cette recherche."
   },
   "range": "Lignes {{first}} à {{last}} sur {{total}}",
   "previous": "Précédentes",
   "next": "Suivantes",
+  "pages": {
+    "label": "Pages",
+    "size": "Lignes par page",
+    "page": "Page",
+    "of": "sur {{pages}}",
+    "type": "Tape un numéro de page, puis Entrée"
+  },
   "keys": "Entrée : enregistrer et passer à la suivante · Maj+Entrée : retour à la ligne · Échap : abandonner la saisie",
   "translationOf": "Traduction de : {{source}}",
   "save": "Enregistrer",

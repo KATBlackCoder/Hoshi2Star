@@ -18,7 +18,16 @@ const field = (source: string) =>
 const open = (server: ReturnType<typeof fakeServer>) =>
   render(<App opening={Promise.resolve(server.session)} />);
 
+const row = async (source: string) =>
+  (await field(source)).closest<HTMLElement>("tr")!;
+const many = (length: number) =>
+  Array.from({ length }, (_, index): [string, string] => [
+    `行${index + 1}`,
+    `Ligne ${index + 1}`,
+  ]);
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
 });
@@ -101,11 +110,7 @@ describe("lines", () => {
   });
 
   it("leaves the last line of a list only once it is saved", async () => {
-    const texts = Array.from({ length: 51 }, (_, index): [string, string] => [
-      `行${index + 1}`,
-      `Ligne ${index + 1}`,
-    ]);
-    const server = fakeServer(texts);
+    const server = fakeServer(many(51));
     server.pending = true;
     open(server);
     const last = await field("行50");
@@ -120,6 +125,134 @@ describe("lines", () => {
     fireEvent.keyDown(last, { key: "Enter" });
     await waitFor(async () => expect(await field("行51")).toHaveFocus());
     expect(server.lines[49].target).toBe("Moi");
+  });
+
+  it("keeps the number of a line, and what was typed, from page to page", async () => {
+    const server = fakeServer(many(60), (index) => (index < 55 ? 1 : 2));
+    server.status.linesPerPage = 25;
+    open(server);
+    fireEvent.change(await field("行3"), { target: { value: "Moi" } });
+    const page = screen.getByLabelText("Page");
+
+    // Too far leads to the last one.
+    await userEvent.type(page, "99{Enter}");
+    await waitFor(async () => expect(await field("行51")).toHaveFocus());
+    expect(page).toHaveValue("3");
+    expect(screen.getByText("sur 3")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Suivantes" })).toBeDisabled();
+    expect(screen.queryByLabelText("Traduction de : 行3")).toBeNull();
+
+    await userEvent.selectOptions(
+      screen.getByLabelText("Fichier affiché"),
+      "Map2.json (5)",
+    );
+    await waitFor(() =>
+      expect(screen.queryByLabelText("Traduction de : 行51")).toBeNull(),
+    );
+    expect(within(await row("行57")).getByText("57")).toBeVisible();
+    expect(screen.getByText(/qu'une partie : 5 sur 60/)).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Tout montrer" }));
+    expect(await field("行3")).toHaveValue("Moi");
+    expect(server.lines[2].target).toBe("Ligne 3");
+
+    await userEvent.type(page, "2{Enter}");
+    await field("行26");
+    await userEvent.type(page, "0{Enter}");
+    expect(await field("行3")).toHaveValue("Moi");
+  });
+
+  it("keeps the same line in sight with more or fewer lines, and the choice for the next time", async () => {
+    const server = fakeServer(many(230));
+    open(server);
+    await field("行1");
+    const lines = screen.getByLabelText("Lignes par page");
+    const page = screen.getByLabelText("Page");
+    await userEvent.type(page, "3{Enter}");
+    await field("行130");
+    // jsdom places nothing: the lines from 130 are in sight.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const line = Number(this.dataset.line?.slice(1) ?? 130);
+        const isBox = this.dataset.line === undefined;
+        return this.tagName === "THEAD"
+          ? new DOMRect(0, 0, 9, 9)
+          : new DOMRect(
+              0,
+              isBox ? 0 : (line - 130) * 20 + 10,
+              9,
+              isBox ? 90 : 19,
+            );
+      },
+    );
+    const scrolled = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
+    await userEvent.selectOptions(lines, "25");
+    await waitFor(() => expect(page).toHaveValue("6"));
+    await field("行126");
+    await waitFor(async () =>
+      expect(scrolled.mock.contexts).toContain(await row("行130")),
+    );
+    expect(lines).toHaveFocus();
+    expect(
+      server
+        .sent("PUT")
+        .filter(({ path }) => path === "/api/lines-per-page")
+        .map(({ body }) => body),
+    ).toEqual([{ linesPerPage: 25 }]);
+
+    await userEvent.selectOptions(lines, "200");
+    await waitFor(() => expect(page).toHaveValue("1"));
+    expect(await field("行200")).toBeVisible();
+    expect(screen.queryByLabelText("Traduction de : 行201")).toBeNull();
+  }, 15_000);
+
+  it("searches one file for the lines to correct, and counts the whole game", async () => {
+    const server = fakeServer(
+      [
+        ["猫", ""],
+        ["犬", ""],
+        ["猫", ""],
+        ["鳥", ""],
+        ["魚", "Poisson"],
+      ],
+      (index) => (index < 2 ? 1 : 2),
+    );
+    server.session.target.screen = "toCorrect";
+    open(server);
+    await field("鳥");
+    await userEvent.selectOptions(
+      screen.getByLabelText("Fichier affiché"),
+      "Map2.json (3)",
+    );
+    await userEvent.type(screen.getByRole("searchbox"), "猫");
+    expect(await screen.findByText(/qu'une partie : 1 sur 4/)).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getAllByRole("textbox", { name: /猫/ })).toHaveLength(1),
+    );
+    expect(within(await row("猫")).getByText("3")).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "À corriger (4)" }),
+    ).toHaveAttribute("aria-pressed", "true");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Signalées (0)" }),
+    );
+    expect(await screen.findByText(/^Aucune ligne de ce genre/)).toBeVisible();
+  });
+
+  it("shows the page before once nothing is left on the last one", async () => {
+    const server = fakeServer(many(30).map(([source]) => [source, ""]));
+    server.status.linesPerPage = 25;
+    server.session.target.screen = "toCorrect";
+    open(server);
+    await field("行1");
+    await userEvent.type(screen.getByLabelText("Page"), "2{Enter}");
+    await field("行30");
+    for (const line of server.lines.slice(20)) line.target = "Fait";
+    // Read again by the control, from another screen of the same game.
+    await userEvent.click(screen.getByRole("button", { name: /^À corriger/ }));
+    await waitFor(() => expect(screen.getByLabelText("Page")).toHaveValue("1"));
+    expect(await field("行20")).toBeVisible();
   });
 
   it("undoes the last correction", async () => {
@@ -139,8 +272,8 @@ describe("lines", () => {
     const html = '<img src="x" onerror="alert(1)"><b>はい</b>';
     const { container } = open(fakeServer([[html, html]]));
     expect(await field(html)).toHaveValue(html);
-    expect(container.querySelector("li p")).toHaveTextContent(html);
-    expect(container.querySelector("li img, li b")).toBeNull();
+    expect(container.querySelector("td p")).toHaveTextContent(html);
+    expect(container.querySelector("td img, td b")).toBeNull();
   });
 
   it("lists the lines to correct with their reason, and says when none is left", async () => {

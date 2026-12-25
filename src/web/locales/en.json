@@ -30,17 +30,43 @@
     "untranslated": "Not translated"
   },
   "search": "Search the game or the translation",
+  "files": {
+    "label": "File shown",
+    "all": "All files ({{number}})",
+    "one": "{{name}} ({{number}})"
+  },
+  "narrowed": "The list shows only a part: {{total}} of {{all}} in the whole game.",
+  "showAll": "Show everything",
+  "columns": {
+    "number": "No.",
+    "file": "File",
+    "source": "Text of the game",
+    "target": "Translation",
+    "state": "State"
+  },
+  "states": {
+    "pointedOut": "Pointed out",
+    "translated": "Translated",
+    "untranslated": "Not translated"
+  },
   "loading": "Loading…",
   "empty": {
     "all": "No line.",
-    "search": "No line contains this text.",
     "toCorrect": "No line to correct.",
     "pointedOut": "No line pointed out.",
-    "untranslated": "Every line has a translation."
+    "untranslated": "Every line has a translation.",
+    "narrowed": "No such line in this file or for this search."
   },
   "range": "Lines {{first}} to {{last}} of {{total}}",
   "previous": "Previous",
   "next": "Next",
+  "pages": {
+    "label": "Pages",
+    "size": "Lines per page",
+    "page": "Page",
+    "of": "of {{pages}}",
+    "type": "Type a page number, then Enter"
+  },
   "keys": "Enter: save and go to the next one · Shift+Enter: line break · Esc: drop what was typed",
   "translationOf": "Translation of: {{source}}",
   "save": "Save",

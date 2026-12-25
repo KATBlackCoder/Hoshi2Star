@@ -1,6 +1,7 @@
 import type {
   Around,
   Check,
+  GameFile,
   Line,
   Lines,
   Project,
@@ -78,6 +79,8 @@ export function createApi(key: string) {
       get<{ projects: Project[] }>("/projects", signal),
     status: (project: string, signal?: AbortSignal) =>
       get<Status>(`${of(project)}/status`, signal),
+    files: (project: string, signal?: AbortSignal) =>
+      get<{ files: GameFile[] }>(`${of(project)}/files`, signal),
     lines: (project: string, asked: Query, signal?: AbortSignal) =>
       get<Lines>(`${of(project)}/segments${query(asked)}`, signal),
     check: (project: string, asked: Query, signal?: AbortSignal) =>
@@ -91,6 +94,8 @@ export function createApi(key: string) {
       call<{ line: Line }>("POST", `${line(project, id)}/undo`, key),
     read: (project: string, segmentId: string) =>
       call("PUT", `${of(project)}/position`, key, { segmentId }),
+    show: (linesPerPage: number) =>
+      call("PUT", "/lines-per-page", key, { linesPerPage }),
   };
 }
 

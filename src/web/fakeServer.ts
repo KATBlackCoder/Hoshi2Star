@@ -2,10 +2,15 @@ import { vi } from "vitest";
 import type { Line, Session, Status, Verdict } from "./types";
 
 /** A server for the tests of the page: a few lines, and the rules it needs. */
-export function fakeServer(texts: [source: string, target: string][]) {
+export function fakeServer(
+  texts: [source: string, target: string][],
+  /** The number of the file of a line. */
+  file: (index: number) => number = () => 1,
+) {
   const lines: Line[] = texts.map(([source, target], index) => ({
     id: `s${index + 1}`,
-    file: "Map001.json",
+    number: index + 1,
+    file: `Map${file(index)}.json`,
     speaker: null,
     source,
     target,
@@ -35,6 +40,7 @@ export function fakeServer(texts: [source: string, target: string][]) {
       run: null,
       waiting: null,
       position: null,
+      linesPerPage: 50,
     } as Omit<Status, "stats">,
     sent: (method: string) =>
       server.calls.filter((call) => call.method === method),
@@ -74,34 +80,48 @@ export function fakeServer(texts: [source: string, target: string][]) {
       return Response.json({ ...server.status, stats: stats() });
     }
     if (path.endsWith("/position")) return Response.json({});
+    if (path === "/lines-per-page") return Response.json({});
+    if (path.endsWith("/files")) {
+      const names = [...new Set(lines.map((line) => line.file))];
+      const files = names.map((name) => ({
+        id: name,
+        name,
+        lines: lines.filter((line) => line.file === name).length,
+      }));
+      return Response.json({ files });
+    }
     if (path.endsWith("/context")) {
       return Response.json({ previous: [], following: [] });
     }
     const ids = asked.get("ids")?.split(",");
     const byId = ids?.flatMap((id) => lines.filter((line) => line.id === id));
+    const offset = Number(asked.get("offset") ?? 0);
+    const limit = Number(asked.get("limit") ?? 200);
+    const isAsked = ({ source, target, file }: Line) =>
+      (source + target).includes(asked.get("search") ?? "") &&
+      file === (asked.get("file") ?? file);
     if (path.endsWith("/check")) {
       const bad = lines.map(judged).filter((l) => l.verdict.kind !== "ok");
+      const listed = asked.get("filter") === "pointedOut" ? [] : bad;
       return Response.json({
         number: server.sent("PUT").length + server.sent("POST").length + 1,
         toCorrect: bad.length,
         pointedOut: 0,
-        total: bad.length,
-        offset: 0,
-        lines: byId?.map(judged) ?? (asked.get("limit") === "0" ? [] : bad),
+        total: listed.filter(isAsked).length,
+        offset,
+        lines:
+          byId?.map(judged) ??
+          listed.filter(isAsked).slice(offset, offset + limit),
       });
     }
     if (path.endsWith("/segments")) {
-      const search = asked.get("search") ?? "";
       const found = lines.filter(
-        ({ source, target }) =>
-          (source + target).includes(search) &&
-          !(asked.has("untranslated") && target),
+        (line) => isAsked(line) && !(asked.has("untranslated") && line.target),
       );
-      const offset = Number(asked.get("offset") ?? 0);
       return Response.json({
         total: found.length,
         offset,
-        lines: byId ?? found.slice(offset, offset + 50),
+        lines: byId ?? found.slice(offset, offset + limit),
       });
     }
     const line = lines.find(({ id }) => path.split("/")[4] === id);
