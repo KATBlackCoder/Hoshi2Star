@@ -1,5 +1,13 @@
 import { vi } from "vitest";
-import type { Exported, Line, Session, Status, Verdict } from "./types";
+import type {
+  Exported,
+  Line,
+  Name,
+  Names,
+  Session,
+  Status,
+  Verdict,
+} from "./types";
 
 /** A server for the tests of the page: a few lines, and the rules it needs. */
 export function fakeServer(
@@ -18,6 +26,9 @@ export function fakeServer(
   }));
   const server = {
     lines,
+    names: [] as Name[],
+    contradictions: [] as Names["contradictions"],
+    scanned: true,
     calls: [] as { method: string; path: string; body: unknown }[],
     stopped: false,
     /** The lines wait for the model. */
@@ -40,6 +51,8 @@ export function fakeServer(
         correct: "",
         pointedOut: "",
         export: "Exporter le jeu",
+        names: "« Relire les noms »",
+        scan: "« Chercher les noms »",
       },
       target: { projectId: "p1", screen: "lines" },
     } as Session,
@@ -70,11 +83,75 @@ export function fakeServer(
         ? { kind: "toCorrect", reasons: ["Il manque le code du jeu \\V[1]."] }
         : { kind: "ok", reasons: [] };
   const judged = (line: Line) => ({ ...line, verdict: verdict(line) });
-  const refuse = (status: number, code: string, target?: string) =>
+  const refuse = (status: number, code: string, target?: string | null) =>
     Response.json(
       { error: { code, message: code, details: { target } } },
       { status },
     );
+
+  /** The names: the program counts the lines, and says what is in the way. */
+  function answerNames(
+    method: string,
+    id: string | undefined,
+    asked: URLSearchParams,
+    body: Record<string, string>,
+  ) {
+    const { names } = server;
+    if (method === "GET") {
+      const text = asked.get("search") ?? "";
+      const found = names.filter((name) =>
+        (name.source + name.target).includes(text),
+      );
+      const offset = Number(asked.get("offset") ?? 0);
+      const isShown = offset === 0 && !text;
+      return Response.json({
+        total: found.length,
+        untranslated: names.filter(({ target }) => !target).length,
+        scanned: server.scanned,
+        offset,
+        terms: found.slice(offset, offset + Number(asked.get("limit") ?? 200)),
+        contradictions: isShown ? server.contradictions : [],
+        contradictory: server.contradictions.length,
+        linesToRedo: names.reduce(
+          (sum, name) => sum + (name.linesToRedo ?? 0),
+          0,
+        ),
+      } satisfies Names);
+    }
+    if (server.status.busy) return refuse(409, "project_busy");
+    const known = names.find((name) =>
+      id ? name.id === id : name.source === body.source,
+    );
+    if (method === "POST") {
+      if (known) {
+        const error = { code: "term_known", message: "Ce nom est déjà là." };
+        const details = { source: known.source };
+        return Response.json({ error: { ...error, details } }, { status: 409 });
+      }
+      const { source, target } = body;
+      const term = {
+        id: `n-${source}`,
+        source,
+        target,
+        lines: 1,
+        examples: [],
+      };
+      names.push(term);
+      return Response.json({ term });
+    }
+    if (!known) return refuse(404, "unknown_term");
+    if (body.expected !== known.target) {
+      return refuse(409, "term_changed", known.target);
+    }
+    if (method === "DELETE") {
+      server.names = names.filter((name) => name !== known);
+      return Response.json({});
+    }
+    known.target = body.target;
+    known.linesToRedo = known.lines;
+    server.contradictions = [];
+    return Response.json({ term: known });
+  }
 
   function answer(method: string, url: URL, body: Record<string, string>) {
     const path = url.pathname.replace("/api", "");
@@ -92,6 +169,10 @@ export function fakeServer(
     }
     if (path.endsWith("/status")) {
       return Response.json({ ...server.status, stats: stats() });
+    }
+    const [, , , list, id] = path.split("/");
+    if (list === "terms") {
+      return answerNames(method, id && decodeURIComponent(id), asked, body);
     }
     if (path.endsWith("/position")) return Response.json({});
     if (path === "/lines-per-page") return Response.json({});
@@ -161,7 +242,12 @@ export function fakeServer(
     }
     if (path.endsWith("/segments")) {
       const found = lines.filter(
-        (line) => isAsked(line) && !(asked.has("untranslated") && line.target),
+        (line) =>
+          isAsked(line) &&
+          !(asked.has("untranslated") && line.target) &&
+          // The lines without a name, for one whose entry is `n-<name>`.
+          (!asked.has("term") ||
+            line.source.includes(asked.get("term")!.slice(2))),
       );
       const offset = offsetIn(found);
       return Response.json({

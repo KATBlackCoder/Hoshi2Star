@@ -6,6 +6,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
 
 /**
  * A table that scrolls alone, its titles always in sight. In a narrow window,
@@ -72,10 +73,13 @@ export function PageTable({
 /** What there is to say about the row above, over the whole width. */
 export function DetailRow({
   columns,
+  indent = "md:pl-57",
   className,
   children,
 }: {
   columns: number;
+  /** Under which column. */
+  indent?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -84,7 +88,7 @@ export function DetailRow({
       <td
         role="cell"
         colSpan={columns}
-        className="block px-3 pb-2 md:table-cell md:pl-57"
+        className={cn("block px-3 pb-2 md:table-cell", indent)}
       >
         <div className="grid gap-2">{children}</div>
       </td>

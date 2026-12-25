@@ -1,10 +1,13 @@
 import type {
   Around,
   Check,
+  Details,
   Exported,
   GameFile,
   Line,
   Lines,
+  Name,
+  Names,
   Project,
   Refused,
   Session,
@@ -17,7 +20,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
-    readonly details?: { target?: string },
+    readonly details?: Details,
   ) {
     super(message);
   }
@@ -81,6 +84,8 @@ export function createApi(key: string) {
   const of = (project: string) => `/projects/${encodeURIComponent(project)}`;
   const line = (project: string, id: string) =>
     `${of(project)}/segments/${encodeURIComponent(id)}`;
+  const name = (project: string, id: string) =>
+    `${of(project)}/terms/${encodeURIComponent(id)}`;
   return {
     projects: (signal?: AbortSignal) =>
       get<{ projects: Project[] }>("/projects", signal),
@@ -99,6 +104,25 @@ export function createApi(key: string) {
       call<{ line: Line }>("PUT", line(project, id), key, { target, expected }),
     undo: (project: string, id: string) =>
       call<{ line: Line }>("POST", `${line(project, id)}/undo`, key),
+    names: (project: string, asked: Query, signal?: AbortSignal) =>
+      get<Names>(`${of(project)}/terms${query(asked)}`, signal),
+    /** Refused if it is there with a translation. */
+    addName: (project: string, source: string, target: string) =>
+      call<{ term: Name }>("POST", `${of(project)}/terms`, key, {
+        source,
+        target,
+      }),
+    /** For this game only. Refused if it no longer holds `expected`. */
+    correctName: (
+      project: string,
+      id: string,
+      target: string,
+      expected: string | null,
+    ) =>
+      call<{ term: Name }>("PUT", name(project, id), key, { target, expected }),
+    /** For every game. Refused like a correction. */
+    removeName: (project: string, id: string, expected: string | null) =>
+      call("DELETE", name(project, id), key, { expected }),
     read: (project: string, segmentId: string) =>
       call("PUT", `${of(project)}/position`, key, { segmentId }),
     /** Answered at its end, which it reaches without this page too. */

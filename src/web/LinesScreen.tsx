@@ -9,7 +9,7 @@ import { useExplain, useNumber } from "./format";
 import { LineList, type Start } from "./LineList";
 import { Pager } from "./Pager";
 import { pageStart, placeOf, seenLine, type Place } from "./rows";
-import type { Filter, Lines, Session, Status } from "./types";
+import type { Filter, Lines, Session, Status, Target } from "./types";
 import type { CheckState } from "./useCheck";
 import type { Corrections, Written } from "./useCorrections";
 import type { Drafts } from "./useDrafts";
@@ -27,6 +27,8 @@ interface LinesScreenProps {
   status: Status;
   /** The first one shown. */
   filter: Filter;
+  /** At first, only the lines translated without this name. */
+  without: Target["without"];
   drafts: Drafts;
   corrections: Corrections;
   check: CheckState;
@@ -42,6 +44,7 @@ interface Asked {
   search: string;
   /** Identifier of the only file shown; empty for all of them. */
   file: string;
+  without: Target["without"];
   place: Place;
   start: Start;
   /** Goes up with each page: its lines are then new ones. */
@@ -58,11 +61,13 @@ export function LinesScreen(props: LinesScreenProps) {
   const number = useNumber();
   const [asked, setAsked] = useState<Asked>(() => {
     // Back to the last line read, in the list where it has a place.
-    const position = props.filter === "all" ? status.position : null;
+    const position =
+      props.filter === "all" && !props.without ? status.position : null;
     return {
       filter: props.filter,
       search: "",
       file: "",
+      without: props.without,
       place: { offset: position ? pageStart(position.offset, size) : 0 },
       start: { line: position?.segmentId, isFocused: true },
       round: 0,
@@ -71,7 +76,7 @@ export function LinesScreen(props: LinesScreenProps) {
     };
   });
   const [typed, setTyped] = useState("");
-  const { filter, search, file, place, round, known } = asked;
+  const { filter, search, file, without, place, round, known } = asked;
   const checked = isChecked(filter);
 
   const { ask } = check;
@@ -93,7 +98,17 @@ export function LinesScreen(props: LinesScreenProps) {
     queryKey: [
       "lines",
       status.id,
-      { filter, search, file, place, size, round, known, undone: asked.undone },
+      {
+        filter,
+        search,
+        file,
+        without: without?.id,
+        place,
+        size,
+        round,
+        known,
+        undone: asked.undone,
+      },
     ],
     queryFn: ({ signal }) => {
       const part = { search, file, ...place, limit: size };
@@ -101,7 +116,11 @@ export function LinesScreen(props: LinesScreenProps) {
         ? api.check(status.id, { ...part, filter, known }, signal)
         : api.lines(
             status.id,
-            { ...part, untranslated: filter === "untranslated" || undefined },
+            {
+              ...part,
+              term: without?.id,
+              untranslated: filter === "untranslated" || undefined,
+            },
             signal,
           );
     },
@@ -141,7 +160,9 @@ export function LinesScreen(props: LinesScreenProps) {
   });
 
   /** Another list, from its first line. */
-  const show = (part: Partial<Pick<Asked, "filter" | "search" | "file">>) =>
+  const show = (
+    part: Partial<Pick<Asked, "filter" | "search" | "file" | "without">>,
+  ) =>
     setAsked((asked) => ({
       ...asked,
       ...part,
@@ -192,7 +213,9 @@ export function LinesScreen(props: LinesScreenProps) {
     untranslated: status.stats.untranslatedCount,
   };
   const whole = counts[filter];
-  const isNarrowed = search !== "" || file !== "";
+  // The lines without a name are none of these lists.
+  const shown = without ? null : filter;
+  const isNarrowed = search !== "" || file !== "" || !!without;
 
   return (
     <main className="flex min-h-0 flex-1 flex-col">
@@ -208,12 +231,12 @@ export function LinesScreen(props: LinesScreenProps) {
             return (
               <Button
                 key={name}
-                variant={name === filter ? "default" : "outline"}
-                aria-pressed={name === filter}
+                variant={name === shown ? "default" : "outline"}
+                aria-pressed={name === shown}
                 onClick={() => {
                   // The same one again: read it again.
                   if (name === filter && checked) ask();
-                  show({ filter: name, search: typed });
+                  show({ filter: name, search: typed, without: undefined });
                 }}
               >
                 {t(`filters.${name}`)}
@@ -248,6 +271,14 @@ export function LinesScreen(props: LinesScreenProps) {
           onChange={(event) => setTyped(event.target.value)}
         />
       </div>
+      {without && (
+        <p role="status" className="text-safe border-b px-4 py-2 text-sm">
+          {t("withoutName", {
+            source: without.source,
+            target: without.target,
+          })}
+        </p>
+      )}
       <LineList
         key={round}
         api={api}
@@ -263,9 +294,15 @@ export function LinesScreen(props: LinesScreenProps) {
         }
         error={list.error ?? (checked && !known ? check.error : null)}
         retry={() => (checked && !known ? ask() : void list.refetch())}
-        empty={t(isNarrowed ? "empty.narrowed" : `empty.${filter}`)}
+        empty={t(
+          without && !search && !file
+            ? "empty.withoutName"
+            : isNarrowed
+              ? "empty.narrowed"
+              : `empty.${filter}`,
+        )}
         // Only the order of the game tells where the user is in it.
-        isInOrder={filter === "all" && search === ""}
+        isInOrder={shown === "all" && search === ""}
         start={asked.start}
         drafts={drafts}
         corrections={corrections}
@@ -299,7 +336,7 @@ export function LinesScreen(props: LinesScreenProps) {
                   variant="outline"
                   onClick={() => {
                     setTyped("");
-                    show({ file: "", search: "" });
+                    show({ file: "", search: "", without: undefined });
                   }}
                 >
                   {t("showAll")}
@@ -340,7 +377,12 @@ export function LinesScreen(props: LinesScreenProps) {
         toCorrect={() => {
           ask();
           setTyped("");
-          show({ filter: "toCorrect", search: "", file: "" });
+          show({
+            filter: "toCorrect",
+            search: "",
+            file: "",
+            without: undefined,
+          });
         }}
       />
       <Bar {...props} />
@@ -357,6 +399,9 @@ function Bar(props: LinesScreenProps) {
   const last =
     corrections.last?.projectId === status.id ? corrections.last : null;
   const left = check.result?.toCorrect;
+  const isWaiting =
+    status.waiting?.projectId === status.id &&
+    status.waiting.screen !== "names";
   // Only the whole check says so (WB-D10), and only about what it has seen.
   const nothingLeft =
     check.upToDate &&
@@ -400,7 +445,7 @@ function Bar(props: LinesScreenProps) {
           : check.error
             ? t("checkFailed", { message: explain(check.error) })
             : nothingLeft
-              ? `${t("nothingLeft")}${status.waiting?.projectId === status.id ? ` ${t("backToTerminal")}` : ""}`
+              ? `${t("nothingLeft")}${isWaiting ? ` ${t("backToTerminal")}` : ""}`
               : !!left &&
                 t("leftToCorrect", { count: left, number: number(left) })}
       </div>

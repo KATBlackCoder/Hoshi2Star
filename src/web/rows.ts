@@ -47,12 +47,12 @@ export function seenLine(box: HTMLElement | null): string | null {
   return rows.find(isSeen)?.dataset.line ?? null;
 }
 
-/** `found`, with the lines of `before` that are being edited, in their place. */
-export function merged(
-  before: Line[],
-  found: Line[],
+/** `found`, with the rows of `before` that are being edited, in their place. */
+export function merged<Row extends { id: string }>(
+  before: Row[],
+  found: Row[],
   isEdited: (id: string) => boolean,
-): Line[] {
+): Row[] {
   const ids = new Set(found.map(({ id }) => id));
   const lines = [...found];
   before.forEach((line, index) => {

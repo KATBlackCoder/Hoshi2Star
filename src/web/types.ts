@@ -1,6 +1,19 @@
 // What the server of hoshi2star-cli answers (src-tauri/src/cli/web/).
 
-export type Screen = "lines" | "toCorrect" | "pointedOut" | "progress";
+export type Screen =
+  | "lines"
+  | "toCorrect"
+  | "pointedOut"
+  | "names"
+  | "progress";
+
+/** What is shown, and on which game. */
+export interface Target {
+  projectId: string | null;
+  screen: Screen;
+  /** Only the lines translated without this name. */
+  without?: Pick<Name, "id" | "source" | "target">;
+}
 
 export interface Session {
   key: string;
@@ -11,10 +24,13 @@ export interface Session {
     everything: string;
     correct: string;
     pointedOut: string;
+    /** To read the names, and to look for them. */
+    names: string;
+    scan: string;
     /** As on its button: without quotes. */
     export: string;
   };
-  target: { projectId: string | null; screen: Screen };
+  target: Target;
 }
 
 export interface Stats {
@@ -44,8 +60,8 @@ export interface Status {
     | { running: true; answer: null }
     | { running: false; answer: Exported | Refused }
     | null;
-  /** The game "Do everything" waits on, in the terminal. */
-  waiting: { projectId: string; title: string } | null;
+  /** The game the terminal waits on, and where the work is. */
+  waiting: { projectId: string; title: string; screen: Screen } | null;
   position: { segmentId: string; offset: number } | null;
   /** The choice of the user, for every game. */
   linesPerPage: number;
@@ -58,8 +74,14 @@ export interface Exported {
   warnings: string[];
 }
 
+/** What the thing refused holds now, or the name already there. */
+export interface Details {
+  target?: string | null;
+  source?: string;
+}
+
 export interface Refused {
-  error: { code: string; message: string; details?: { target?: string } };
+  error: { code: string; message: string; details?: Details };
 }
 
 export interface Verdict {
@@ -112,3 +134,34 @@ export interface Around {
 }
 
 export type Filter = "all" | "toCorrect" | "pointedOut" | "untranslated";
+
+/** A name of the game, or another word of its glossary. */
+export interface Name {
+  id: string;
+  source: string;
+  target: string | null;
+  /** Lines of the game that hold it. */
+  lines: number;
+  /** Texts of the game that hold it. */
+  examples: string[];
+  /** The name it holds, listed before it. */
+  linkedTo?: string | null;
+  /** Once corrected here, until the terminal has asked what to do: the lines
+   * translated without it, and those a person may have written. */
+  linesToRedo?: number;
+  linesProtected?: number;
+}
+
+export interface Names {
+  total: number;
+  untranslated: number;
+  /** Whether the names were ever looked for. */
+  scanned: boolean;
+  offset: number;
+  terms: Name[];
+  /** The first ones, `name` holding `inside`. */
+  contradictions: { name: Name; inside: Name }[];
+  /** How many there are. */
+  contradictory: number;
+  linesToRedo: number;
+}
