@@ -303,6 +303,19 @@ Après les noms, pas avant : « Relire et corriger » ouvrirait sinon une page o
 - [ ] **WB-17.** Textes de la page et du terminal qui nomment une entrée disparue : les corriger par `cli/entries.rs`. `docs/cli.md` présenté selon les deux rôles, `docs/cli-ia.md`, `docs/architecture.md`,
   ADR-012, `CHANGELOG.md`, journal.
 
+**Lot 4 — Une page plus claire (même lancement que le lot 3, commits séparés)**
+
+Demandé par l'utilisateur le 2026-12-25 : « améliorer du design en simple ». Seule la présentation change : correction, refus, annulation, contrôle, export et raccourcis restent les mêmes.
+- [ ] **WB-18. Accueil.** Barre d'avancement et pourcentage sur chaque jeu, en plus du nombre de lignes.
+- [ ] **WB-19. Menu du haut.** Nombre à côté des écrans quand il est connu (« Lignes · 12 à corriger »). Il ne lance pas de contrôle : le nombre vient du dernier contrôle complet (WB-D10), sinon rien.
+- [ ] **WB-20. Un seul code d'état** sur les écrans Lignes et Noms : couleur, icône et mot. Vert : bon ; orange : signalé ; rouge : à corriger ; gris : non traduit. Jamais la couleur seule.
+- [ ] **WB-21. Tableau plus calme.** Traduction bien visible, numéro et fichier plus discrets, trait de couleur à gauche de la ligne en cours. Autant de lignes à l'écran qu'avant, à peu près.
+- [ ] **WB-22. Avancement.** Trois chiffres (traduites, restantes, à corriger si connu), puis une seule action principale selon la situation.
+- [ ] **WB-23. Fin de l'export.** Encadré vert « Ton jeu est prêt », avec le bouton du dossier. Les avertissements restent visibles.
+- Couleurs du thème existant (`src/theme.css`), composants de `src/components/ui/`. Pas d'animation, de police, de graphique, de dépendance ni de réglage en plus. L'app ne change pas.
+- Contraste AA en clair et en sombre, clavier et fenêtre étroite vérifiés dans un vrai navigateur. Captures avant et après, en clair et en sombre, avec un jeu fabriqué, pour que l'utilisateur
+  juge avant la fusion : `docs/journal/captures/wb-lot-4/`.
+
 **Essai par l'utilisateur**
 - [ ] **WB-10.** Après chaque lot, sur le petit jeu, puis sur un vrai jeu : corriger dans la page jusqu'au zip. Noter chaque retour à l'app et sa raison. C'est ce qui décidera de la
   suite pour l'app (WB-D7).

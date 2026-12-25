@@ -4,13 +4,13 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 
 | Quoi | État |
 |---|---|
-| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) fusionné (PR #55), à essayer ; lot 2 (Noms, WB-9) fusionné (PR #56), à essayer ; lot 3 (à chacun son rôle, WB-14 à WB-17) non démarré ; remplace CL-11 et CL-12 |
-| **Plan GJ — gros jeux et pauses** (plus bas) | Codé dans le cloud (`claude/relaxed-bohr-io4l63`), à relire, puis lot 3 du plan WB |
+| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) fusionné (PR #55), à essayer ; lot 2 (Noms, WB-9) fusionné (PR #56), à essayer ; lots 3 (à chacun son rôle, WB-14 à WB-17) et 4 (page plus claire, WB-18 à WB-23) à coder ensemble dans le cloud ; remplace CL-11 et CL-12 |
+| **Plan GJ — gros jeux et pauses** (plus bas) | Fusionné (PR #57), à essayer ; ensuite lots 3 et 4 du plan WB |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |
 
-## Plan — GJ : gros jeux et pauses (2026-12-25, Claude) — demandé par l'utilisateur le 2026-12-25, à coder dans le cloud
+## Plan — GJ : gros jeux et pauses (2026-12-25, Claude) — demandé par l'utilisateur le 2026-12-25, fusionné le même jour (PR #57, `953d0d0`)
 
 **Idée de l'utilisateur :** « traduire une certaine quantité, prendre une pause, puis continuer ainsi de suite », pour tenir même au-delà de 100 000 lignes.
 Constat, lu dans le code : la traduction le fait déjà (lots enregistrés un par un, pause de 3 min toutes les 20 min, `CooldownState`). Le contrôle avant l'export, non.
@@ -24,7 +24,7 @@ Constat, lu dans le code : la traduction le fait déjà (lots enregistrés un pa
       `rest_every_mins` et `rest_mins` que l'app et les commandes ; une valeur différente, choisie ailleurs, est montrée telle quelle et gardée. La pause reste comptée en temps, pas en
       lignes : la machine chauffe selon la durée.
 
-Codé le 2026-12-25 dans le cloud, à relire ; mesures et écarts : `docs/journal/2026-12-25-gj-gros-jeux-pauses.md`. Noté, pas corrigé (demande un index, donc une migration) :
+Codé le 2026-12-25 dans le cloud, relu et fusionné ; mesures et écarts : `docs/journal/2026-12-25-gj-gros-jeux-pauses.md`. Noté, pas corrigé (demande un index, donc une migration) :
 à 100 000 lignes, le programme ajoute environ 50 ms par ligne traduite (`llm/pipeline.rs` : réparation des noms identiques, et recherche du même nom ailleurs, relisent tout le jeu).
 
 ## Plan — CL : le terminal comme outil principal, l'app comme écran simple et facultatif (2026-12-24, Claude) — PLAN VALIDÉ par l'utilisateur le 2026-12-24 (révision v3, CL-D1 à CL-D19) ; phase 1 (CL-0 à CL-3) fusionnée le 2026-12-24 (PR #45, `cb8759f`) et essayée dans l'app le même jour ; phase 2 (CLI, CL-4 à CL-9) relue et fusionnée le 2026-12-24 (PR #46, `6ce42a5`), pas encore essayée sur un vrai jeu ; prochaine étape : CL-10

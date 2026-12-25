@@ -1,11 +1,11 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan GJ : gros jeux, export, pauses ; codé et poussé, à relire).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #57, plan GJ : gros jeux, export, pauses ; relue et fusionnée).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Gros jeux, export et pauses (2026-12-25, Claude, session cloud) — plan GJ, poussé, à relire
+## Gros jeux, export et pauses (2026-12-25, Claude, session cloud) — plan GJ, fusionné, à essayer
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `92ae756`. Journal : `docs/journal/2026-12-25-gj-gros-jeux-pauses.md` (commits, écarts, mesures).
 - Fait : GJ-1 (contrôle, export et recherche des noms au-delà de 32 766 lignes), GJ-2 (aucune ligne corrigée pendant un export, reproduit par un test avant), GJ-3 (« Réglages », « Les pauses »).
@@ -13,7 +13,8 @@
 - Contrôles cloud verts : 1114 tests Rust avec `--features cli`, 931 sans (12 ignorés), 284 Vitest ; fmt, Clippy (deux versions), typecheck, lint.
 - Essayé : jeu fabriqué de 100 562 lignes, jusqu'au zip ; page dans Chromium pendant un export du terminal ; vraie pause d'une minute dans le menu, puis Ctrl+C.
 - **Non vérifié :** vrai jeu, vrai modèle, Wolf à cette taille, app lancée, Windows.
-- **Prochaine action :** relire la branche, puis fusionner sur accord. Ensuite lot 3 du plan WB, sur l'accord de l'utilisateur.
+- Relue en entier puis fusionnée le 2026-12-25 (PR #57, `953d0d0`), rien de bloquant ; contrôles non relancés en local. Vu à la relecture, pas corrigé : importer un pack de traduction pendant un export de l'app n'est pas empêché non plus (CL-D8) ; un commentaire mal placé au-dessus de `GAME_ORDER` (`core/segments.rs`).
+- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`), puis essaie l'export, les noms et les pauses. En cours dans le cloud, sur sa demande : lots 3 et 4 du plan WB (menu plus court, page plus claire), en un seul lancement ; ensuite relire, ouvrir la PR, fusionner sur son accord.
 
 ## Les noms dans la page (2026-12-25, Claude, session cloud) — plan WB, lot 2, fusionné, à essayer
 
@@ -24,7 +25,7 @@
 - Essayé avec le menu, Chromium et un modèle simulé, jusqu'au zip puis à la retraduction.
 - **Non vérifié :** vrai modèle, vrai jeu, Wolf, saisie japonaise avec un vrai clavier japonais, Firefox, Windows, app lancée.
 - PR #56 relue (rien de bloquant) et fusionnée le 2026-12-25 (`6cdc82c`, commit relu `722510d`). Tests non relancés en local.
-- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`), puis essaie l'export et les noms dans la page (WB-10). En cours dans le cloud : plan GJ
+- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`), puis essaie l'export et les noms dans la page (WB-10). Plan GJ : fusionné depuis (PR #57)
   (`tasks/todo.md` : contrôle par paquets, ligne corrigée pendant un export, pause dans le menu). Ensuite lot 3 (WB-14 à WB-17), sur son accord.
 
 ## Exporter depuis la page (2026-12-25, Claude, session cloud) — plan WB, lot 1c, fusionné, à essayer
