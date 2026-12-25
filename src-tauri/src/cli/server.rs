@@ -209,9 +209,15 @@ pub fn provider_error(context: &Context, message: &str) -> CliError {
             format!("The server denies access: check the key in {API_KEY_VARIABLE}."),
         )
     } else {
-        lang.tr(
-            "Vérifie que le serveur est lancé, son adresse (config) et le modèle (models).",
-            "Check that the server is running, its address (config) and the model (models).",
+        context.told(
+            lang.tr(
+                "Vérifie que le serveur est lancé, puis son adresse et le modèle dans « Réglages ».",
+                "Check that the server is running, then its address and the model in \"Settings\".",
+            ),
+            lang.tr(
+                "Vérifie que le serveur est lancé, son adresse (config) et le modèle (models).",
+                "Check that the server is running, its address (config) and the model (models).",
+            ),
         )
     };
     CliError::new(
@@ -351,6 +357,13 @@ pub fn resolve(
         .model
         .clone()
         .unwrap_or_else(|| usual(&settings.provider_model, preset.map(|preset| preset.model)));
+    if url.trim().is_empty() && context.in_menu {
+        return Err(usage(
+            "missing_url",
+            "Ce serveur n'a pas d'adresse : donne-la dans « Réglages ».",
+            "This server has no address: give it in \"Settings\".",
+        ));
+    }
     if url.trim().is_empty() {
         return Err(usage(
             "missing_url",
@@ -365,6 +378,13 @@ pub fn resolve(
              mot de passe ni paramètre.",
             "Invalid server address. Expected: http(s)://host[:port]/v1, without user, password \
              or parameter.",
+        ));
+    }
+    if needs_model && model.trim().is_empty() && context.in_menu {
+        return Err(usage(
+            "missing_model",
+            "Aucun modèle choisi : choisis-en un dans « Réglages ».",
+            "No model chosen: choose one in \"Settings\".",
         ));
     }
     if needs_model && model.trim().is_empty() {

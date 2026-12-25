@@ -3,6 +3,7 @@
 //! order of those of a whole game is in `guided`. The server and its model
 //! are chosen in `setup`.
 
+mod correct;
 mod setup;
 
 use std::ffi::OsString;
@@ -14,6 +15,7 @@ use serde_json::Value;
 
 use crate::cli::guided::{self, Amount, Reply, Steps};
 use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark};
+use crate::cli::segments::{self, Blocked};
 use crate::cli::{projects, signals, Context};
 use crate::commands::project::list_projects_core;
 use crate::core::settings::GAME_LANGUAGES;
@@ -28,6 +30,35 @@ struct Menu<'a> {
     context: &'a Context,
     theme: Box<dyn Theme>,
     ask: Ask<'a>,
+}
+
+/// A line of the menu of a project.
+#[derive(Clone, Copy)]
+enum Action {
+    Everything,
+    /// A command that only needs the project.
+    Run(&'static [&'static str]),
+    Names,
+    Some,
+    Check,
+    Correct,
+    Leave,
+    Quit,
+}
+
+/// How the menu of a project ended.
+struct Ended {
+    /// Exit code of the last command.
+    code: u8,
+    /// The user wants to leave the program, not only the project.
+    quit: bool,
+}
+
+impl Ended {
+    /// Back to the list of projects.
+    fn back(code: u8) -> Self {
+        Self { code, quit: false }
+    }
 }
 
 /// Ask until the user leaves. Returns the exit code of the last command.
@@ -127,7 +158,7 @@ impl Steps for Menu<'_> {
 
     fn run(&self, args: &[&str]) -> Reply {
         signals::take_stop();
-        let (name, result) = without_next(self.command(args));
+        let (name, result) = self.command(args);
         let stopped = signals::take_stop();
         let data = result
             .as_ref()
@@ -176,9 +207,33 @@ impl Steps for Menu<'_> {
             }
         }
     }
+
+    fn blocked(&self, id: &str) -> Result<Blocked, CliError> {
+        super::runtime()?.block_on(segments::blocked(self.context, id))
+    }
+
+    fn correct(&self, id: &str) -> Result<bool, dialoguer::Error> {
+        let question = self.context.lang().tr(
+            "Corriger ces lignes maintenant ?",
+            "Correct these lines now?",
+        );
+        Ok(self.yes_or_no(question, true)? && self.correct_lines(id)?.written)
+    }
 }
 
 impl Menu<'_> {
+    /// Which keys to use, just above the main lists. `escape`: what Esc does.
+    fn say_keys(&self, escape: &str) {
+        let lang = self.context.lang();
+        self.say_line(
+            Mark::Plain,
+            lang.tr(
+                format!("Entrée : choisir · Échap : {escape} · Ctrl+C : quitter"),
+                format!("Enter: choose · Esc: {escape} · Ctrl+C: quit"),
+            ),
+        );
+    }
+
     /// The index of the chosen line; none with Esc or q.
     fn choose(&self, prompt: String, lines: &[String], default: usize) -> Answer<usize> {
         forget_typed_keys();
@@ -206,6 +261,16 @@ impl Menu<'_> {
             .allow_empty(true)
             .interact_text()?;
         Ok(typed.trim().to_string())
+    }
+
+    /// A text written over `current`, which can be edited. Kept as typed.
+    fn typed_over(&self, prompt: String, current: &str) -> Result<String, dialoguer::Error> {
+        forget_typed_keys();
+        Input::with_theme(self.theme.as_ref())
+            .with_prompt(prompt)
+            .with_initial_text(current)
+            .allow_empty(true)
+            .interact_text()
     }
 
     /// A number of lines among the `left`, or none to go back.
@@ -254,7 +319,7 @@ impl Menu<'_> {
 
     fn command(&self, args: &[&str]) -> Named {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        (self.ask)(&args)
+        without_next((self.ask)(&args))
     }
 
     /// Print the answer of a command and return its exit code.
@@ -286,45 +351,52 @@ impl Menu<'_> {
                 "Settings (server and model)",
             ));
             lines.push(lang.tr("Quitter", "Quit"));
+            self.say_keys(&lang.tr("quitter", "quit"));
             let title = lang.tr("Quel projet ?", "Which project?");
             let Some(chosen) = self.choose(title, &lines, 0)? else {
                 return Ok(code);
             };
-            code = match chosen.checked_sub(projects.len()) {
+            let ended = match chosen.checked_sub(projects.len()) {
                 None => self.actions(&projects[chosen])?,
                 Some(0) => self.open()?,
-                Some(1) => self.settings()?,
+                Some(1) => Ended::back(self.settings()?),
                 Some(_) => return Ok(code),
             };
+            code = ended.code;
+            if ended.quit {
+                return Ok(code);
+            }
         }
     }
 
     /// Ask for a game and its languages, open it, then offer its actions.
-    fn open(&self) -> Result<u8, dialoguer::Error> {
+    fn open(&self) -> Result<Ended, dialoguer::Error> {
         let lang = self.context.lang();
         let typed = self.typed(lang.tr(
             "Dossier du jeu (vide : retour)",
             "Game folder (empty: back)",
         ))?;
         if typed.is_empty() {
-            return Ok(exit::OK);
+            return Ok(Ended::back(exit::OK));
         }
         let folder = typed_folder(&typed, dirs::home_dir().as_deref());
         if !Path::new(&folder).is_dir() {
             // Refused by the command itself, before any other question.
-            return Ok(self.print(self.command(&["open", "--", &folder])));
+            return Ok(Ended::back(
+                self.print(self.command(&["open", "--", &folder])),
+            ));
         }
         let settings = match self.context.settings() {
             Ok(settings) => settings,
-            Err(error) => return Ok(self.print((None, Err(error)))),
+            Err(error) => return Ok(Ended::back(self.print((None, Err(error))))),
         };
         let prompt = lang.tr("Langue du jeu", "Language of the game");
         let Some(from) = self.language(prompt, &settings.default_source_lang, None)? else {
-            return Ok(exit::OK);
+            return Ok(Ended::back(exit::OK));
         };
         let prompt = lang.tr("Traduire en", "Translate into");
         let Some(to) = self.language(prompt, &settings.default_target_lang, Some(&from))? else {
-            return Ok(exit::OK);
+            return Ok(Ended::back(exit::OK));
         };
 
         let mut options = vec!["--from", &from, "--to", &to];
@@ -356,18 +428,18 @@ impl Menu<'_> {
                     Mark::Plain,
                     lang.tr("Le jeu n'est pas ouvert.", "The game is not open."),
                 );
-                return Ok(exit::OK);
+                return Ok(Ended::back(exit::OK));
             }
         };
         let id = match &result.1 {
             Ok(outcome) => outcome.data["project"]["id"].as_str().map(str::to_string),
             Err(_) => None,
         };
-        let code = self.print(without_next(result));
+        let code = self.print(result);
         let opened = self.known_projects().unwrap_or_default();
         match opened.iter().find(|(known, _)| Some(known) == id.as_ref()) {
             Some(project) => self.actions(project),
-            None => Ok(code),
+            None => Ok(Ended::back(code)),
         }
     }
 
@@ -418,62 +490,101 @@ impl Menu<'_> {
         })
     }
 
-    fn actions(&self, (id, title): &(String, String)) -> Result<u8, dialoguer::Error> {
+    fn actions(&self, (id, title): &(String, String)) -> Result<Ended, dialoguer::Error> {
         let lang = self.context.lang();
-        let actions: [(String, &[&str]); 9] = [
+        let entries: [(String, Action); 13] = [
+            (
+                lang.tr(
+                    "Tout faire : noms, traduction, contrôle, zip",
+                    "Do everything: names, translation, check, zip",
+                ),
+                Action::Everything,
+            ),
             (
                 lang.tr("Voir l'avancement", "Show the progress"),
-                &["status"],
+                Action::Run(&["status"]),
             ),
             (
                 lang.tr("Voir les options du jeu", "Show the options of the game"),
-                &["options"],
+                Action::Run(&["options"]),
             ),
             (
                 lang.tr("Chercher les noms", "Look for the names"),
-                &["glossary", "scan"],
+                Action::Run(&["glossary", "scan"]),
             ),
             (
                 lang.tr("Traduire les noms", "Translate the names"),
-                &["glossary", "translate"],
+                Action::Run(&["glossary", "translate"]),
             ),
-            (
-                lang.tr("Relire les noms", "Read the names"),
-                &["glossary", "list"],
-            ),
+            (lang.tr("Relire les noms", "Read the names"), Action::Names),
             (
                 lang.tr(
                     "Traduire un nombre de lignes…",
                     "Translate a number of lines…",
                 ),
-                &[],
+                Action::Some,
             ),
             (
                 lang.tr("Traduire tout ce qui reste", "Translate all that is left"),
-                &["translate"],
+                Action::Run(&["translate"]),
             ),
-            (lang.tr("Contrôler", "Check"), &["qa"]),
-            (lang.tr("Exporter le jeu", "Export the game"), &["export"]),
+            (lang.tr("Contrôler", "Check"), Action::Check),
+            (
+                lang.tr(
+                    "Corriger les lignes bloquées",
+                    "Correct the lines that block",
+                ),
+                Action::Correct,
+            ),
+            (
+                lang.tr("Exporter le jeu", "Export the game"),
+                Action::Run(&["export"]),
+            ),
+            (
+                lang.tr("Changer de projet", "Change project"),
+                Action::Leave,
+            ),
+            (lang.tr("Quitter", "Quit"), Action::Quit),
         ];
-        let mut lines = vec![lang.tr(
-            "Tout faire : noms, traduction, contrôle, zip",
-            "Do everything: names, translation, check, zip",
-        )];
-        lines.extend(actions.iter().map(|(line, _)| line.clone()));
-        lines.push(lang.tr("Changer de projet", "Change project"));
+        let lines: Vec<String> = entries.iter().map(|(line, _)| line.clone()).collect();
         let mut code = exit::OK;
         loop {
-            let Some(chosen) = self.choose(title.clone(), &lines, 0)? else {
-                return Ok(code);
-            };
-            code = match chosen.checked_sub(1).map(|action| actions.get(action)) {
-                None => guided::translate_everything(self, id)?,
-                Some(Some((_, []))) => self.translate_some(id)?,
-                Some(Some((_, command))) => {
+            self.say_keys(&lang.tr("retour", "back"));
+            let chosen = self.choose(title.clone(), &lines, 0)?;
+            let action = chosen.map_or(Action::Leave, |chosen| entries[chosen].1);
+            code = match action {
+                Action::Everything => guided::translate_everything(self, id)?,
+                Action::Run(command) => {
                     self.print(self.command(&[command, &[id.as_str()][..]].concat()))
                 }
-                Some(None) => return Ok(code),
+                Action::Names => self.names(id)?,
+                Action::Some => self.translate_some(id)?,
+                Action::Check => guided::check(self, id),
+                Action::Correct => self.correct_lines(id)?.exit,
+                Action::Leave => return Ok(Ended::back(code)),
+                Action::Quit => return Ok(Ended { code, quit: true }),
             };
+        }
+    }
+
+    /// The names of the game, a page at a time.
+    fn names(&self, id: &str) -> Result<u8, dialoguer::Error> {
+        let lang = self.context.lang();
+        let mut offset = 0;
+        loop {
+            let from = offset.to_string();
+            let answer = self.command(&["glossary", "list", "--offset", &from, id]);
+            let more = answer.1.as_ref().ok().and_then(|outcome| {
+                let shown = outcome.data["terms"].as_array()?.len() as u64;
+                let last = outcome.data["offset"].as_u64()? + shown;
+                (shown > 0 && last < outcome.data["total"].as_u64()?).then_some(last)
+            });
+            let code = self.print(answer);
+            let question = lang.tr("Voir la suite ?", "Show the rest?");
+            match more {
+                Some(last) if self.yes_or_no(question, true)? => offset = last,
+                _ => return Ok(code),
+            }
         }
     }
 }

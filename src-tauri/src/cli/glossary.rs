@@ -656,14 +656,26 @@ async fn translate(
         let (count, reason) = (number(failed), refusal.unwrap_or_default());
         outcome.warn(
             "terms_failed",
-            lang.tr(
-                format!(
-                    "{count} termes sans réponse utilisable ({reason}). Relance la commande, ou \
-                     écris-les avec glossary add."
+            context.told(
+                lang.tr(
+                    format!(
+                        "{count} termes sans réponse utilisable ({reason}). Choisis de nouveau \
+                         « Traduire les noms », ou écris-les dans l'app (Glossaire)."
+                    ),
+                    format!(
+                        "{count} terms without a usable answer ({reason}). Choose \"Translate the \
+                         names\" again, or write them in the app (Glossary)."
+                    ),
                 ),
-                format!(
-                    "{count} terms without a usable answer ({reason}). Run the command again, or \
-                     write them with glossary add."
+                lang.tr(
+                    format!(
+                        "{count} termes sans réponse utilisable ({reason}). Relance la commande, \
+                         ou écris-les avec glossary add."
+                    ),
+                    format!(
+                        "{count} terms without a usable answer ({reason}). Run the command again, \
+                         or write them with glossary add."
+                    ),
                 ),
             ),
         );
@@ -682,11 +694,19 @@ async fn translate(
         // CL-D7: a wrong name would spread to the whole game.
         outcome = outcome.line(
             Mark::Warn,
-            lang.tr(
-                "Relis les noms avec « glossary list » avant de lancer « translate » : une erreur \
-                 se retrouverait dans tout le jeu.",
-                "Read the names with \"glossary list\" before running \"translate\": a mistake \
-                 would spread to the whole game.",
+            context.told(
+                lang.tr(
+                    "Regarde les noms avec « Relire les noms » avant de traduire les lignes : une \
+                     erreur se retrouverait dans tout le jeu.",
+                    "Look at the names with \"Read the names\" before translating the lines: a \
+                     mistake would spread to the whole game.",
+                ),
+                lang.tr(
+                    "Relis les noms avec « glossary list » avant de lancer « translate » : une \
+                     erreur se retrouverait dans tout le jeu.",
+                    "Read the names with \"glossary list\" before running \"translate\": a \
+                     mistake would spread to the whole game.",
+                ),
             ),
         );
     }
@@ -709,15 +729,22 @@ pub async fn warn_if_never_scanned(
         .await
         .map_err(|error| context.engine_error(error))?;
     Ok((!scanned).then(|| {
-        let id = short(project);
-        context.lang().tr(
+        let (id, lang) = (short(project), context.lang());
+        let how = context.told(
+            lang.tr(
+                "choisis « Chercher les noms »",
+                "choose \"Look for the names\"",
+            ),
+            format!("glossary scan {id}"),
+        );
+        lang.tr(
             format!(
                 "Le glossaire n'a jamais été préparé : les noms peuvent varier d'une ligne à \
-                 l'autre. Pour le faire : glossary scan {id}"
+                 l'autre. Pour le faire : {how}"
             ),
             format!(
                 "The glossary was never prepared: names may change from one line to another. To \
-                 do it: glossary scan {id}"
+                 do it: {how}"
             ),
         )
     }))

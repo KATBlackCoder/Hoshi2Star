@@ -9,7 +9,7 @@ use crate::terminal::{wait_until, Terminal};
 use crate::wolf::packed_game;
 use crate::world::World;
 
-const PROJECTS: &str = "Quitter";
+const PROJECTS: &str = "Réglages (serveur";
 const ACTIONS: &str = "Changer de projet";
 const HOW_MANY: &str = "à traduire. Combien ?";
 const CHOOSE: &str = "Choisir un nombre";
@@ -377,14 +377,149 @@ fn a_critical_line_stops_before_the_export() {
     let calls = server.calls().len();
     let mut menu = project_menu(&world);
     menu.choose(&[ACTIONS], 0);
+    let shown = menu.choose(
+        &[
+            "Or perdu.",
+            "Il manque le code du jeu \\V[1]",
+            "Corriger ces lignes",
+            "Non",
+        ],
+        1,
+    );
+    assert!(!shown.contains("missing_placeholder"), "{shown}");
     menu.read(&[
         "Arrêté avant l'export",
         "1 ligne avec une erreur critique",
-        "dans l'app",
+        "Corriger les lignes bloquées",
         ACTIONS,
     ]);
     assert!(!world.path().join("mz/hoshi2star.zip").exists());
     assert_eq!(server.calls().len(), calls);
+}
+
+/// "Tout faire", down to the line that lost its game code.
+fn blocked_menu() -> (World, MockServer, Terminal) {
+    let (world, server, id) = ready();
+    world.data(&["translate", &id]);
+    world.execute(
+        "UPDATE segments SET target_text = 'Or perdu.' \
+         WHERE source_text LIKE '%\\V[1]%'",
+    );
+    let mut menu = project_menu(&world);
+    menu.choose(&[ACTIONS], 0);
+    menu.choose(&["Corriger ces lignes maintenant ?", "Non"], 0);
+    (world, server, menu)
+}
+
+const LINE: &str = "Que faire de cette ligne ?";
+const LINE_END: &str = "Arrêter les corrections";
+const TYPED: &str = "Traduction (vide : passer)";
+/// Erases what is already in a question.
+const ERASE: &str = "\u{7f}";
+
+#[test]
+fn a_blocked_line_is_corrected_then_the_game_exported() {
+    let (world, server, mut menu) = blocked_menu();
+    let zip = world.path().join("mz/hoshi2star.zip");
+    let calls = server.calls().len();
+
+    // The current text is there, to be edited: still wrong at first.
+    menu.choose(
+        &["Ligne 1 sur 1", "Texte du jeu", "Or perdu.", LINE, LINE_END],
+        0,
+    );
+    menu.answer(&[TYPED, "Or perdu."], &format!("{ERASE} !"));
+    menu.choose(
+        &[
+            "bloque encore",
+            "Or perdu !",
+            "Il manque le code",
+            LINE,
+            LINE_END,
+        ],
+        0,
+    );
+    assert!(!zip.exists());
+    menu.answer(&[TYPED, "Or perdu !"], " \\V[1] pièces");
+    menu.read(&["ne bloque plus", "→ Contrôler", "Terminé", ACTIONS]);
+
+    assert!(zip.is_file());
+    let saved = world.query("SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'");
+    assert_eq!(saved, ["Or perdu ! \\V[1] pièces"]);
+    assert_eq!(server.calls().len(), calls);
+}
+
+#[test]
+fn a_blocked_line_can_be_left_as_it_is() {
+    let (world, _server, mut menu) = blocked_menu();
+    // Emptied, then skipped with Esc, then from its own entry.
+    menu.choose(&[LINE, LINE_END], 0);
+    menu.answer(&[TYPED, "Or perdu."], &ERASE.repeat(9));
+    menu.read(&[
+        "laissée telle quelle",
+        "Bloque encore",
+        "Arrêté avant",
+        ACTIONS,
+    ]);
+    menu.press(&format!("{}\r", "\u{1b}[B".repeat(9)));
+    menu.read(&[LINE, LINE_END]);
+    menu.press("\u{1b}");
+    menu.read(&["Bloque encore l'export : 1 ligne", ACTIONS]);
+    let saved = world.query("SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'");
+    assert_eq!(saved, ["Or perdu."]);
+}
+
+#[test]
+fn quit_ends_the_program_from_a_game() {
+    let (world, _server, _id) = ready();
+    let mut menu = project_menu(&world);
+    let shown = menu.choose(&["Échap : retour", ACTIONS, "Quitter"], 12);
+    assert!(shown.contains("Ctrl+C : quitter"), "{shown}");
+    assert_eq!(menu.ended(), Some(0));
+
+    // The code of the last command: the export is refused.
+    let mut menu = project_menu(&world);
+    menu.choose(&[ACTIONS], 10);
+    menu.choose(&["Export refusé", ACTIONS], 12);
+    assert_eq!(menu.ended(), Some(4));
+}
+
+#[test]
+fn the_menu_names_its_entries_and_not_the_commands() {
+    let (world, server, id) = ready();
+    // Refused by the engine: one name fails.
+    server.answer("案内人", "案内人");
+    let mut menu = project_menu(&world);
+    let mut shown = menu.read(&[ACTIONS]);
+    // Translates before anything is prepared, then each entry in turn.
+    for down in [6, 1, 2, 3, 4, 5, 7, 8, 10] {
+        menu.press(&format!("{}\r", "\u{1b}[B".repeat(down)));
+        if down == 6 {
+            menu.answer(&[NUMBER], "2");
+        }
+        shown += &menu.read(&[ACTIONS]);
+        if down == 7 {
+            world.execute("UPDATE segments SET target_text = '' , status = 'untranslated'");
+        }
+    }
+    assert!(shown.contains("Relire les noms »"), "{shown}");
+    assert!(shown.contains("choisis « Chercher les noms »"), "{shown}");
+    for command in [
+        "hoshi2star-cli",
+        "glossary",
+        "translate",
+        "segments",
+        "--",
+        &id[..8],
+    ] {
+        // The id is a field of "status".
+        let expected = usize::from(command == &id[..8]);
+        assert_eq!(
+            shown.matches(command).count(),
+            expected,
+            "{command}: {shown}"
+        );
+    }
 }
 
 #[test]

@@ -127,19 +127,19 @@ fn run_error(context: &Context, error: PipelineError, project: &Project) -> CliE
         PipelineError::ProviderUnavailable { message, processed } => {
             let mut refused = server::provider_error(context, &message);
             if processed > 0 {
+                let count = lang.number(processed as i64);
+                let again = context.told(
+                    lang.tr("Recommence plus tard", "Start again later"),
+                    lang.tr(
+                        format!("Relance « translate {} »", project.id),
+                        format!("Run \"translate {}\" again", project.id),
+                    ),
+                );
                 let kept = lang.tr(
                     format!(
-                        "{} lignes sont enregistrées. Relance « translate {} » : seul le reste \
-                         sera traduit.",
-                        lang.number(processed as i64),
-                        project.id
+                        "{count} lignes sont enregistrées. {again} : seul le reste sera traduit."
                     ),
-                    format!(
-                        "{} lines are saved. Run \"translate {}\" again: only the rest will be \
-                         translated.",
-                        lang.number(processed as i64),
-                        project.id
-                    ),
+                    format!("{count} lines are saved. {again}: only the rest will be translated."),
                 );
                 let hint = refused.hint.take().unwrap_or_default();
                 refused = refused.hint(format!("{hint}\n{kept}"));

@@ -9,6 +9,7 @@
 //! - `projects`, `server`, `options`, `glossary`, `run`, `segments`, `quality`: the commands;
 //! - `menu`: without a command, in a terminal; it only calls the commands;
 //! - `ollama`: whether Ollama is there, and the download of a model, for the menu;
+//! - `reasons`: the errors of the control in plain words, for the menu;
 //! - `guided`: the commands of a whole game, one after the other, for the menu;
 //! - `signals`: Ctrl+C and the end of the terminal.
 
@@ -22,6 +23,7 @@ mod output;
 mod progress;
 mod projects;
 mod quality;
+mod reasons;
 mod run;
 mod segments;
 mod server;
@@ -49,11 +51,22 @@ const API_KEY_VARIABLE: &str = "HOSHI2STAR_API_KEY";
 struct Context {
     ui: Ui,
     data_dir: PathBuf,
+    /// The menu is shown: messages name its entries, not the commands.
+    in_menu: bool,
 }
 
 impl Context {
     fn lang(&self) -> Lang {
         self.ui.lang
+    }
+
+    /// What to say next: in the words of the menu, or of the commands.
+    fn told(&self, menu: String, commands: String) -> String {
+        if self.in_menu {
+            menu
+        } else {
+            commands
+        }
     }
 
     fn settings_file(&self) -> Result<SettingsFile, CliError> {
@@ -137,11 +150,17 @@ pub fn main() -> ExitCode {
         program,
         secret,
     );
-    let context = Context { ui, data_dir };
+    let mut context = Context {
+        ui,
+        data_dir,
+        in_menu: false,
+    };
 
     if args::has_only_global_options(&argv) && context.ui.is_interactive() {
-        let ask = |command: &[OsString]| answer(&context, &[&argv, command].concat());
-        return ExitCode::from(menu::show(&context, &ask));
+        context.in_menu = true;
+        let context = &context;
+        let ask = |command: &[OsString]| answer(context, &[&argv, command].concat());
+        return ExitCode::from(menu::show(context, &ask));
     }
     ExitCode::from(run_once(&context, &argv))
 }

@@ -29,7 +29,7 @@ enum Line<'a> {
 impl Menu<'_> {
     /// Show the settings, then choose a server and one of its models.
     pub(super) fn settings(&self) -> Result<u8, dialoguer::Error> {
-        let code = self.print(super::without_next(self.command(&["config"])));
+        let code = self.print(self.command(&["config"]));
         if code != exit::OK {
             return Ok(code);
         }
@@ -176,7 +176,7 @@ impl Menu<'_> {
     fn save(&self, provider: &str, url: &str, model: &str) -> Result<(), u8> {
         let pairs = ["provider", provider, "url", url, "model", model];
         let saved = self.command(&[&["config", "set", "--"], &pairs[..]].concat());
-        match self.print(super::without_next(saved)) {
+        match self.print(saved) {
             exit::OK => Ok(()),
             code => Err(code),
         }

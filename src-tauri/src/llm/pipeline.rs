@@ -6,7 +6,8 @@
 //! 3. Tokenize remaining segments (ADR-002: placeholders → ⟦ph_N⟧)
 //! 4. Send tokenized batch to the provider via `split::llm_translate_with_split`
 //! 5. Validate + restore placeholders; retry up to `MAX_RETRIES` times if invalid
-//! 6. Retry semantic QA failures as isolated singletons with bounded context
+//! 6. Judge the answers with the project QA and ask again, alone, for the
+//!    critical ones (`reception.rs`)
 //! 7. Persist the batch's `target_text`/`status` to the DB immediately
 //!    (incremental persistence — a crash mid-run only loses the in-flight batch)
 //! 8. Emit `h2s://llm/segments-updated` (the batch's persisted `target_text`/
@@ -34,11 +35,12 @@ use crate::llm::progress::{
     CoolingPayload, ProgressPayload, RunEvent, RunEvents, SegmentUpdatePayload,
 };
 use crate::llm::provider::{LlmError, LlmProvider, PromptContextPolicy, TranslationContext};
-use crate::llm::semantic_retry::{self, SemanticRetryRequest};
+use crate::llm::reception::{self, Correction, Line, Reception};
 use crate::llm::split::{llm_translate_with_split, PipelineBatchMetrics};
 use crate::llm::tokenizer::Tokenizer;
 use serde::Serialize;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use thiserror::Error;
@@ -150,7 +152,9 @@ impl CooldownState {
 
 /// The DB `status` value for a translation result.
 fn result_status(r: &TranslationResult) -> &'static str {
-    if r.needs_review {
+    if r.failed {
+        "untranslated"
+    } else if r.needs_review {
         "needs_review"
     } else {
         "translated"
@@ -166,6 +170,7 @@ fn result_status(r: &TranslationResult) -> &'static str {
 async fn persist_batch_results(
     db: &SqlitePool,
     results: &[TranslationResult],
+    corrections: &[Correction],
 ) -> Result<usize, PipelineError> {
     let mut tx = db
         .begin()
@@ -183,6 +188,22 @@ async fn persist_batch_results(
         .bind(status)
         .bind(i64::from(r.qa_score))
         .bind(&r.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|error| PipelineError::Database(error.to_string()))?;
+    }
+    for Correction { result, previous } in corrections {
+        sqlx::query(
+            "UPDATE segments \
+             SET target_text = ?, status = ?, qa_score = ?, \
+                 updated_at = datetime('now') \
+             WHERE id = ? AND target_text = ?",
+        )
+        .bind(&result.translated_text)
+        .bind(result_status(result))
+        .bind((!result.failed).then_some(i64::from(result.qa_score)))
+        .bind(&result.id)
+        .bind(previous)
         .execute(&mut *tx)
         .await
         .map_err(|error| PipelineError::Database(error.to_string()))?;
@@ -338,6 +359,8 @@ where
     let mut results = Vec::with_capacity(total);
     let mut run_metrics = PipelineBatchMetrics::default();
     let mut done = 0usize;
+    // What this run saved, by line: only that may be written again.
+    let mut written = HashMap::new();
 
     for batch_segments in segments.chunks(batch_size) {
         if cancel.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
@@ -345,7 +368,7 @@ where
             break;
         }
         let batch_outcome =
-            translate_batch(batch_segments, provider, &context, &lang_pair, db).await;
+            translate_batch(batch_segments, provider, &context, &lang_pair, db, &written).await;
 
         // A run with a listener consumes metrics per batch for live reporting.
         // Tests and the upcoming isolated pilot keep them available for an
@@ -357,7 +380,11 @@ where
             }
         }
 
-        let (batch_results, pipeline_metrics) = batch_outcome.map_err(|error| match error {
+        let Reception {
+            results: batch_results,
+            corrections,
+            metrics: pipeline_metrics,
+        } = batch_outcome.map_err(|error| match error {
             PipelineError::ProviderUnavailable { message, .. } => {
                 PipelineError::ProviderUnavailable {
                     message,
@@ -372,12 +399,13 @@ where
             events.emit(RunEvent::PipelineMetrics(pipeline_metrics));
         }
 
-        repaired += persist_batch_results(db, &batch_results).await?;
+        repaired += persist_batch_results(db, &batch_results, &corrections).await?;
 
         if let Some(events) = events {
             let updates: Vec<SegmentUpdatePayload> = batch_results
                 .iter()
                 .filter(|r| !r.failed)
+                .chain(corrections.iter().map(|correction| &correction.result))
                 .map(|r| SegmentUpdatePayload {
                     id: r.id.clone(),
                     target_text: r.translated_text.clone(),
@@ -405,6 +433,19 @@ where
             cooldown.maybe_rest(events, cancel).await;
         }
 
+        for result in &batch_results {
+            written.insert(result.id.clone(), result.translated_text.clone());
+        }
+        for Correction { result, .. } in corrections {
+            // A line of an earlier run is not one of the results of this one.
+            if let Some(known) = results
+                .iter_mut()
+                .find(|known: &&mut TranslationResult| known.id == result.id)
+            {
+                written.insert(result.id.clone(), result.translated_text.clone());
+                *known = result;
+            }
+        }
         results.extend(batch_results);
 
         if done < total && context.batch_delay_ms > 0 {
@@ -466,15 +507,17 @@ async fn translate_batch<P>(
     context: &TranslationContext,
     lang_pair: &str,
     db: &SqlitePool,
-) -> Result<(Vec<TranslationResult>, PipelineBatchMetrics), PipelineError>
+    written: &HashMap<String, String>,
+) -> Result<Reception, PipelineError>
 where
     P: LlmProvider,
 {
     let batch_len = segments.len();
     let segment_ids: Vec<String> = segments.iter().map(|(id, _)| id.clone()).collect();
-    let qa_rules = resolver::resolve_qa_rules_for_segments(db, &segment_ids, &context.target_lang)
-        .await
-        .map_err(|error| PipelineError::Database(error.to_string()))?;
+    let mut qa_rules =
+        resolver::resolve_qa_rules_for_segments(db, &segment_ids, &context.target_lang)
+            .await
+            .map_err(|error| PipelineError::Database(error.to_string()))?;
     let context_bundles = context::build_context_bundles(db, &context.engine, &segment_ids)
         .await
         .map_err(|error| PipelineError::Database(error.to_string()))?;
@@ -594,7 +637,7 @@ where
         // Never mix names/terms with dialogue in one prompt. Small contextual
         // groups reduce neighbour contamination and peak context size on local
         // models, while isolated database strings retain the configured limit.
-        let mut grouped = std::collections::HashMap::<PromptContextClass, Vec<usize>>::new();
+        let mut grouped = HashMap::<PromptContextClass, Vec<usize>>::new();
         for local_idx in 0..to_translate.len() {
             let class = request_context
                 .segment_contexts
@@ -670,95 +713,26 @@ where
         }
     }
 
-    // Build final Vec<TranslationResult> (same order as input `segments`)
-    let mut results = Vec::with_capacity(segments.len());
-    for (index, (id, source_text)) in segments.iter().enumerate() {
-        let (translated, from_tm) = translations[index].take().unwrap_or((None, false));
-        let Some(mut raw_target) = translated.filter(|text| !text.trim().is_empty()) else {
-            results.push(TranslationResult {
+    let lines = segments
+        .iter()
+        .zip(translations)
+        .zip(prompt_contexts.into_iter().zip(context_bundles))
+        .map(|(((id, source), answer), (prompt_context, bundle))| {
+            let (answer, from_tm) = answer.unwrap_or((None, false));
+            Line {
                 id: id.clone(),
-                translated_text: String::new(),
+                source: source.clone(),
+                answer: answer.filter(|text| !text.trim().is_empty()),
                 from_tm,
-                needs_review: false,
-                failed: true,
-                qa_score: 0,
-                qa_errors: Vec::new(),
-            });
-            continue;
-        };
-        let prompt_context = prompt_contexts.get(index).and_then(Option::as_ref);
-        let bundle = &context_bundles[index];
-        let qa_neighbors = &bundle.qa_neighbors;
-        let segment_kind = bundle
-            .segment_kind
-            .as_deref()
-            .or_else(|| prompt_context.map(|value| value.segment_kind.as_str()))
-            .unwrap_or("unknown");
-        let context_json = bundle.context_json.as_deref();
-        let json_key = bundle.json_key.as_deref();
-        let qa_context = qa::QaSemanticContext {
-            source_language: &context.source_lang,
-            target_language: &context.target_lang,
-            segment_kind,
-            context_json,
-            json_key,
-            neighbor_sources: &qa_neighbors.sources,
-            neighbor_targets: &qa_neighbors.targets,
-        };
-        let segment_rules = qa_rules.get(id).map(Vec::as_slice).unwrap_or(&[]);
-        let mut qa_result = qa::check_with_context(
-            source_text,
-            &raw_target,
-            segment_rules,
-            &context.engine,
-            &qa_context,
-        );
-        if qa_result.has_critical_errors() {
-            pipeline_metrics.semantic_rejections += 1;
-            if !from_tm {
-                let tokenized = Tokenizer::tokenize(source_text, placeholder_syntaxes[index]);
-                let retry = semantic_retry::retry(
-                    SemanticRetryRequest {
-                        source_text,
-                        tokenized: &tokenized,
-                        translation_context: context,
-                        segment_id: id,
-                        terminology_rules: segment_rules,
-                        prompt_context,
-                        segment_kind,
-                        context_json,
-                        json_key,
-                        qa_neighbors,
-                    },
-                    provider,
-                    db,
-                )
-                .await;
-                pipeline_metrics.merge(retry.metrics);
-                if let Some(recovered_target) = retry.recovered_target {
-                    raw_target = recovered_target;
-                    qa_result = qa::check_with_context(
-                        source_text,
-                        &raw_target,
-                        segment_rules,
-                        &context.engine,
-                        &qa_context,
-                    );
-                }
+                bundle,
+                prompt_context,
+                rules: qa_rules.remove(id).unwrap_or_default(),
             }
-        }
-        let needs_review = qa_result.has_critical_errors();
-        results.push(TranslationResult {
-            id: id.clone(),
-            translated_text: raw_target,
-            from_tm,
-            needs_review,
-            failed: false,
-            qa_score: qa_result.score,
-            qa_errors: qa_result.errors,
-        });
-    }
-    Ok((results, pipeline_metrics))
+        })
+        .collect();
+    let mut reception = reception::receive(lines, written, context, provider, db).await?;
+    reception.metrics.merge(pipeline_metrics);
+    Ok(reception)
 }
 
 // ---------------------------------------------------------------------------
@@ -778,6 +752,7 @@ mod tests {
         responses: std::sync::Mutex<std::collections::VecDeque<Result<Vec<String>, LlmError>>>,
         call_count: std::sync::atomic::AtomicU32,
         received_contexts: std::sync::Mutex<Vec<TranslationContext>>,
+        received_texts: std::sync::Mutex<Vec<Vec<String>>>,
     }
 
     impl MockProvider {
@@ -786,6 +761,7 @@ mod tests {
                 responses: std::sync::Mutex::new(responses.into()),
                 call_count: std::sync::atomic::AtomicU32::new(0),
                 received_contexts: std::sync::Mutex::new(Vec::new()),
+                received_texts: std::sync::Mutex::new(Vec::new()),
             }
         }
 
@@ -810,9 +786,10 @@ mod tests {
     impl LlmProvider for MockProvider {
         async fn translate(
             &self,
-            _segments: Vec<String>,
+            segments: Vec<String>,
             context: TranslationContext,
         ) -> Result<Vec<String>, LlmError> {
+            self.received_texts.lock().unwrap().push(segments);
             self.call_count
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.received_contexts.lock().unwrap().push(context);
@@ -1116,12 +1093,15 @@ mod tests {
             Ok(vec!["Let's go.".to_string()]),
         ]);
 
-        let (results, metrics) = translate_batch(
+        let Reception {
+            results, metrics, ..
+        } = translate_batch(
             &[("center".to_string(), "行こう".to_string())],
             &provider,
             &ctx(),
             "ja-en",
             &db,
+            &HashMap::new(),
         )
         .await
         .unwrap();
@@ -1152,12 +1132,15 @@ mod tests {
             Ok(vec![third.to_string()]),
         ]);
 
-        let (results, metrics) = translate_batch(
+        let Reception {
+            results, metrics, ..
+        } = translate_batch(
             &[("center".to_string(), "行こう".to_string())],
             &provider,
             &ctx(),
             "ja-en",
             &db,
+            &HashMap::new(),
         )
         .await
         .unwrap();
@@ -1203,6 +1186,222 @@ mod tests {
         assert_eq!(provider.calls(), 2);
         assert_eq!(results[0].translated_text, "Let's go.");
         assert!(!results[0].needs_review);
+    }
+
+    // ── The text of a neighbour in an answer ─────────────────────────────────
+
+    const WELCOME: &str = "ようこそ、旅人よ！";
+    const GOLD: &str = "所持金は百ゴールドです。";
+    const NIGHT: &str = "今夜は泊まっていきなさい。";
+    const LEAKED: &str = "Welcome, traveler! Your gold is one hundred.";
+
+    /// One conversation, in the order given: ids `l0`, `l1`…
+    async fn insert_conversation(db: &SqlitePool, sources: &[&str]) -> Vec<(String, String)> {
+        for sql in [
+            "INSERT INTO projects (id, name, engine, game_path, source_language, target_language) \
+             VALUES ('p1', 'Test', 'mv_mz', '/tmp', 'ja', 'en')",
+            "INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
+             VALUES ('f1', 'p1', 'Map001.json', '/tmp/Map001.json', 'map')",
+        ] {
+            sqlx::query(sql).execute(db).await.unwrap();
+        }
+        let mut lines = Vec::new();
+        for (index, source) in sources.iter().enumerate() {
+            let id = format!("l{index}");
+            sqlx::query(
+                "INSERT INTO segments (id, source_file_id, json_key, source_text, segment_kind, \
+                 scene_id, sequence_index) VALUES (?, 'f1', ?, ?, 'dialogue', 'scene', ?)",
+            )
+            .bind(&id)
+            .bind(format!("/{id}"))
+            .bind(source)
+            .bind(index as i64)
+            .execute(db)
+            .await
+            .unwrap();
+            lines.push((id, source.to_string()));
+        }
+        lines
+    }
+
+    fn answers(answers: &[&[&str]]) -> MockProvider {
+        let answer = |texts: &&[&str]| Ok(texts.iter().map(|text| text.to_string()).collect());
+        MockProvider::new(answers.iter().map(answer).collect())
+    }
+
+    async fn translate_lines(
+        lines: &[(String, String)],
+        batch_size: usize,
+        provider: &MockProvider,
+        db: &SqlitePool,
+    ) -> Vec<TranslationResult> {
+        let context = TranslationContext {
+            batch_size,
+            ..ctx()
+        };
+        run_inner(
+            lines.to_vec(),
+            provider,
+            context,
+            db,
+            None,
+            None,
+            None,
+            |_, _| {},
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Text, status and score of each line; the score is the one of the QA.
+    async fn saved_as_the_qa_says(db: &SqlitePool) -> Vec<(String, String, Option<i64>)> {
+        let saved: Vec<(String, String, String, Option<i64>)> = sqlx::query_as(
+            "SELECT id, target_text, status, qa_score FROM segments ORDER BY sequence_index",
+        )
+        .fetch_all(db)
+        .await
+        .unwrap();
+        let (_, details) = crate::core::report::preview_project(db, "p1")
+            .await
+            .unwrap();
+        for (id, _, status, score) in &saved {
+            if status != "untranslated" {
+                let detail = details.iter().find(|detail| detail.segment_id == *id);
+                let expected = detail.map_or(100, |detail| i64::from(detail.qa_score));
+                assert_eq!(*score, Some(expected), "{id}");
+            }
+        }
+        saved
+            .into_iter()
+            .map(|(_, target, status, score)| (target, status, score))
+            .collect()
+    }
+
+    fn line(target: &str, status: &str, score: Option<i64>) -> (String, String, Option<i64>) {
+        (target.to_string(), status.to_string(), score)
+    }
+
+    #[tokio::test]
+    async fn a_leak_of_the_same_batch_is_asked_again_alone() {
+        let (db, _f) = test_db().await;
+        let lines = insert_conversation(&db, &[WELCOME, GOLD, NIGHT]).await;
+        let provider = answers(&[
+            &[LEAKED, "Your gold is one hundred.", "Stay here tonight."],
+            &["Welcome, traveler!"],
+        ]);
+
+        let results = translate_lines(&lines, 20, &provider, &db).await;
+
+        assert!(results.iter().all(|r| !r.failed && !r.needs_review));
+        assert_eq!(
+            saved_as_the_qa_says(&db).await,
+            [
+                line("Welcome, traveler!", "translated", Some(100)),
+                line("Your gold is one hundred.", "translated", Some(100)),
+                line("Stay here tonight.", "translated", Some(100)),
+            ]
+        );
+        // Only that line, and without its neighbours.
+        let texts = provider.received_texts.lock().unwrap().clone();
+        assert_eq!(texts[1..], [vec![WELCOME.to_string()]]);
+        let contexts = provider.contexts();
+        let first = contexts[0].segment_contexts[0].as_ref().unwrap();
+        assert_eq!(first.following[0].text, GOLD);
+        let again = contexts[1].segment_contexts[0].as_ref().unwrap();
+        assert!(again.previous.is_empty() && again.following.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_leak_at_every_attempt_leaves_the_line_untranslated() {
+        let (db, _f) = test_db().await;
+        let lines = insert_conversation(&db, &[WELCOME, GOLD]).await;
+        let provider = answers(&[&[LEAKED, "Your gold is one hundred."], &[LEAKED], &[LEAKED]]);
+
+        let results = translate_lines(&lines, 20, &provider, &db).await;
+
+        assert_eq!(provider.calls(), 3);
+        assert!(results[0].failed && !results[1].failed);
+        assert_eq!(
+            saved_as_the_qa_says(&db).await,
+            [
+                line("", "untranslated", None),
+                line("Your gold is one hundred.", "translated", Some(100)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_leak_seen_only_with_the_next_batch_is_asked_again() {
+        for (again, saved, failed) in [
+            (
+                &["Welcome, traveler!"][..],
+                line("Welcome, traveler!", "translated", Some(100)),
+                false,
+            ),
+            (&[LEAKED, LEAKED], line("", "untranslated", None), true),
+        ] {
+            let (db, _f) = test_db().await;
+            let lines = insert_conversation(&db, &[WELCOME, GOLD]).await;
+            let mut queue = vec![&[LEAKED][..], &["Your gold is one hundred."]];
+            queue.extend(again.iter().map(std::slice::from_ref));
+            let provider = answers(&queue);
+
+            let results = translate_lines(&lines, 1, &provider, &db).await;
+
+            assert_eq!(provider.calls() as usize, 2 + again.len());
+            assert_eq!(results.len(), 2);
+            assert_eq!(results[0].failed, failed);
+            assert_eq!(saved_as_the_qa_says(&db).await[0], saved);
+        }
+    }
+
+    /// It may have been typed by the user: only the verdict is brought up to
+    /// date, and nothing is asked.
+    #[tokio::test]
+    async fn a_line_of_an_earlier_run_keeps_its_text() {
+        let (db, _f) = test_db().await;
+        let lines = insert_conversation(&db, &[WELCOME, GOLD]).await;
+        translate_lines(&lines[..1], 20, &answers(&[&[LEAKED]]), &db).await;
+        assert_eq!(saved_as_the_qa_says(&db).await[0].2, Some(100));
+        let provider = answers(&[&["Your gold is one hundred."]]);
+
+        let results = translate_lines(&lines[1..], 20, &provider, &db).await;
+
+        assert_eq!((provider.calls(), results.len()), (1, 1));
+        assert_eq!(
+            saved_as_the_qa_says(&db).await[0],
+            line(LEAKED, "needs_review", Some(40))
+        );
+    }
+
+    #[tokio::test]
+    async fn what_the_qa_accepts_is_not_asked_again() {
+        let long = "やあ、所持金は百ゴールドです。今夜は泊まっていきなさい。";
+        for (sources, targets) in [
+            // Short neighbours, whose words are found everywhere.
+            (["はい", "行こう", "はい"], ["Yes", "Yes, let's go", "Yes"]),
+            // The same line several times.
+            ([GOLD; 3], ["Your gold is one hundred."; 3]),
+            // A source that really holds the text of its neighbours.
+            (
+                [GOLD, long, NIGHT],
+                [
+                    "Your gold is one hundred.",
+                    "Hey, your gold is one hundred. You should stay here tonight.",
+                    "You should stay here tonight.",
+                ],
+            ),
+        ] {
+            let (db, _f) = test_db().await;
+            let lines = insert_conversation(&db, &sources).await;
+            let provider = answers(&[&targets]);
+
+            let results = translate_lines(&lines, 20, &provider, &db).await;
+
+            assert_eq!(provider.calls(), 1, "{sources:?}");
+            assert!(results.iter().all(|r| !r.failed && !r.needs_review));
+            saved_as_the_qa_says(&db).await;
+        }
     }
 
     #[tokio::test]

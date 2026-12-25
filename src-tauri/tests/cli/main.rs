@@ -6,6 +6,7 @@ mod base;
 mod display;
 mod edit;
 mod glossary;
+mod leak;
 mod marks;
 #[cfg(target_os = "linux")]
 mod menu;
