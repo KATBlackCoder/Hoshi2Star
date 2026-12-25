@@ -15,5 +15,7 @@ mod server;
 mod stop;
 #[cfg(target_os = "linux")]
 mod terminal;
+#[cfg(target_os = "linux")]
+mod web;
 mod wolf;
 mod world;

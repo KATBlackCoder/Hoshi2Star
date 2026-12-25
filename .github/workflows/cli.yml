@@ -30,10 +30,21 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
-      # No frontend build: the interface is embedded by `tauri build` only.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: latest
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: 'pnpm'
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The page first, embedded in the program. Not the interface of the app.
       - name: Build
-        working-directory: src-tauri
-        run: cargo build --release --locked --features cli --bin hoshi2star-cli
+        run: pnpm cli:build --release
 
       - name: Check
         working-directory: src-tauri/target/release

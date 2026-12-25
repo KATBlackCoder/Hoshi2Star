@@ -19,12 +19,18 @@ pub(super) struct Known {
 }
 
 impl Known {
-    pub fn of(project: &Project) -> Self {
-        Self {
-            id: project.id.clone(),
-            title: projects::project_title(project),
-            path: project.game_path.clone(),
-        }
+    /// The projects of the list, with titles that tell them apart.
+    pub fn all(projects: &[Project]) -> Vec<Self> {
+        let titles = projects::titles(projects);
+        projects
+            .iter()
+            .zip(titles)
+            .map(|(project, title)| Self {
+                id: project.id.clone(),
+                title,
+                path: project.game_path.clone(),
+            })
+            .collect()
     }
 
     pub fn is_missing(&self) -> bool {

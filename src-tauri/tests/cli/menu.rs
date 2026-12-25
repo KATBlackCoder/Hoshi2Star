@@ -30,7 +30,7 @@ const BEST: &str = "gemma4:e4b";
 const LINES: &str = "34";
 
 /// A game already open, and a server ready to translate it.
-fn ready() -> (World, MockServer, String) {
+pub fn ready() -> (World, MockServer, String) {
     let world = World::new();
     let server = MockServer::start();
     let id = world.open(&world.game("mz"));
@@ -44,7 +44,7 @@ fn other_folder(menu: &mut Terminal) {
 }
 
 /// The menu, on the actions of the only project.
-fn project_menu(world: &World) -> Terminal {
+pub fn project_menu(world: &World) -> Terminal {
     let mut menu = Terminal::menu(world);
     menu.choose(&[PROJECTS], 0);
     menu
@@ -397,14 +397,14 @@ fn a_critical_line_stops_before_the_export() {
     let calls = server.calls().len();
     let mut menu = project_menu(&world);
     menu.choose(&[ACTIONS], 0);
-    let shown = menu.choose(
+    let shown = menu.pick(
         &[
             "Or perdu.",
             "Il manque le code du jeu \\V[1]",
             "Corriger ces lignes",
             "Non",
         ],
-        1,
+        "Non",
     );
     assert!(!shown.contains("missing_placeholder"), "{shown}");
     menu.read(&[
@@ -418,7 +418,7 @@ fn a_critical_line_stops_before_the_export() {
 }
 
 /// "Tout faire", down to the line that lost its game code.
-fn blocked_menu() -> (World, MockServer, Terminal) {
+pub fn blocked_menu() -> (World, MockServer, Terminal) {
     let (world, server, id) = ready();
     world.data(&["translate", &id]);
     world.execute(
@@ -586,7 +586,7 @@ fn the_menu_names_its_entries_and_not_the_commands() {
 }
 
 /// A file manager that notes what it is asked for, and talks too much.
-fn file_manager(world: &World, code: u8) -> std::path::PathBuf {
+pub fn file_manager(world: &World, code: u8) -> std::path::PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let bin = world.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -738,7 +738,7 @@ fn a_project_is_removed_only_after_a_yes() {
 }
 
 /// As a translation holds it.
-fn hold_project(world: &World, id: &str) -> std::fs::File {
+pub fn hold_project(world: &World, id: &str) -> std::fs::File {
     let folder = world.data_dir().join("locks");
     let path = std::fs::read_dir(folder)
         .unwrap()

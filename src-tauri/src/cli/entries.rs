@@ -7,6 +7,8 @@ use crate::cli::output::Lang;
 pub enum Entry {
     Everything,
     Status,
+    /// Also in the list of projects.
+    Web,
     Review,
     Export,
     More,
@@ -26,9 +28,10 @@ pub enum Entry {
 
 /// The first level. [`Entry::Correct`] is added to it when lines are known to
 /// prevent the export.
-pub const MAIN: [Entry; 7] = [
+pub const MAIN: [Entry; 8] = [
     Entry::Everything,
     Entry::Status,
+    Entry::Web,
     Entry::Review,
     Entry::Export,
     Entry::More,
@@ -62,6 +65,7 @@ impl Entry {
                 "Do everything: names, translation, check, zip",
             ),
             Self::Status => lang.tr("Voir l'avancement", "Show the progress"),
+            Self::Web => lang.tr("Ouvrir dans le navigateur", "Open in the browser"),
             Self::Review => lang.tr("Relire et corriger…", "Read and correct…"),
             Self::Export => lang.tr("Exporter le jeu", "Export the game"),
             Self::More => lang.tr("Plus d'options…", "More options…"),

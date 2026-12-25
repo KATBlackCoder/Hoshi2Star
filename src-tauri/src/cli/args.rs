@@ -69,6 +69,8 @@ pub enum Command {
     Qa(ProjectArg),
     /// Créer le zip du jeu traduit ; refusé s'il manque une ligne ou si une erreur est critique
     Export(ProjectArg),
+    /// Lire et corriger les lignes dans le navigateur, jusqu'à Ctrl+C
+    Web(WebArgs),
 }
 
 impl Command {
@@ -87,6 +89,7 @@ impl Command {
             Self::Set(_) => "set",
             Self::Qa(_) => "qa",
             Self::Export(_) => "export",
+            Self::Web(_) => "web",
         }
     }
 }
@@ -96,6 +99,16 @@ pub struct ProjectArg {
     /// Identifiant du projet, début de l'identifiant, ou nom
     #[arg(value_name = "PROJET")]
     pub project: String,
+}
+
+#[derive(Debug, Args)]
+pub struct WebArgs {
+    /// Projet à montrer ; sans lui, la page propose de choisir
+    #[arg(value_name = "PROJET")]
+    pub project: Option<String>,
+    /// Afficher l'adresse de la page sans ouvrir le navigateur
+    #[arg(long)]
+    pub no_open: bool,
 }
 
 #[derive(Debug, Args)]
@@ -327,6 +340,9 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Dossier de données à utiliser au lieu de celui de l'app", "Data folder to use instead of the app's"),
     ("Ne pas utiliser de couleurs", "Do not use colours"),
     ("Lister les projets", "List the projects"),
+    ("Lire et corriger les lignes dans le navigateur, jusqu'à Ctrl+C", "Read and correct the lines in the browser, until Ctrl+C"),
+    ("Projet à montrer ; sans lui, la page propose de choisir", "Project to show; without it, the page lets you choose"),
+    ("Afficher l'adresse de la page sans ouvrir le navigateur", "Show the address of the page without opening the browser"),
     ("Ouvrir un jeu : le détecter, en extraire les textes, créer son projet", "Open a game: detect it, extract its texts, create its project"),
     ("Montrer l'avancement d'un projet", "Show the progress of a project"),
     ("Montrer ou changer les réglages, communs avec l'app", "Show or change the settings, shared with the app"),

@@ -11,13 +11,16 @@ Une IA (Claude Code, Codex) suit [`docs/cli-ia.md`](cli-ia.md). Le choix du term
 Linux seulement pour l'instant.
 
 - **Déjà compilé** : sur GitHub, « Actions », « CLI », « Run workflow ». Télécharge l'artefact, puis extrais-le (`tar -xzf`).
-- **Le compiler** (lourd ; il faut les bibliothèques de développement de Tauri, mais pas `pnpm build`) :
+- **Le compiler** (lourd ; il faut Node, pnpm et les bibliothèques de développement de Tauri). Une seule commande fabrique la
+  [page du navigateur](#la-page-dans-le-navigateur), puis le programme qui la contient :
 
 ```bash
-cargo build --release --locked --features cli --bin hoshi2star-cli --manifest-path src-tauri/Cargo.toml
+pnpm install && pnpm cli:build
 ```
 
-Le programme se trouve dans `src-tauri/target/release/`. Il n'est pas dans l'installateur de l'app.
+Le programme se trouve dans `src-tauri/target/debug/`. La commande ménage la machine : deux tâches à la fois et priorité basse. Avec
+`pnpm cli:build --release`, il est plus rapide mais plus long à fabriquer, et se trouve dans `src-tauri/target/release/`.
+Il n'est pas dans l'installateur de l'app.
 Compile l'app et le programme depuis le même commit : une version de l'app antérieure aux verrous les ignore.
 
 ## Sans commande : le menu
@@ -52,7 +55,7 @@ Le menu d'un jeu a deux niveaux :
 
 | Entrée | Contenu |
 |---|---|
-| « Tout faire », « Voir l'avancement », « Exporter le jeu » | Directement. |
+| « Tout faire », « Voir l'avancement », « Ouvrir dans le navigateur », « Exporter le jeu » | Directement. |
 | « Relire et corriger… » | Contrôler, corriger les lignes bloquées, voir les lignes signalées, relire les noms. |
 | « Plus d'options… » | Options du jeu, une étape à la fois (noms, lignes), retirer ce projet de la liste. |
 
@@ -84,6 +87,32 @@ Bon à savoir :
 - Hugging Face, OpenAI ou un serveur protégé demandent une clé API, à donner avant de lancer le programme
   ([Serveur et pauses](#serveur-et-pauses)).
 - Échap revient en arrière, sauf pendant que tu écris un texte : laisse-le vide. « Quitter » termine le programme. Une touche tapée pendant une longue étape est oubliée (Linux, macOS). Les autres lignes du menu font une seule étape à la fois.
+
+## La page dans le navigateur
+
+Pour lire et corriger les lignes plus facilement que dans le terminal. « Ouvrir dans le navigateur », dans le menu, ouvre la page sur
+le jeu choisi. Elle ne sort pas de ton PC : le programme la sert lui-même, et rien n'est installé ni envoyé ailleurs.
+
+- **Lignes** : le texte du jeu à gauche, la traduction à droite. Clique, corrige, Entrée : c'est enregistré et tu passes à la suivante.
+  Maj+Entrée fait un retour à la ligne, Échap abandonne la saisie.
+- **Filtres** : « Toutes », « À corriger » (ce qui bloque l'export, avec la raison), « Signalées », « Non traduites ». La recherche porte
+  sur les deux textes. « Lignes autour » montre ce qui se dit avant et après, quand le jeu en donne l'ordre.
+- **« Annuler »** remet la dernière correction comme avant, dans la mémoire de traduction aussi. Une seule, la dernière.
+- **Avancement** : où en est la traduction, en direct, et quoi faire ensuite dans le terminal.
+- La page se rouvre sur la dernière ligne lue. Le bouton en haut à droite passe du clair au sombre, pour cet onglet seulement.
+
+**Avec « Tout faire ».** Quand des lignes bloquent l'export, choisis « Corriger dans le navigateur ». Le terminal attend. Corrige dans la page ; quand
+elle dit « Reviens au terminal et appuie sur Entrée », fais-le : il contrôle de nouveau, puis écrit le zip. S'il en reste, il le dit et attend encore.
+
+Bon à savoir :
+
+- La page fonctionne tant que le programme tourne. S'il est arrêté, elle le dit et garde tes saisies à l'écran : copie-les avant de fermer l'onglet.
+- L'adresse ne sert qu'une fois. Pour rouvrir la page, passe par le menu. Recharger l'onglet marche.
+- Si la ligne a changé ailleurs pendant que tu tapais, rien n'est remplacé : la page montre les deux textes et tu choisis.
+- Pendant une traduction, une ligne déjà traduite peut être corrigée ; une ligne qui attend encore est refusée.
+- Le contrôle de tout le jeu repart 3 s après ta dernière correction. Il prend quelques secondes sur un gros jeu (4 s pour 20 000 lignes) ; tu peux continuer pendant ce temps.
+- La page ne lance ni traduction ni export, et ne montre pas encore les noms : cela reste dans le terminal.
+- Sans navigateur sur la machine (SSH), le programme affiche l'adresse. Elle ne marche que depuis cette machine.
 
 ## Parcours habituel, avec les commandes
 
@@ -120,6 +149,7 @@ hoshi2star-cli export 3fa94c21                   écrit hoshi2star.zip dans le d
 | `set <projet>` | Écrire des corrections, lues en JSON sur l'entrée standard. |
 | `qa <projet>` | Erreurs trouvées. Le code de sortie reste 0. `linesByType` compte les lignes, `report.errorsByType` les erreurs. |
 | `export <projet>` | Le zip du jeu. `unchanged` : même contenu que le zip précédent. |
+| `web [projet] [--no-open]` | La [page dans le navigateur](#la-page-dans-le-navigateur), jusqu'à Ctrl+C. `--no-open` : affiche seulement l'adresse. Pas de `--json`. |
 
 Options communes : `--json`, `--data-dir <dossier>` (une autre base que celle de l'app), `--no-color`.
 
@@ -211,6 +241,8 @@ doublée d'un signe : `✓` réussi, `!` à revoir, `✗` erreur.
 
 ## Limites
 
+- Au-delà d'environ 32 000 lignes, le contrôle échoue (`too many SQL variables`), donc aussi `qa`, l'export et « À corriger » dans la page. Défaut
+  connu, noté dans `tasks/todo.md`.
 - La langue interne d'un jeu MV/MZ (`locale`) n'est pas changée : l'export avertit. Celui de l'app peut le faire.
 - Wolf RPG : `glossary scan` ne trouve que les noms des personnages qui parlent.
 - Archiver un terme agit sur tous les projets. Un nouveau scan peut le remettre si des lignes ont changé.

@@ -1,0 +1,20 @@
+/* Only the classes of the page: the ones of the app stay out of it. */
+@import "tailwindcss" source(none);
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "../theme.css";
+
+@source "./";
+@source "../components/ui/button.tsx";
+@source "../components/ui/input.tsx";
+@source "../components/ui/badge.tsx";
+@source "../components/brand";
+@source "../lib/highlight-utils.tsx";
+
+/* Fonts of the system: nothing to download, and Japanese is there already
+   (WB-7). The names only choose a Japanese shape before a Chinese one. */
+@theme inline {
+  --font-sans:
+    ui-sans-serif, system-ui, "Hiragino Sans", "Yu Gothic UI", "Meiryo",
+    "Noto Sans CJK JP", "Noto Sans JP", sans-serif;
+}

@@ -4,7 +4,7 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 
 | Quoi | État |
 |---|---|
-| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 non démarré ; remplace CL-11 et CL-12 |
+| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fait, à relire ; remplace CL-11 et CL-12 |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |
@@ -131,6 +131,7 @@ Légende : [F] vérifié dans le code ou la documentation, [H] hypothèse, [?] i
 - **CL-D17. Livraison** : workflow GitHub manuel qui produit le programme Linux. Rien dans l'installateur.
 - **CL-D18. App allégée** : la traduction de tout le jeu et l'export quittent l'écran principal en phase 4. **Cela
   touche les autres utilisateurs de l'app**, qui devront passer par le terminal. À reconfirmer après l'essai réel.
+  **Remplacé le 2026-12-25** par le plan WB (WB-D7, ADR-012) : l'app n'est pas allégée, elle ne bouge plus.
 - **CL-D19. Une phrase suffit à une IA** : « ce jeu est en japonais, mets-le en anglais avec Ollama (ou RunPod) ». L'IA
   règle et lance avec le CLI, en suivant un mode d'emploi du dépôt lu par Claude et Codex (parcours ci-dessous).
 
@@ -351,13 +352,14 @@ CLI n'est jamais compilé), `pnpm typecheck`, `pnpm lint`, `pnpm test`. Chaque p
   - Pod : seulement après accord sur le prix. Échantillon, puis arrêt ou suppression du pod, au choix de l'utilisateur.
   - Traduire deux ou trois jeux au CLI, en notant chaque retour à l'app et sa raison. Cela décide du détail de la phase 4.
 
-**Phase 4 — L'app allégée** (à préciser après la phase 3)
-- [ ] **CL-11 — Suivi en direct.** Une tâche Rust lit l'état du run toutes les 2 s tant qu'un projet est ouvert, relit les
+**Phase 4 — L'app allégée** : **remplacée** le 2026-12-25 par la page dans le navigateur (`docs/plans/2026-12-25-page-navigateur.md`,
+ADR-012). CL-11 et CL-12 restent ci-dessous pour mémoire et ne sont pas à faire.
+- **CL-11 (remplacée, WB-D5) — Suivi en direct.** Une tâche Rust lit l'état du run toutes les 2 s tant qu'un projet est ouvert, relit les
   segments dont `updated_at` a changé, et envoie l'événement existant `h2s://llm/segments-updated` : grille et recherche
   se mettent à jour sans code nouveau. Relire avec une seconde de recouvrement, car `updated_at` est à la seconde près.
   À la fin, un événement recharge les fichiers et les vues. Bandeau avec « Arrêter ». Verrou libre alors que l'état dit
   « en cours » : le CLI a planté, le bandeau disparaît.
-- [ ] **CL-12 — Quatre écrans** : Projets, Textes, Glossaire, Réglages, à partir des écrans actuels. Le reste suit le
+- **CL-12 (remplacée, WB-D3) — Quatre écrans** : Projets, Textes, Glossaire, Réglages, à partir des écrans actuels. Le reste suit le
   tableau ci-dessous : d'abord masqué, supprimé plus tard, dans un autre plan.
 
 | Fonction actuelle | CLI | App allégée |
@@ -433,6 +435,9 @@ Ce qui n'est pas fini dans les plans déplacés vers `tasks/archive/`. Le détai
 - [ ] R2, étape 7 : `update_snapshot` signale la dérive à l'appelant (reportée par l'utilisateur).
 - [ ] Suivis R2b, mineurs : repli glouton de `pair_list` ; contexte non rafraîchi sans ligne déplacée ; clés de `text_fit_overrides` ;
       `orphaned_segments` invisible dans l'interface ; pas de garde serveur pendant une traduction ; limites d'E4 dans le récapitulatif.
+- [ ] **Contrôle impossible au-delà d'environ 32 000 lignes** (trouvé le 2026-12-25, antérieur au plan WB) : `core/terminology/resolver.rs` (l. 137, 213, 258) passe
+      un paramètre SQL par ligne ; SQLite en accepte 32 766. `qa`, l'export et « À corriger » échouent avec `too many SQL variables`. Correction : `json_each`, comme
+      `core/segments.rs`, avec un test au-delà de la limite. Vérifier les autres listes `IN (…)` (`core/tm.rs`, `core/terminology/renamed.rs`, `commands/translate.rs`).
 - [ ] Garde « jeu mis à jour » pour Wolf : il n'y a pas de copie d'origine.
 - [ ] Wolf : commandes 122, 150, 210, 300 et `Evtext/` non extraites ; clés internes et scripts mêlés aux textes ; codes `\img[…]`, `\v3[n]`, `\a` non protégés.
 - [ ] Wolf : coupe après un trait d'union (« H- ⏎ scenes ») ; motifs de WF à trancher (`デバフ`, `コンテスト`, `Contest`, `警告！`).

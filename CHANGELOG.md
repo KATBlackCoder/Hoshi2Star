@@ -19,12 +19,15 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
   - Names can be corrected, added and removed in the menu. Names that contradict each other (one inside the other, with two translations) are shown before the lines are translated; you choose, or go on as they are.
   - After a name is changed, the lines already translated without it can be translated again, on request (`translate --again`). Lines you corrected are never touched, and a line only changes for a better answer.
   - A project can be removed from the menu after a confirmation that says what is lost and what is kept. A project whose game folder is gone is marked in `list`, `status` and the menu, and never removed on its own.
+  - The lines can be read and corrected in a page of your browser, opened from the menu or with `hoshi2star-cli web`: filters (to correct, pointed out, not translated), search, lines around, reason of each error, undo, live progress of a translation. "Do everything" waits while you correct there, then goes on to the zip. The page is served by the program, to this computer only, and downloads nothing.
+  - A correction made in the page never replaces a text that changed in the meantime: both are shown, and you choose. Undoing one restores the translation memory too.
+  - Two projects with the same title are told apart by the name of their folder.
   - The menu of a game has two levels: the usual entries first, the others behind "Read and correct…" and "More options…".
   - `qa` counts the lines of each error, not the errors; `--json` gives both (`linesByType`, `errorsByType`).
   - On the first launch, or when the server or its model is missing, the menu explains how to install or start Ollama, offers to download a model with a progress bar, or lets you choose another server. It never installs Ollama itself.
   - The export is refused while a line is untranslated or has a critical QA error.
   - The API key is read from `HOSHI2STAR_API_KEY` only, and is never written or shown.
-  - Linux only for now, built by hand from the "CLI" workflow; it is not in the installers. See `docs/cli.md`, and `docs/cli-ia.md` for an AI.
+  - Linux only for now, built by the "CLI" workflow or with `pnpm cli:build`; it is not in the installers. See `docs/cli.md`, and `docs/cli-ia.md` for an AI.
 
 ### Changed
 - Change the database to WAL mode, so that another program can read it while a translation writes to it. A manual copy of `hoshi2star.db` must now include the `-wal` and `-shm` files next to it, or be made with the app closed.

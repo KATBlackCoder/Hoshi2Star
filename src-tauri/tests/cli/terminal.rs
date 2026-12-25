@@ -134,7 +134,13 @@ impl Terminal {
     /// wherever it is.
     pub fn pick(&mut self, texts: &[&str], label: &str) -> String {
         let shown = self.read(texts);
-        let lines: Vec<String> = plain(&shown).lines().map(str::to_string).collect();
+        self.pick_in(&shown, label);
+        shown
+    }
+
+    /// Choose a line of a list already read.
+    pub fn pick_in(&mut self, shown: &str, label: &str) {
+        let lines: Vec<String> = plain(shown).lines().map(str::to_string).collect();
         let is_active = |line: &String| line.starts_with(['❯', '>']);
         let active = lines.iter().rposition(is_active).expect("no list");
         // The last list: its lines are around the active one.
@@ -161,7 +167,6 @@ impl Terminal {
             self.screen.lock().unwrap().clear();
         }
         self.press("\r");
-        shown
     }
 
     /// Wait for a question, then type an answer.

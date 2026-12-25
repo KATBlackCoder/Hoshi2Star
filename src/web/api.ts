@@ -1,0 +1,97 @@
+import type {
+  Around,
+  Check,
+  Line,
+  Lines,
+  Project,
+  Session,
+  Status,
+} from "./types";
+
+/** A refusal of the server, already explained in the language of the page. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+    readonly details?: { target?: string },
+  ) {
+    super(message);
+  }
+}
+
+/** Nobody answers: the program was stopped. */
+export class StoppedError extends Error {}
+
+async function call<T>(
+  method: string,
+  path: string,
+  key: string | null,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      signal,
+      headers: {
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new StoppedError();
+  }
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const { code = "", message = "", details } = answer.error ?? {};
+    throw new ApiError(response.status, code, message, details);
+  }
+  return answer as T;
+}
+
+export function enter(ticket: string): Promise<Session> {
+  return call("POST", "/session", null, { ticket });
+}
+
+type Query = Record<string, string | number | boolean | undefined>;
+
+function query(values: Query): string {
+  const found = Object.entries(values).flatMap(([name, value]) =>
+    value === undefined || value === "" ? [] : [[name, String(value)]],
+  );
+  return found.length ? `?${new URLSearchParams(found)}` : "";
+}
+
+/** The routes, with the key of the session. */
+export function createApi(key: string) {
+  const get = <T>(path: string, signal?: AbortSignal) =>
+    call<T>("GET", path, key, undefined, signal);
+  const of = (project: string) => `/projects/${encodeURIComponent(project)}`;
+  const line = (project: string, id: string) =>
+    `${of(project)}/segments/${encodeURIComponent(id)}`;
+  return {
+    projects: (signal?: AbortSignal) =>
+      get<{ projects: Project[] }>("/projects", signal),
+    status: (project: string, signal?: AbortSignal) =>
+      get<Status>(`${of(project)}/status`, signal),
+    lines: (project: string, asked: Query, signal?: AbortSignal) =>
+      get<Lines>(`${of(project)}/segments${query(asked)}`, signal),
+    check: (project: string, asked: Query, signal?: AbortSignal) =>
+      get<Check>(`${of(project)}/check${query(asked)}`, signal),
+    around: (project: string, id: string, signal?: AbortSignal) =>
+      get<Around>(`${line(project, id)}/context`, signal),
+    /** Refused if the line no longer holds `expected`. */
+    correct: (project: string, id: string, target: string, expected: string) =>
+      call<{ line: Line }>("PUT", line(project, id), key, { target, expected }),
+    undo: (project: string, id: string) =>
+      call<{ line: Line }>("POST", `${line(project, id)}/undo`, key),
+    read: (project: string, segmentId: string) =>
+      call("PUT", `${of(project)}/position`, key, { segmentId }),
+  };
+}
+
+export type Api = ReturnType<typeof createApi>;

@@ -6,7 +6,7 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
 ## Règles
 
 - **Ton rôle : régler, lancer, rendre le résultat. Tu ne corriges pas les traductions et tu ne relis pas tout le jeu** : cela
-  coûte trop de tokens. L'utilisateur corrige dans l'app, ou te demande une correction précise.
+  coûte trop de tokens. L'utilisateur corrige dans la page du navigateur, dans l'app, ou te demande une correction précise.
 - N'affiche que les totaux : filtre la sortie de `qa`, `segments` et `glossary list`, qui peuvent être très longues.
 - Ajoute `--json` à chaque commande. Teste `exitCode` et `error.code`, jamais le texte des messages.
 - **Demande l'accord de l'utilisateur avant** :
@@ -53,7 +53,8 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
    - Code 5 : le serveur ne répond plus. Vérifie-le avant de relancer.
 7. **Contrôler.** `qa <id> --json`.
    - `segments <id> --critical --json` donne les lignes qui bloquent, avec leurs erreurs.
-   - Donne le nombre de lignes critiques et leur type, puis arrête-toi là : l'utilisateur les corrige dans l'app.
+   - Donne le nombre de lignes critiques et leur type, puis arrête-toi là : l'utilisateur les corrige. Donne-lui la commande à taper dans son terminal : `hoshi2star-cli web <id>`. Ne la lance pas toi-même :
+     elle ne rend la main qu'à Ctrl+C, et son adresse ne sert qu'une fois.
    - Seulement s'il te demande une correction : `set <id> --json`, en JSON sur l'entrée standard : `[{"id": "…", "target": "…"}]`. Garde les codes du jeu
      (`\C[1]`, `\V[2]`, `%1`) tels quels. La réponse donne le contrôle de chaque ligne.
    - Erreur `unknown_placeholder` : une marque technique (`⟦ph_0⟧`, `⟦ph_N⟧`) est restée dans la traduction. Retire-la.

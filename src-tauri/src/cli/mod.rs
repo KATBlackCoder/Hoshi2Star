@@ -13,7 +13,8 @@
 //! - `reasons`: the errors of the control in plain words, for the menu;
 //! - `entries`: the entries of the menu of a game, as the messages name them;
 //! - `guided`: the commands of a whole game, one after the other, for the menu;
-//! - `signals`: Ctrl+C and the end of the terminal.
+//! - `signals`: Ctrl+C and the end of the terminal;
+//! - `web`: the page to read and correct the lines, and its local server.
 
 mod args;
 mod entries;
@@ -22,6 +23,7 @@ mod glossary;
 mod guided;
 mod menu;
 mod ollama;
+mod opening;
 mod options;
 mod output;
 mod progress;
@@ -32,6 +34,7 @@ mod run;
 mod segments;
 mod server;
 mod signals;
+mod web;
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -52,6 +55,7 @@ const APP_IDENTIFIER: &str = "com.blackat.hoshi2star";
 const API_KEY_VARIABLE: &str = "HOSHI2STAR_API_KEY";
 
 /// What every command needs.
+#[derive(Clone)]
 struct Context {
     ui: Ui,
     data_dir: PathBuf,
@@ -239,6 +243,7 @@ fn execute(context: &Context, command: Command) -> CommandResult {
             Command::Set(args) => segments::set(context, &args.project).await,
             Command::Qa(args) => quality::qa(context, &args.project).await,
             Command::Export(args) => quality::export(context, &args.project).await,
+            Command::Web(args) => web::web(context, args).await,
         }
     });
     // Do not wait for a request that no longer matters.

@@ -1,7 +1,7 @@
 # Plan WB — Lire et corriger dans le navigateur, servi par `hoshi2star-cli`
 
 **Date :** 2026-12-25 — Claude (session locale)
-**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; rien n'est codé.
+**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 codé et à relire, lot 2 pas commencé.
 **Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
@@ -198,20 +198,21 @@ Un commit par point. Le code et les documents se relisent à part.
 Fait et fusionné le 2026-12-25 (PR #52) : `docs/journal/2026-12-25-wb-lot-0-rangement.md` (écarts : `save_term_core` ajouté à WB-0a ; un test reste dans `commands/`).
 
 **Lot 1 — Lire et corriger les lignes (une PR)**
-- [ ] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app). Dans
+- [x] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app). Dans
   `tasks/todo.md`, CL-11, CL-12 et CL-D18 renvoient à ce plan.
-- [ ] **WB-2.** Fabrication de la page : `vite.web.config.ts` avec sa propre racine, sortie `dist-web/` (à ajouter à `.gitignore`), incluse par WB-D9. Sans cette
+- [x] **WB-2.** Fabrication de la page : `vite.web.config.ts` avec sa propre racine, sortie `dist-web/` (à ajouter à `.gitignore`), incluse par WB-D9. Sans cette
   page, `cargo build` et `cargo test` réussissent, et le programme dit comment la fabriquer. Un seul script pour l'utilisateur, `pnpm cli:build` : la page,
   puis le CLI, avec les limites de charge de sa commande actuelle. Vérifier que modifier la page suffit à recompiler le CLI. `pnpm build` et l'app ne changent
   pas. Adapter `.github/workflows/cli.yml` si besoin.
-- [ ] **WB-3.** `src-tauri/src/cli/web/`, à côté des mots et des raisons qu'il partage avec le menu : serveur, ticket, session, contrôles, routes de lecture.
-- [ ] **WB-4.** Commande `web`, entrées du menu qui ouvrent le bon écran, attente et reprise de « Tout faire » (WB-D12). Dans la liste des projets, le
+- [x] **WB-3.** `src-tauri/src/cli/web/`, à côté des mots et des raisons qu'il partage avec le menu : serveur, ticket, session, contrôles, routes de lecture.
+- [x] **WB-4.** Commande `web`, entrées du menu qui ouvrent le bon écran, attente et reprise de « Tout faire » (WB-D12). Dans la liste des projets, le
   dossier est ajouté quand deux titres sont identiques (WB-D14).
-- [ ] **WB-5.** Écrans Lignes et Avancement : filtres, recherche, contexte, reprise de la position.
-- [ ] **WB-6.** Correction d'une ligne : texte attendu (WB-D6), verdict puis contrôle (WB-D10), annulation avec la mémoire (WB-D11), saisie japonaise.
-- [ ] **WB-7.** Police : celle du système pour le japonais, Noto Sans JP (5,3 Mo) seulement si le japonais s'affiche mal sans elle. Noter la taille ajoutée au
+- [x] **WB-5.** Écrans Lignes et Avancement : filtres, recherche, contexte, reprise de la position.
+- [x] **WB-6.** Correction d'une ligne : texte attendu (WB-D6), verdict puis contrôle (WB-D10), annulation avec la mémoire (WB-D11), saisie japonaise.
+- [x] **WB-7.** Police : celle du système pour le japonais, Noto Sans JP (5,3 Mo) seulement si le japonais s'affiche mal sans elle. Noter la taille ajoutée au
   programme.
-- [ ] **WB-8.** Documentation : `docs/cli.md`, `docs/cli-ia.md`, `docs/architecture.md`, `CHANGELOG.md`, journal.
+  Fait : police du système, japonais correct ; 2 Mo de plus dans le programme (71,6 à 73,7 Mo en `--release`), dont 0,38 Mo pour la page.
+- [x] **WB-8.** Documentation : `docs/cli.md`, `docs/cli-ia.md`, `docs/architecture.md`, `CHANGELOG.md`, journal.
 
 Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à part des écrans.
 

@@ -536,7 +536,8 @@ impl Ui {
         text
     }
 
-    fn masked(&self, text: &str) -> String {
+    /// `text` without the API key, whatever put it there.
+    pub fn masked(&self, text: &str) -> String {
         match &self.secret {
             Some(secret) => text.replace(secret, "***"),
             None => text.to_string(),

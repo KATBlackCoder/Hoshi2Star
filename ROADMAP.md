@@ -66,7 +66,7 @@
 - [x] Phase 1 : moteur sans fenêtre, verrou par projet, base en WAL
 - [x] Phase 2 : `hoshi2star-cli`, du dossier du jeu au zip (`docs/cli.md`, `docs/cli-ia.md`)
 - [ ] Phase 3 : essai réel en local, avec Ollama puis un pod
-- [ ] Phase 4 : app allégée (textes, glossaire, réglages, suivi du run), à préciser après l'essai
+- [ ] Phase 4 : page dans le navigateur, servie par le terminal (plan WB, ADR-012), au lieu de l'app allégée
 
 ### Langues
 
@@ -124,7 +124,7 @@
 ### Consolidation
 
 - [ ] ADR pour l'usage personnel (fournisseur unique) et les décisions F4/F5 : terminologie, resync et orphelins,
-      export d'essai (dernier ADR : ADR-011, terminal principal)
+      export d'essai (dernier ADR : ADR-012, page dans le navigateur)
 - [ ] `docs/engines.md` : aujourd'hui `docs/engines/` MV/MZ et `wolf-uberwolf.md` ; formats Wolf à documenter
 - [ ] `CONTEXT.md` à jour (terminologie, resync, mise en page, `WolfSources`)
 - [ ] `docs/architecture.md` : retirer la monétisation et le support natif WolfX annoncés

@@ -1,6 +1,6 @@
 //! `list`, `open`, `status`, and the choice of a project by id or name.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -47,6 +47,44 @@ pub fn project_title(project: &Project) -> String {
         project.source_lang,
         project.target_lang
     )
+}
+
+/// The titles of a list of projects, each one different (WB-D14).
+pub fn titles(projects: &[Project]) -> Vec<String> {
+    let names = projects.iter().map(project_title);
+    names
+        .zip(folder_marks(projects))
+        .map(|(title, mark)| title + &mark)
+        .collect()
+}
+
+/// What tells apart the projects with the same title: the name of their folder,
+/// with as many parents as it takes. Empty for the others.
+fn folder_marks(projects: &[Project]) -> Vec<String> {
+    let end = |project: &Project, parts: usize| -> String {
+        let all: Vec<_> = Path::new(&project.game_path).components().collect();
+        let end = all[all.len().saturating_sub(parts)..].iter();
+        end.collect::<PathBuf>().display().to_string()
+    };
+    let mark = |project: &Project| {
+        let title = project_title(project);
+        let same: Vec<&Project> = projects
+            .iter()
+            .filter(|other| other.id != project.id && project_title(other) == title)
+            .collect();
+        if same.is_empty() {
+            return String::new();
+        }
+        let longest = Path::new(&project.game_path).components().count();
+        let parts = (1..longest)
+            .find(|parts| {
+                let mine = end(project, *parts);
+                same.iter().all(|other| end(other, *parts) != mine)
+            })
+            .unwrap_or(longest);
+        format!(" · {}", end(project, parts))
+    };
+    projects.iter().map(mark).collect()
 }
 
 /// Whether the game folder is no longer there. A disk that is not mounted
@@ -118,15 +156,15 @@ pub async fn list(context: &Context) -> CommandResult {
         .map_err(|error| context.engine_error(error))?;
     let mut rows = Vec::new();
     let mut entries = Vec::new();
-    for project in &projects {
+    for (project, mark) in projects.iter().zip(folder_marks(&projects)) {
         let stats = stats(context, &state, &project.id).await?;
         let missing = is_missing(project);
         rows.push(vec![
             short_id(project).to_string(),
             if missing {
-                format!("{} ({})", project.name, missing_mark(lang))
+                format!("{}{mark} ({})", project.name, missing_mark(lang))
             } else {
-                project.name.clone()
+                format!("{}{mark}", project.name)
             },
             engine_name(&project.engine).to_string(),
             format!("{} → {}", project.source_lang, project.target_lang),
@@ -504,4 +542,43 @@ async fn unpack(context: &Context, state: &AppState, path: &str) -> Result<Value
         }
     })?;
     Ok(json!(report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: &str, name: &str, path: &str) -> Project {
+        let text = str::to_string;
+        Project {
+            id: text(id),
+            name: text(name),
+            engine: text("mv_mz"),
+            game_path: text(path),
+            source_lang: text("ja"),
+            target_lang: text("fr"),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn projects_with_the_same_title_show_their_folder() {
+        let titles = titles(&[
+            project("a", "Rin", "/jeux/petit-jeu"),
+            project("b", "Rin", "/jeux/petit-jeu-2"),
+            project("c", "Autre", "/jeux/petit-jeu"),
+            project("d", "Web", "/un/www"),
+            project("e", "Web", "/deux/www"),
+        ]);
+        let ends = |index: usize, end: &str| {
+            let title: &str = &titles[index];
+            assert!(title.ends_with(end), "{title}");
+        };
+        ends(0, "ja → fr · petit-jeu");
+        ends(1, "ja → fr · petit-jeu-2");
+        ends(2, "ja → fr");
+        ends(3, "ja → fr · un/www");
+        ends(4, "ja → fr · deux/www");
+    }
 }
