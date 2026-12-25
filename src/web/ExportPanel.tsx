@@ -60,7 +60,6 @@ export function ExportPanel(props: ExportPanelProps) {
       ) : (
         <Refusal
           error={step.ended.error}
-          everything={names.everything}
           toCorrect={() => {
             close();
             toCorrect();
@@ -139,29 +138,25 @@ function Done({
 
 function Refusal({
   error,
-  everything,
   toCorrect,
   close,
 }: {
   error: unknown;
-  everything: string;
   toCorrect: () => void;
   close: () => void;
 }) {
   const { t } = useTranslation();
   const explain = useExplain();
   const code = error instanceof ApiError ? error.code : "";
-  const isUntranslated = code === "export_untranslated";
+  const isAboutLines =
+    code === "export_untranslated" || code === "export_critical_qa";
   return (
     <>
       <p role="alert" className="text-safe whitespace-pre-wrap">
         {explain(error)}
       </p>
-      {isUntranslated && (
-        <p>{t("progress.translate", { action: everything })}</p>
-      )}
       <div className="flex flex-wrap gap-2">
-        {(isUntranslated || code === "export_critical_qa") && (
+        {isAboutLines && (
           <Button variant="outline" onClick={toCorrect}>
             {t("export.toCorrect")}
           </Button>

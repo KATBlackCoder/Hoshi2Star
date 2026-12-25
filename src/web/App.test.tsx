@@ -287,10 +287,13 @@ describe("lines", () => {
     const server = fakeServer(many(60).map(([source]) => [source, "Vieux"]));
     server.status.linesPerPage = 25;
     open(server);
-    await userEvent.type(await screen.findByRole("searchbox"), "Vieux");
+    // At once: a pause between two letters would read the list twice.
+    fireEvent.change(await screen.findByRole("searchbox"), {
+      target: { value: "Vieux" },
+    });
     await screen.findByText(/qu'une partie/);
-    for (const line of server.lines.slice(0, 24)) line.target = "Neuf";
     const last = await field("行25");
+    for (const line of server.lines.slice(0, 24)) line.target = "Neuf";
     fireEvent.change(last, { target: { value: "Neuf" } });
     fireEvent.keyDown(last, { key: "Enter" });
     await waitFor(async () => expect(await field("行26")).toHaveFocus());
