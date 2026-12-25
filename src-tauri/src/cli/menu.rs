@@ -9,19 +9,23 @@ mod games;
 mod names;
 mod project;
 mod setup;
+mod web;
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::path::Path;
+use std::sync::Arc;
 
 use dialoguer::theme::{ColorfulTheme, SimpleTheme, Theme};
 use dialoguer::{Input, Select};
 use serde_json::Value;
 
 use crate::cli::entries::{self, Entry};
-use crate::cli::guided::{self, Amount, Reply, Steps};
+use crate::cli::guided::{self, Amount, Correcting, Reply, Steps};
 use crate::cli::output::{exit, printable, Block, CliError, CommandResult, Lang, Mark};
 use crate::cli::segments::{self, one_line, Blocked};
+use crate::cli::web::link::{Counting, Link};
+use crate::cli::web::Server;
 use crate::cli::{projects, signals, Context};
 use crate::core::projects::list_projects_core;
 use crate::core::settings::GAME_LANGUAGES;
@@ -38,9 +42,11 @@ struct Menu<'a> {
     context: &'a Context,
     theme: Box<dyn Theme>,
     ask: Ask<'a>,
-    /// Lines that prevent the export of the current project, once something
-    /// had to count them. Forgotten as soon as it may have changed.
-    blocked: Cell<Option<usize>>,
+    /// Shared with the page. Holds the lines that prevent the export of the
+    /// current project, once something had to count them.
+    link: Arc<Link>,
+    /// The page, from its first opening to the end of the menu.
+    page: RefCell<Option<Server>>,
 }
 
 /// How the menu of a project ended.
@@ -78,7 +84,8 @@ pub fn show(context: &Context, ask: Ask) -> u8 {
         context,
         theme,
         ask,
-        blocked: Cell::new(None),
+        link: Arc::default(),
+        page: RefCell::default(),
     };
     let code = menu.projects().unwrap_or(exit::INTERRUPTED);
     // Hidden by the lists, and left so after Ctrl+C.
@@ -228,17 +235,28 @@ impl Steps for Menu<'_> {
     }
 
     fn blocked(&self, id: &str) -> Result<Blocked, CliError> {
+        let counting = self.link.counting();
         let blocked = super::runtime()?.block_on(segments::blocked(self.context, id))?;
-        self.blocked.set(Some(blocked.total));
+        self.link.counted(counting, blocked.total);
         Ok(blocked)
     }
 
-    fn correct(&self, id: &str) -> Result<bool, dialoguer::Error> {
-        let question = self.context.lang().tr(
+    fn correct(&self, id: &str) -> Result<Correcting, dialoguer::Error> {
+        let lang = self.context.lang();
+        let question = lang.tr(
             "Corriger ces lignes maintenant ?",
             "Correct these lines now?",
         );
-        Ok(self.yes_or_no(question, true)? && self.correct_lines(id)?.written)
+        let lines = [
+            lang.tr("Oui, ici", "Yes, here"),
+            lang.tr("Corriger dans le navigateur", "Correct in the browser"),
+            lang.tr("Non", "No"),
+        ];
+        match self.choose(question, &lines, 0)? {
+            Some(0) if self.correct_lines(id)?.written => Ok(Correcting::Done),
+            Some(1) => self.correct_in_page(id),
+            _ => Ok(Correcting::Refused),
+        }
     }
 }
 
@@ -246,6 +264,7 @@ impl Menu<'_> {
     /// Which keys to use, just above the main lists. `escape`: what Esc does.
     fn say_keys(&self, escape: &str) {
         let lang = self.context.lang();
+        self.say_page();
         self.say_line(
             Mark::Plain,
             lang.tr(
@@ -344,32 +363,33 @@ impl Menu<'_> {
 
     fn command(&self, args: &[&str]) -> Named {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let counting = self.link.counting();
         let answer = without_next((self.ask)(&args));
-        self.count_blocked(&answer);
+        self.count_blocked(counting, &answer);
         answer
     }
 
     /// Keep the count of `qa`; a command that may change it makes it unknown.
-    fn count_blocked(&self, (name, result): &Named) {
+    fn count_blocked(&self, counting: Counting, (name, result): &Named) {
         match (*name, result) {
             (Some("qa"), Ok(outcome)) => {
                 let count = |path| outcome.data.pointer(path).and_then(Value::as_u64);
                 let critical = count("/report/criticalCount").unwrap_or(0);
                 let blocked = critical + count("/untranslatedCount").unwrap_or(0);
-                self.blocked.set(Some(blocked as usize));
+                self.link.counted(counting, blocked as usize);
             }
             // The export changes no translation, but it may count.
             (Some("export"), Err(error)) => {
                 let details = error.details.as_deref();
                 if let Some(critical) = details.and_then(|all| all["criticalCount"].as_u64()) {
-                    self.blocked.set(Some(critical as usize));
+                    self.link.counted(counting, critical as usize);
                 }
             }
             (
                 Some("export" | "status" | "options" | "segments" | "glossary list" | "models"),
                 _,
             ) => {}
-            _ => self.blocked.set(None),
+            _ => self.link.forget_blocked(),
         }
     }
 
@@ -410,20 +430,27 @@ impl Menu<'_> {
                 "Réglages (serveur, modèle, dossier des jeux)",
                 "Settings (server, model, games folder)",
             ));
+            // Nothing to read before the first game.
+            let web = !projects.is_empty();
+            if web {
+                lines.push(Entry::Web.label(lang));
+            }
             lines.push(lang.tr("Quitter", "Quit"));
             self.say_keys(&lang.tr("quitter", "quit"));
             let title = lang.tr("Quel projet ?", "Which project?");
-            let Some(chosen) = self.choose(title, &lines, 0)? else {
-                return Ok(code);
-            };
-            let ended = match chosen.checked_sub(projects.len()) {
-                None => self.project(&projects[chosen])?,
-                Some(0) => self.open()?,
-                Some(1) => Ended::back(self.settings()?),
-                Some(_) => return Ok(code),
+            let quit = Ended { code, quit: true };
+            let ended = match self.choose(title, &lines, 0)? {
+                None => quit,
+                Some(chosen) => match chosen.checked_sub(projects.len()) {
+                    None => self.project(&projects[chosen])?,
+                    Some(0) => self.open()?,
+                    Some(1) => Ended::back(self.settings()?),
+                    Some(2) if web => Ended::back(self.show_page(None)),
+                    Some(_) => quit,
+                },
             };
             code = ended.code;
-            if ended.quit {
+            if ended.quit && self.leaves_page()? {
                 return Ok(code);
             }
         }
@@ -539,17 +566,17 @@ impl Menu<'_> {
     }
 
     fn known_projects(&self) -> Result<Vec<Known>, CliError> {
-        Ok(self.all_projects()?.iter().map(Known::of).collect())
+        Ok(Known::all(&self.all_projects()?))
     }
 
     /// The menu of a game: its first level.
     fn actions(&self, project: &Known) -> Result<Ended, dialoguer::Error> {
         let lang = self.context.lang();
-        self.blocked.set(None);
+        self.link.forget_blocked();
         let mut code = exit::OK;
         loop {
             let mut entries = entries::MAIN.to_vec();
-            let blocked = self.blocked.get().filter(|count| *count > 0);
+            let blocked = self.link.blocked().filter(|count| *count > 0);
             if blocked.is_some() {
                 entries.insert(1, Entry::Correct);
             }
@@ -627,6 +654,7 @@ impl Menu<'_> {
                 None => exit::OK,
             },
             Entry::Status => run(&["status"]),
+            Entry::Web => self.show_page(Some(id)),
             Entry::Options => run(&["options"]),
             Entry::Scan => run(&["glossary", "scan"]),
             Entry::TranslateNames => run(&["glossary", "translate"]),

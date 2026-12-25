@@ -23,6 +23,7 @@ mod glossary;
 mod guided;
 mod menu;
 mod ollama;
+mod opening;
 mod options;
 mod output;
 mod progress;
@@ -33,7 +34,6 @@ mod run;
 mod segments;
 mod server;
 mod signals;
-#[allow(dead_code)] // Opened by the menu from the next commit.
 mod web;
 
 use std::ffi::OsString;
@@ -243,6 +243,7 @@ fn execute(context: &Context, command: Command) -> CommandResult {
             Command::Set(args) => segments::set(context, &args.project).await,
             Command::Qa(args) => quality::qa(context, &args.project).await,
             Command::Export(args) => quality::export(context, &args.project).await,
+            Command::Web(args) => web::web(context, args).await,
         }
     });
     // Do not wait for a request that no longer matters.

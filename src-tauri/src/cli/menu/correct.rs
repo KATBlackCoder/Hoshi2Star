@@ -8,6 +8,7 @@ use crate::cli::guided::{say_error, Steps};
 use crate::cli::output::{exit, Block, CliError, Mark};
 use crate::cli::quality::is_critical;
 use crate::cli::segments::{self, one_line, BlockedLine};
+use crate::cli::web::{Screen, Target};
 use crate::cli::{reasons, runtime};
 use crate::core::segments::SegmentEdit;
 
@@ -239,12 +240,15 @@ impl Menu<'_> {
             if more {
                 choices.push(lang.tr("Voir la suite", "Show the rest"));
             }
+            choices.push(lang.tr("Voir dans le navigateur", "Show in the browser"));
             choices.push(lang.tr("Garder ces lignes, retour", "Keep these lines, back"));
+            let (page_entry, back) = (choices.len() - 2, choices.len() - 1);
+            let default = if more { page.len() } else { back };
             let prompt = lang.tr(
                 "Elles ne bloquent pas l'export. En corriger une ?",
                 "They do not block the export. Correct one?",
             );
-            match self.choose(prompt, &choices, page.len())? {
+            match self.choose(prompt, &choices, default)? {
                 Some(chosen) if chosen < page.len() => {
                     if let Err(error) = self.correct_pointed_out(id, &page[chosen])? {
                         say_error(self, &error);
@@ -252,6 +256,12 @@ impl Menu<'_> {
                     }
                 }
                 Some(chosen) if more && chosen == page.len() => first = last,
+                Some(chosen) if chosen == page_entry => {
+                    self.open_page(Target {
+                        project_id: Some(id.to_string()),
+                        screen: Screen::PointedOut,
+                    });
+                }
                 _ => return Ok(exit::OK),
             }
         }

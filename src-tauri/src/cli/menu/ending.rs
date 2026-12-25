@@ -2,18 +2,13 @@
 //! user chooses what to do next.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use super::{Ended, Menu};
 use crate::cli::guided::Steps;
+use crate::cli::opening;
 use crate::cli::output::{exit, Block, Mark};
-use crate::cli::API_KEY_VARIABLE;
-
-/// A file manager that has not failed by then is open.
-const PATIENCE: Duration = Duration::from_millis(1500);
 
 impl Menu<'_> {
     /// Say that the game is ready, from the data of `export`. None: back to
@@ -91,7 +86,7 @@ impl Menu<'_> {
         let lang = self.lang();
         let folder = Path::new(zip).parent().unwrap_or(Path::new(zip));
         let shown = folder.display();
-        if show_in_file_manager(folder) {
+        if opening::folder(folder) {
             self.say_line(
                 Mark::Ok,
                 lang.tr(
@@ -109,48 +104,4 @@ impl Menu<'_> {
             );
         }
     }
-}
-
-/// Open `folder` in the file manager of the system, without waiting for it to
-/// be closed. The folder is an argument: no shell reads it.
-fn show_in_file_manager(folder: &Path) -> bool {
-    let program = if cfg!(target_os = "windows") {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        // Without a screen, it would look for a browser in this terminal.
-        let has_screen = ["DISPLAY", "WAYLAND_DISPLAY"]
-            .iter()
-            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
-        if !has_screen {
-            return false;
-        }
-        "xdg-open"
-    };
-    let mut command = Command::new(program);
-    command
-        .arg(folder)
-        .env_remove(API_KEY_VARIABLE)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // Ctrl+C in this terminal is not for it.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let Ok(mut child) = command.spawn() else {
-        return false;
-    };
-    let started = Instant::now();
-    while started.elapsed() < PATIENCE {
-        match child.try_wait() {
-            // The one of Windows also says 1 when all is well.
-            Ok(Some(status)) => return status.success() || cfg!(target_os = "windows"),
-            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-            Err(_) => return false,
-        }
-    }
-    // Still open: its end is waited for elsewhere.
-    std::thread::spawn(move || child.wait());
-    true
 }

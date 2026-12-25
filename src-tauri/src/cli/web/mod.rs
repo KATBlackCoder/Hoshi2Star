@@ -10,10 +10,12 @@
 //! - `read`, `write`: the routes;
 //! - `position`: the last line read of each project;
 //! - `link`: what the terminal and the page tell each other;
-//! - `page`: the files of the page, inside the program.
+//! - `page`: the files of the page, inside the program;
+//! - `command`: `web`, and what the terminal says when it opens the page.
 
 mod access;
 mod answer;
+mod command;
 pub mod link;
 mod page;
 mod position;
@@ -23,7 +25,13 @@ mod server;
 mod tests;
 mod write;
 
+pub use command::{open_page, web};
+pub use server::Server;
+
 use serde::Serialize;
+
+use super::Context;
+use crate::core::project_lock::ProjectLock;
 
 /// What the page shows when it opens.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -43,4 +51,19 @@ pub enum Screen {
     ToCorrect,
     PointedOut,
     Progress,
+}
+
+impl Context {
+    /// The lines of a project, or its progress if a run is translating it.
+    pub(super) fn target(&self, project_id: Option<String>) -> Target {
+        let busy = project_id
+            .as_ref()
+            .is_some_and(|id| ProjectLock::is_busy(&self.data_dir, id));
+        let screen = if busy {
+            Screen::Progress
+        } else {
+            Screen::Lines
+        };
+        Target { project_id, screen }
+    }
 }

@@ -1,6 +1,6 @@
 //! `list`, `open`, `status`, and the choice of a project by id or name.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -49,43 +49,46 @@ pub fn project_title(project: &Project) -> String {
     )
 }
 
-/// Whether the game folder is no longer there. A disk that is not mounted
-/// looks the same.
-/// The titles of a list of projects. Several with the same one also show their
-/// folder (WB-D14), with as many parents as it takes to tell them apart.
+/// The titles of a list of projects, each one different (WB-D14).
 pub fn titles(projects: &[Project]) -> Vec<String> {
-    let titles: Vec<String> = projects.iter().map(project_title).collect();
-    let folder = |project: &Project, depth: usize| -> String {
-        let parts: Vec<_> = Path::new(&project.game_path).components().collect();
-        let end = &parts[parts.len().saturating_sub(depth)..];
-        let end: std::path::PathBuf = end.iter().collect();
-        end.display().to_string()
-    };
-    projects
-        .iter()
-        .zip(&titles)
-        .map(|(project, title)| {
-            let same: Vec<&Project> = projects
-                .iter()
-                .zip(&titles)
-                .filter(|(other, name)| *name == title && other.id != project.id)
-                .map(|(other, _)| other)
-                .collect();
-            if same.is_empty() {
-                return title.clone();
-            }
-            let longest = Path::new(&project.game_path).components().count().max(1);
-            let depth = (1..longest)
-                .find(|depth| {
-                    let mine = folder(project, *depth);
-                    same.iter().all(|other| folder(other, *depth) != mine)
-                })
-                .unwrap_or(longest);
-            format!("{title} · {}", folder(project, depth))
-        })
+    let names = projects.iter().map(project_title);
+    names
+        .zip(folder_marks(projects))
+        .map(|(title, mark)| title + &mark)
         .collect()
 }
 
+/// What tells apart the projects with the same title: the name of their folder,
+/// with as many parents as it takes. Empty for the others.
+fn folder_marks(projects: &[Project]) -> Vec<String> {
+    let end = |project: &Project, parts: usize| -> String {
+        let all: Vec<_> = Path::new(&project.game_path).components().collect();
+        let end = all[all.len().saturating_sub(parts)..].iter();
+        end.collect::<PathBuf>().display().to_string()
+    };
+    let mark = |project: &Project| {
+        let title = project_title(project);
+        let same: Vec<&Project> = projects
+            .iter()
+            .filter(|other| other.id != project.id && project_title(other) == title)
+            .collect();
+        if same.is_empty() {
+            return String::new();
+        }
+        let longest = Path::new(&project.game_path).components().count();
+        let parts = (1..longest)
+            .find(|parts| {
+                let mine = end(project, *parts);
+                same.iter().all(|other| end(other, *parts) != mine)
+            })
+            .unwrap_or(longest);
+        format!(" · {}", end(project, parts))
+    };
+    projects.iter().map(mark).collect()
+}
+
+/// Whether the game folder is no longer there. A disk that is not mounted
+/// looks the same.
 pub fn is_missing(project: &Project) -> bool {
     !Path::new(&project.game_path).is_dir()
 }
@@ -153,15 +156,15 @@ pub async fn list(context: &Context) -> CommandResult {
         .map_err(|error| context.engine_error(error))?;
     let mut rows = Vec::new();
     let mut entries = Vec::new();
-    for project in &projects {
+    for (project, mark) in projects.iter().zip(folder_marks(&projects)) {
         let stats = stats(context, &state, &project.id).await?;
         let missing = is_missing(project);
         rows.push(vec![
             short_id(project).to_string(),
             if missing {
-                format!("{} ({})", project.name, missing_mark(lang))
+                format!("{}{mark} ({})", project.name, missing_mark(lang))
             } else {
-                project.name.clone()
+                format!("{}{mark}", project.name)
             },
             engine_name(&project.engine).to_string(),
             format!("{} → {}", project.source_lang, project.target_lang),

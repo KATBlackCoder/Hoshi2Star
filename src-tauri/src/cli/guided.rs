@@ -88,8 +88,19 @@ pub trait Steps {
     fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error>;
     /// What prevents the export of the project.
     fn blocked(&self, id: &str) -> Result<Blocked, CliError>;
-    /// Offer to correct these lines now. Whether at least one was written.
-    fn correct(&self, id: &str) -> Result<bool, dialoguer::Error>;
+    /// Offer to correct these lines now, here or in the page.
+    fn correct(&self, id: &str) -> Result<Correcting, dialoguer::Error>;
+}
+
+/// What the user did with the lines that prevent the export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Correcting {
+    /// Some may be correct now: check again.
+    Done,
+    /// None was corrected: stop there.
+    Refused,
+    /// Stopped after going to the page: they may no longer be the same.
+    Stopped,
 }
 
 /// Why the sequence ended before the zip. The user has already been told.
@@ -414,14 +425,15 @@ impl Sequence<'_> {
             lang.tr(
                 format!(
                     "Un nom à corriger ? De préférence avant de continuer : {}. Une ligne qui \
-                     bloque l'export pourra être corrigée après le contrôle ; pour une autre, \
-                     utilise l'app.",
-                    Entry::Names.named(lang)
+                     bloque l'export pourra être corrigée après le contrôle ; pour une autre : {}.",
+                    Entry::Names.named(lang),
+                    Entry::Web.named(lang)
                 ),
                 format!(
                     "A name to correct? Preferably before you go on: {}. A line that blocks the \
-                     export can be corrected after the check; for another one, use the app.",
-                    Entry::Names.named(lang)
+                     export can be corrected after the check; for another one: {}.",
+                    Entry::Names.named(lang),
+                    Entry::Web.named(lang)
                 ),
             ),
         ));
@@ -431,18 +443,28 @@ impl Sequence<'_> {
     fn check(&self) -> Result<(), Halt> {
         let lang = self.lang;
         let qa = loop {
-            let qa = self.step(lang.tr("Contrôler", "Check"), &["qa", self.id])?;
-            if !is_blocked(&qa.data) {
-                say_pointed_out(self.steps, count(&qa.data, "/segmentsTotal") as usize);
+            let qa = self
+                .step(lang.tr("Contrôler", "Check"), &["qa", self.id])?
+                .data;
+            if !is_blocked(&qa) {
+                say_pointed_out(self.steps, count(&qa, "/segmentsTotal") as usize);
                 return Ok(());
             }
             show_blocked(self.steps, self.id).map_err(|error| self.refuse(&error))?;
-            if !self.steps.correct(self.id)? {
-                break qa;
+            match self.steps.correct(self.id)? {
+                Correcting::Done => {}
+                Correcting::Refused => break qa,
+                Correcting::Stopped => {
+                    let qa = self.ask(&["qa", self.id])?;
+                    if !is_blocked(&qa) {
+                        return Err(self.stopped_here());
+                    }
+                    break qa;
+                }
             }
         };
-        let untranslated = count(&qa.data, "/untranslatedCount");
-        let critical = count(&qa.data, "/report/criticalCount");
+        let untranslated = count(&qa, "/untranslatedCount");
+        let critical = count(&qa, "/report/criticalCount");
         let mut reasons = Vec::new();
         if untranslated > 0 {
             let lines = lang.lines(untranslated as usize);
@@ -562,6 +584,7 @@ mod tests {
         critical: Cell<i64>,
         /// Critical lines corrected each time it is offered.
         corrects: i64,
+        stops_after_the_page: bool,
         /// What is wrong with the server, as an exit code.
         server: Result<(), u8>,
         /// Answers to come; everything once there is none left.
@@ -588,6 +611,7 @@ mod tests {
                 lines_failing: 0,
                 critical: Cell::new(0),
                 corrects: 0,
+                stops_after_the_page: false,
                 server: Ok(()),
                 amounts: RefCell::default(),
                 names_agree: true,
@@ -616,6 +640,14 @@ mod tests {
 
         fn stats(&self) -> Value {
             json!({ "totalSegments": self.total, "resumableCount": self.left.get() })
+        }
+
+        fn qa(&self) -> Value {
+            json!({
+                "untranslatedCount": self.left.get(),
+                "report": { "criticalCount": self.critical.get() },
+                "segmentsTotal": self.critical.get() + 4,
+            })
         }
 
         fn translate(&self, limit: i64) -> (u8, Value) {
@@ -662,6 +694,7 @@ mod tests {
                     };
                     json!({ "segments": (first..end).map(line).collect::<Vec<_>>() })
                 }
+                "qa" => self.qa(),
                 other => panic!("{other}"),
             };
             Ok(Outcome::new(data))
@@ -689,14 +722,7 @@ mod tests {
                     (code, json!({ "failed": failed }))
                 }
                 "translate" => self.translate(i64::MAX),
-                "qa" => (
-                    exit::OK,
-                    json!({
-                        "untranslatedCount": self.left.get(),
-                        "report": { "criticalCount": self.critical.get() },
-                        "segmentsTotal": self.critical.get() + 4,
-                    }),
-                ),
+                "qa" => (exit::OK, self.qa()),
                 "export" => (exit::OK, json!({ "zipPath": "/jeu/hoshi2star.zip" })),
                 trial => {
                     let limit = trial.strip_prefix("translate --limit ").unwrap();
@@ -742,10 +768,14 @@ mod tests {
             })
         }
 
-        fn correct(&self, _: &str) -> Result<bool, dialoguer::Error> {
+        fn correct(&self, _: &str) -> Result<Correcting, dialoguer::Error> {
             self.ran.borrow_mut().push("correct".to_string());
             self.critical.set(self.critical.get() - self.corrects);
-            Ok(self.corrects > 0)
+            Ok(match self.corrects {
+                0 => Correcting::Refused,
+                _ if self.stops_after_the_page => Correcting::Stopped,
+                _ => Correcting::Done,
+            })
         }
 
         fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error> {
@@ -945,6 +975,24 @@ mod tests {
         assert!(game.says("2 lignes de plus"));
         assert!(game.says("Il manque le code du jeu") && !game.says("missing_placeholder"));
         assert!(game.says("sans bloquer l'export : 4 lignes"));
+    }
+
+    #[test]
+    fn a_stop_after_the_page_counts_the_lines_again() {
+        let mut game = Fake::new(0);
+        game.critical.set(12);
+        game.corrects = 6;
+        game.stops_after_the_page = true;
+        let (code, ran) = game.play();
+        assert_eq!(
+            (code, ran),
+            (exit::TO_REVIEW, vec!["qa".into(), "correct".into()])
+        );
+        assert!(game.says("Arrêté avant l'export : 6 lignes avec une erreur critique."));
+        // All corrected, but the user stopped: no zip, and no reproach.
+        let (code, ran) = game.play();
+        assert_eq!((code, ran), (exit::OK, vec!["qa".into(), "correct".into()]));
+        assert!(game.says("Arrêté ici.") && !game.says("avant l'export :"));
     }
 
     #[test]

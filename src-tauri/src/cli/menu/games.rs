@@ -9,7 +9,6 @@ use crate::cli::games::{self, Found, Game};
 use crate::cli::guided::{say_error, Steps};
 use crate::cli::output::{exit, printable, CliError, Mark};
 use crate::cli::projects;
-use crate::domain::types::Project;
 
 /// Ignored folders named at most.
 const NAMED_IGNORED: usize = 5;
@@ -196,19 +195,19 @@ impl Menu<'_> {
     /// Open one of the `games`. None: the user has another folder.
     fn pick(&self, games: &[Game]) -> Answer<Ended> {
         let lang = self.lang();
-        let projects = match self.all_projects() {
+        let projects = match self.known_projects() {
             Ok(projects) => projects,
             Err(error) => {
                 say_error(self, &error);
                 return Ok(Some(Ended::back(error.exit)));
             }
         };
-        let known: Vec<Option<&Project>> = games
+        let known: Vec<Option<&Known>> = games
             .iter()
             .map(|game| {
                 let path = game.path.canonicalize().ok()?;
                 projects.iter().find(|project| {
-                    let opened = Path::new(&project.game_path).canonicalize();
+                    let opened = Path::new(&project.path).canonicalize();
                     opened.is_ok_and(|opened| opened == path)
                 })
             })
@@ -239,7 +238,7 @@ impl Menu<'_> {
             return Ok(None);
         };
         if let Some(project) = known[chosen] {
-            return self.actions(&Known::of(project)).map(Some);
+            return self.actions(project).map(Some);
         }
         self.open_game(&game.path.to_string_lossy()).map(Some)
     }
