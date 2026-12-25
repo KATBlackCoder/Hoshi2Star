@@ -1,17 +1,21 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, petit jeu essayé, quatre petits défauts corrigés ; tests pas encore lancés).
+**Mis à jour :** 2026-12-25 — Claude (session locale, petit jeu essayé, quatre petits défauts corrigés ; session cloud, contrôles lancés, deux défauts de plus corrigés).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Essai du petit jeu, quatre petits défauts (2026-12-25, Claude, session locale) — codé, à vérifier dans le cloud
+## Essai du petit jeu, quatre petits défauts (2026-12-25, Claude, sessions locale puis cloud) — vérifié, à relire et fusionner
 
-- Journal : `docs/journal/2026-12-25-essai-petit-jeu-corrections.md` (essai, causes, corrections).
+- Branche `fix/essai-petit-jeu`, depuis `fa4f351`. Journal : `docs/journal/2026-12-25-essai-petit-jeu-corrections.md` (essai, causes, corrections, contrôles).
 - Essai de `fa4f351` sur une copie du petit jeu : lignes, noms, export, pauses, tout marche.
 - Corrigé : singulier et pluriel dans le terminal, message « Enregistré… » de l'écran Noms, état des lignes après rechargement (un contrôle part à l'ouverture), export refusé si un fichier est noté hors du dossier du jeu.
-- Vérifié en local : fmt, typecheck, ESLint sur `src/web`, et la page corrigée dans le navigateur. **Non exécuté :** tests Rust, Clippy, Vitest.
-- **Prochaine action :** contrôles complets dans le cloud, puis relecture et fusion, sur l'accord de l'utilisateur. Ensuite, un vrai jeu (WB-10).
+- Trouvé et corrigé dans le cloud : le refus du fichier hors du dossier arrivait trop tard (« No such file ») ; un contrôle complet pouvait partir pendant un export lancé depuis la page.
+- Contrôles cloud : 1118 tests Rust avec `--features cli`, 932 sans (12 ignorés), 290 Vitest ; fmt, typecheck, lint verts. Messages du terminal essayés avec le programme compilé.
+- **Clippy échoue, comme sur `main`** (0.1.100) : `result_large_err`, `src-tauri/src/commands/project.rs:73` et `:92`. Pas corrigé (hors sujet) ; rien d'autre une fois cette règle écartée.
+  Le hook de pré-commit échoue donc aussi avec cette version.
+- **Non vérifié :** app lancée, page dans un vrai navigateur depuis la dernière correction, vrai jeu, vrai modèle, Windows.
+- **Prochaine action :** décider pour Clippy, puis relecture et fusion, sur l'accord de l'utilisateur. Ensuite, un vrai jeu (WB-10).
 
 ## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, fusionnés, à essayer
 
