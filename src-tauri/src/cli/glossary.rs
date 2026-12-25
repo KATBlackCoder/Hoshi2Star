@@ -11,6 +11,7 @@ use crate::cli::args::{GlossaryAction, GlossaryListArgs, ModelArgs, ProjectArg, 
 use crate::cli::entries::Entry;
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::progress::Meter;
+use crate::cli::web::link::Link;
 use crate::cli::{projects, server, signals, Context};
 use crate::commands::terminology::{
     scan_terminology_core, terminology_provider, translate_terminology_core,
@@ -523,9 +524,51 @@ pub async fn outdated_of(
     Ok(found)
 }
 
+/// A name corrected in the page, and the lines translated without it.
+pub struct Corrected {
+    pub entry_id: String,
+    pub source: String,
+    pub target: String,
+    /// Whether the lines without it prevent the export.
+    pub is_required: bool,
+    pub outdated: Outdated,
+}
+
+/// The names of the project that were corrected in the page since the last
+/// question about their lines. One removed since is no longer one of them.
+pub async fn corrected_in_page(
+    context: &Context,
+    link: &Link,
+    project_id: &str,
+) -> Result<Vec<Corrected>, CliError> {
+    let entries = link.renamed(project_id);
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let state = context.state().await?;
+    let project = projects::find(context, &state, project_id).await?;
+    let mut terms = all_terms(context, &state, query(&project)).await?;
+    let mut corrected = Vec::new();
+    for (entry_id, outdated) in outdated_of(context, &state, project_id, entries).await? {
+        let found = terms.iter().position(|term| term.id == entry_id);
+        let term = found.map(|place| terms.swap_remove(place));
+        match term.and_then(|term| Some((term.canonical_text, term.translation?))) {
+            Some((source, translation)) => corrected.push(Corrected {
+                entry_id,
+                source,
+                target: translation.target_text,
+                is_required: translation.enforcement == Enforcement::Required,
+                outdated,
+            }),
+            None => link.forget_renamed(project_id, &entry_id),
+        }
+    }
+    Ok(corrected)
+}
+
 /// How many different lines, one of them having several names.
-pub fn lines_to_redo(outdated: &[(String, Outdated)]) -> usize {
-    let lines = outdated.iter().flat_map(|(_, outdated)| &outdated.lines);
+pub fn lines_to_redo<'a>(outdated: impl IntoIterator<Item = &'a Outdated>) -> usize {
+    let lines = outdated.into_iter().flat_map(|outdated| &outdated.lines);
     let ids: HashSet<&str> = lines.map(|line| line.id.as_str()).collect();
     ids.len()
 }

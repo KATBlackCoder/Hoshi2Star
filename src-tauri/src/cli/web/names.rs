@@ -95,7 +95,7 @@ pub async fn terms(
         "offset": asked.offset,
         "terms": page.collect::<Vec<_>>(),
         // Of all the names corrected here, on this page or not.
-        "linesToRedo": lines_to_redo(&outdated),
+        "linesToRedo": lines_to_redo(outdated.iter().map(|(_, outdated)| outdated)),
         "contradictions": pairs,
         "contradictory": contradictory,
     })))

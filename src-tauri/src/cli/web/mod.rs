@@ -53,6 +53,7 @@ pub enum Screen {
     Lines,
     ToCorrect,
     PointedOut,
+    Names,
     Progress,
 }
 

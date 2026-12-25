@@ -23,6 +23,15 @@ struct Renamed {
     before: Option<String>,
 }
 
+/// The terminal waits, until this is dropped.
+pub struct WaitingFor<'a>(&'a Link);
+
+impl Drop for WaitingFor<'_> {
+    fn drop(&mut self) {
+        *held(&self.0.waiting) = None;
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Link {
     waiting: Mutex<Option<Waiting>>,
@@ -54,15 +63,9 @@ impl Link {
     }
 
     /// The terminal waits until the returned value is dropped.
-    pub fn wait_for(&self, project: Waiting) -> impl Drop + '_ {
-        struct End<'a>(&'a Link);
-        impl Drop for End<'_> {
-            fn drop(&mut self) {
-                *held(&self.0.waiting) = None;
-            }
-        }
+    pub fn wait_for(&self, project: Waiting) -> WaitingFor<'_> {
         *held(&self.waiting) = Some(project);
-        End(self)
+        WaitingFor(self)
     }
 
     pub fn blocked(&self) -> Option<usize> {
@@ -110,6 +113,18 @@ impl Link {
         let renamed = held(&self.renamed);
         let names = renamed.get(project_id).into_iter().flatten();
         names.map(|name| name.entry_id.clone()).collect()
+    }
+
+    /// The projects that have some.
+    pub fn renamed_projects(&self) -> Vec<String> {
+        let renamed = held(&self.renamed);
+        let mut projects: Vec<String> = renamed
+            .iter()
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(project, _)| project.clone())
+            .collect();
+        projects.sort();
+        projects
     }
 
     /// Its lines are settled, or it is no longer in service.
