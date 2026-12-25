@@ -79,7 +79,7 @@ unwolf = { version = "0.2", default-features = false }
 # Command-line tool only (feature `cli`).
 # The local server of the page (plan WB), only what it uses: no form, no
 # websocket, no HTTP/2.
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"], optional = true }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "macros", "query", "tokio"], optional = true }
 clap = { version = "4.6", features = ["derive", "string"], optional = true }
 console = { version = "0.16", optional = true }
 dialoguer = { version = "0.12", default-features = false, optional = true }

@@ -1,0 +1,661 @@
+//! The server as a browser, another site or another program would meet it:
+//! requests are written by hand, so that nothing completes their headers.
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use super::access::CONTENT_POLICY;
+use super::link::{Link, Waiting};
+use super::server::Server;
+use super::{Screen, Target};
+use crate::cli::output::{Lang, Ui};
+use crate::cli::segments::blocked;
+use crate::cli::Context;
+use crate::core::project_lock::ProjectLock;
+use crate::state::AppState;
+
+const SECRET: &str = "sk-a-secret-of-the-user";
+const GAME: &str = "/home/someone/games/rin";
+
+struct Site {
+    context: Context,
+    state: AppState,
+    link: Arc<Link>,
+    server: Server,
+    port: u16,
+    _dir: tempfile::TempDir,
+}
+
+struct Reply {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|_| panic!("{}", self.body))
+    }
+
+    fn code(&self) -> String {
+        self.json()["error"]["code"].as_str().unwrap().to_string()
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|line| {
+            let (found, value) = line.split_once(": ")?;
+            found.eq_ignore_ascii_case(name).then_some(value)
+        })
+    }
+}
+
+impl Site {
+    /// Two projects; `p` holds `lines`: identifier, source, target, status.
+    async fn with(lines: &[(&str, &str, &str, &str)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let ui = Ui::new(
+            Lang::Fr,
+            false,
+            true,
+            "hoshi2star-cli".to_string(),
+            Some(SECRET.to_string()),
+        );
+        let context = Context {
+            ui,
+            data_dir: dir.path().to_path_buf(),
+            in_menu: true,
+        };
+        let state = context.state().await.unwrap();
+        for id in ["p", "other"] {
+            sqlx::query(
+                "INSERT INTO projects (id, name, engine, game_path, source_language, \
+                                       target_language) VALUES (?, 'Rin', 'mv_mz', ?, 'ja', 'fr')",
+            )
+            .bind(id)
+            .bind(format!("{GAME}-{id}"))
+            .execute(&state.db)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
+                 VALUES ('f-' || ?1, ?1, 'Map001.json', ?2, 'map')",
+            )
+            .bind(id)
+            .bind(format!("{GAME}-{id}/data/Map001.json"))
+            .execute(&state.db)
+            .await
+            .unwrap();
+        }
+        let mut tx = state.db.begin().await.unwrap();
+        for (id, source, target, status) in lines {
+            sqlx::query(
+                "INSERT INTO segments (id, source_file_id, json_key, source_text, target_text, \
+                                       status) VALUES (?1, 'f-p', '/' || ?1, ?2, ?3, ?4)",
+            )
+            .bind(id)
+            .bind(source)
+            .bind(target)
+            .bind(status)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let link = Arc::new(Link::default());
+        let server = Server::start(&context, Arc::clone(&link)).await.unwrap();
+        let address = server.address(Target::default(), None);
+        let port = address["http://127.0.0.1:".len()..]
+            .split_once('/')
+            .unwrap()
+            .0
+            .parse()
+            .unwrap();
+        Self {
+            context,
+            state,
+            link,
+            server,
+            port,
+            _dir: dir,
+        }
+    }
+
+    /// Exactly these lines, then a body.
+    fn raw(&self, head: &[&str], body: &str) -> Reply {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        let mut request = head.join("\r\n");
+        request.push_str("\r\nConnection: close\r\n");
+        request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+        // A refusal may come before the whole body is read.
+        let _ = stream.write_all(request.as_bytes());
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        Reply {
+            status: head.split(' ').nth(1).unwrap().parse().unwrap(),
+            head: head.to_string(),
+            body: body.to_string(),
+        }
+    }
+
+    fn host(&self) -> String {
+        format!("Host: 127.0.0.1:{}", self.port)
+    }
+
+    /// What the page sends, with its key.
+    fn send(&self, key: &str, line: &str, body: Option<Value>) -> Reply {
+        let (request, host) = (format!("{line} HTTP/1.1"), self.host());
+        let key = format!("Authorization: Bearer {key}");
+        let origin = format!("Origin: http://127.0.0.1:{}", self.port);
+        let mut head = vec![request.as_str(), &host, &key, &origin];
+        if body.is_some() {
+            head.push("Content-Type: application/json");
+        }
+        let body = body.map_or_else(String::new, |body| body.to_string());
+        self.raw(&head, &body)
+    }
+
+    fn get(&self, key: &str, path: &str) -> Value {
+        let reply = self.send(key, &format!("GET /api/projects/p{path}"), None);
+        assert_eq!(reply.status, 200, "{path}: {}", reply.body);
+        reply.json()
+    }
+
+    fn enter(&self, target: Target) -> Value {
+        let address = self.server.address(target, None);
+        let (_, ticket) = address.split_once("/#").unwrap();
+        let reply = self.send("", "POST /api/session", Some(json!({ "ticket": ticket })));
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.json()
+    }
+
+    fn key(&self) -> String {
+        self.enter(Target::default())["key"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn correct(&self, key: &str, id: &str, expected: &str, target: &str) -> Reply {
+        self.send(
+            key,
+            &format!("PUT /api/projects/p/segments/{id}"),
+            Some(json!({ "target": target, "expected": expected })),
+        )
+    }
+
+    async fn target(&self, id: &str) -> String {
+        sqlx::query_scalar("SELECT target_text FROM segments WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.state.db)
+            .await
+            .unwrap()
+    }
+
+    async fn memory(&self) -> Vec<String> {
+        sqlx::query_scalar("SELECT target_text FROM tm_entries")
+            .fetch_all(&self.state.db)
+            .await
+            .unwrap()
+    }
+}
+
+const LINES: [(&str, &str, &str, &str); 4] = [
+    ("s1", "剣", "Epee", "translated"),
+    ("s2", "\\C[1]犬", "Chien", "translated"),
+    ("s3", "猫", "", "untranslated"),
+    ("s4", "鳥", "Oiseau", "translated"),
+];
+
+/// Every route, with what it takes.
+fn routes() -> Vec<(&'static str, Option<Value>)> {
+    vec![
+        ("GET /api/projects", None),
+        ("GET /api/projects/p/status", None),
+        ("GET /api/projects/p/segments", None),
+        ("GET /api/projects/p/check?filter=toCorrect", None),
+        ("GET /api/projects/p/check?filter=pointedOut", None),
+        ("GET /api/projects/p/segments/s1/context", None),
+        (
+            "PUT /api/projects/p/position",
+            Some(json!({ "segmentId": "s1" })),
+        ),
+        (
+            "PUT /api/projects/p/segments/s1",
+            Some(json!({ "target": "Épée", "expected": "Epee" })),
+        ),
+        ("POST /api/projects/p/segments/s1/undo", None),
+    ]
+}
+
+#[tokio::test]
+async fn nothing_is_answered_without_the_key() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    for (route, body) in routes() {
+        for wrong in ["", "x", &key[1..]] {
+            let reply = site.send(wrong, route, body.clone());
+            assert_eq!(
+                (reply.status, reply.code().as_str()),
+                (401, "session_required")
+            );
+        }
+        // Not in the address, nor in a cookie.
+        let line = format!("{route} HTTP/1.1");
+        let cookie = format!("Cookie: key={key}; Authorization=Bearer {key}");
+        let reply = site.raw(&[&line, &site.host(), &cookie], "");
+        assert_eq!(reply.status, 401, "{route}");
+    }
+    for unknown in ["GET /api/nothing", "DELETE /api/projects/p", "GET /api"] {
+        assert_ne!(site.send("", unknown, None).status, 200, "{unknown}");
+    }
+    assert_eq!(site.target("s1").await, "Epee");
+    // The same requests with the key, in the order of the list.
+    for (route, body) in routes() {
+        let reply = site.send(&key, route, body);
+        assert_eq!(reply.status, 200, "{route}: {}", reply.body);
+    }
+}
+
+#[tokio::test]
+async fn another_site_or_another_name_is_refused_even_with_the_key() {
+    let site = Site::with(&LINES).await;
+    let key = format!("Authorization: Bearer {}", site.key());
+    let (port, host) = (site.port, site.host());
+    for (route, _) in routes().into_iter().chain([("GET /", None)]) {
+        let line = format!("{route} HTTP/1.1");
+        for wrong in [
+            format!("Host: localhost:{port}"),
+            format!("Host: attacker.example:{port}"),
+            "Host: 127.0.0.1".to_string(),
+        ] {
+            let reply = site.raw(&[&line, &wrong, &key], "");
+            assert_eq!((reply.status, reply.code().as_str()), (403, "wrong_host"));
+        }
+        for wrong in ["https://attacker.example", "http://localhost:1420", "null"] {
+            let origin = format!("Origin: {wrong}");
+            let reply = site.raw(&[&line, &host, &key, &origin], "");
+            assert_eq!((reply.status, reply.code().as_str()), (403, "wrong_origin"));
+        }
+    }
+    assert_eq!(site.target("s1").await, "Epee");
+}
+
+#[tokio::test]
+async fn no_other_site_is_allowed_to_read() {
+    let site = Site::with(&LINES).await;
+    let origin = "Origin: https://attacker.example";
+    let asked = "Access-Control-Request-Method: PUT";
+    let replies = [
+        site.raw(
+            &[
+                "OPTIONS /api/projects HTTP/1.1",
+                &site.host(),
+                origin,
+                asked,
+            ],
+            "",
+        ),
+        site.raw(&["OPTIONS /api/projects HTTP/1.1", &site.host(), asked], ""),
+        site.send(&site.key(), "GET /api/projects", None),
+    ];
+    for reply in replies {
+        assert!(!reply.head.to_lowercase().contains("access-control-"));
+    }
+}
+
+#[tokio::test]
+async fn every_answer_has_the_policy_of_the_page() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    let wrong_host = site.raw(&["GET / HTTP/1.1", "Host: attacker.example"], "");
+    let replies = [
+        ("page", site.send("", "GET /", None)),
+        ("no file", site.send("", "GET /nothing.js", None)),
+        ("no key", site.send("", "GET /api/projects", None)),
+        ("answer", site.send(&key, "GET /api/projects", None)),
+        ("wrong host", wrong_host),
+    ];
+    for (name, reply) in replies {
+        assert_eq!(
+            reply.header("content-security-policy"),
+            Some(CONTENT_POLICY),
+            "{name}"
+        );
+        assert_eq!(reply.header("x-frame-options"), Some("DENY"), "{name}");
+        assert_eq!(reply.header("x-content-type-options"), Some("nosniff"));
+        assert_eq!(reply.header("referrer-policy"), Some("no-referrer"));
+        assert_eq!(reply.header("cache-control"), Some("no-store"), "{name}");
+        assert_eq!(reply.header("set-cookie"), None, "{name}");
+    }
+    assert!(!CONTENT_POLICY.contains("unsafe"));
+    assert!(!CONTENT_POLICY.contains('*'));
+}
+
+#[tokio::test]
+async fn a_ticket_opens_the_page_once() {
+    let site = Site::with(&LINES).await;
+    assert!(!site.server.was_opened());
+    let target = Target {
+        project_id: Some("p".to_string()),
+        screen: Screen::ToCorrect,
+    };
+    let address = site.server.address(target, None);
+    let (_, ticket) = address.split_once("/#").unwrap();
+    // The page itself gives nothing, and does not use the ticket.
+    assert_eq!(site.send("", "GET /", None).status, 200);
+    let enter = || site.send("", "POST /api/session", Some(json!({ "ticket": ticket })));
+    let entered = enter().json();
+    assert_eq!(
+        entered["target"],
+        json!({ "projectId": "p", "screen": "toCorrect" })
+    );
+    assert_eq!(entered["language"], "fr");
+    assert_eq!(entered["theme"], "dark");
+    assert!(site.server.was_opened());
+    let again = enter();
+    assert_eq!(
+        (again.status, again.code().as_str()),
+        (401, "ticket_refused")
+    );
+    // Nor without the type that a form of another site cannot send.
+    let body = json!({ "ticket": "x" }).to_string();
+    let reply = site.raw(&["POST /api/session HTTP/1.1", &site.host()], &body);
+    assert_eq!(reply.status, 415);
+}
+
+#[tokio::test]
+async fn neither_the_api_key_nor_a_folder_is_given() {
+    let site = Site::with(&LINES).await;
+    std::fs::write(
+        site.context.data_dir.join("settings.json"),
+        json!({ "ollamaUrl": "http://user:password@server.example/v1" }).to_string(),
+    )
+    .unwrap();
+    let entered = site.enter(Target::default());
+    let key = entered["key"].as_str().unwrap().to_string();
+    let mut seen = entered.to_string();
+    for (route, body) in routes() {
+        seen.push_str(&site.send(&key, route, body).body);
+    }
+    // Two games of one title are told apart by the name of their folder only.
+    for hidden in [SECRET, "server.example", GAME, "/data/"] {
+        assert!(!seen.contains(hidden), "{hidden}");
+    }
+    assert!(seen.contains("rin-p") && seen.contains("rin-other"));
+    let site_error = "refused with sk-a-secret-of-the-user in it";
+    assert!(!site.context.ui.masked(site_error).contains(SECRET));
+}
+
+#[tokio::test]
+async fn what_is_asked_and_given_is_limited() {
+    let ids: Vec<String> = (0..250).map(|number| format!("n{number:03}")).collect();
+    let lines: Vec<_> = ids
+        .iter()
+        .map(|id| (id.as_str(), "猫", "", "untranslated"))
+        .collect();
+    let site = Site::with(&lines).await;
+    let key = site.key();
+    for path in [
+        "/segments",
+        "/segments?limit=100000",
+        "/check?filter=toCorrect&limit=100000",
+    ] {
+        let found = site.get(&key, path);
+        assert_eq!(found["total"], 250, "{path}");
+        assert_eq!(found["lines"].as_array().unwrap().len(), 100, "{path}");
+    }
+    let last = site.get(&key, "/check?filter=toCorrect&known=1&offset=200");
+    assert_eq!(last["number"], 1, "the same check");
+    assert_eq!(last["lines"].as_array().unwrap().len(), 50);
+    assert_eq!(last["lines"][49]["id"], "n249");
+    // A check that is no longer the last one is made again.
+    let same = site.get(&key, "/check?filter=toCorrect&known=9&offset=249");
+    assert_eq!(
+        (&same["number"], &same["lines"][0]["id"]),
+        (&json!(2), &json!("n249"))
+    );
+
+    let reply = site.correct(&key, "n000", "", &"a".repeat(300 * 1024));
+    assert_eq!(
+        (reply.status, reply.code().as_str()),
+        (413, "request_too_large")
+    );
+    assert_eq!(site.target("n000").await, "");
+    for wrong in [
+        "GET /api/projects/p/segments?offset=-1",
+        "GET /api/projects/p/segments?path=/etc/passwd",
+        "GET /api/projects/p/check",
+    ] {
+        assert_eq!(
+            site.send(&key, wrong, None).code(),
+            "invalid_input",
+            "{wrong}"
+        );
+    }
+    // The text that was shown is not an option.
+    let line = "PUT /api/projects/p/segments/n000";
+    let reply = site.send(&key, line, Some(json!({ "target": "Chat" })));
+    assert_eq!(
+        (reply.status, reply.code().as_str()),
+        (422, "invalid_input")
+    );
+}
+
+#[tokio::test]
+async fn texts_are_given_as_they_are_and_only_as_json() {
+    let hostile = "<img src=x onerror=alert(1)></script>";
+    let site = Site::with(&[("s1", hostile, hostile, "translated")]).await;
+    let key = site.key();
+    let reply = site.send(&key, "GET /api/projects/p/segments", None);
+    assert_eq!(reply.header("content-type"), Some("application/json"));
+    assert_eq!(reply.json()["lines"][0]["source"], hostile);
+    // Not even in an error, where a name comes from the address.
+    let reply = site.send(&key, "GET /api/projects/%3Cscript%3E/status", None);
+    assert_eq!(
+        (reply.status, reply.code().as_str()),
+        (404, "project_not_found")
+    );
+    assert!(!reply.body.contains("script"));
+}
+
+#[tokio::test]
+async fn only_the_exact_project_and_its_lines_are_reached() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    let wrong = [
+        ("GET /api/projects/oth/status", "project_not_found"),
+        ("GET /api/projects/Rin/status", "project_not_found"),
+        (
+            "GET /api/projects/other/segments/s1/context",
+            "unknown_segment",
+        ),
+        ("GET /api/nothing", "unknown_route"),
+    ];
+    for (route, code) in wrong {
+        let reply = site.send(&key, route, None);
+        assert_eq!(
+            (reply.status, reply.code().as_str()),
+            (404, code),
+            "{route}"
+        );
+    }
+    let reply = site.send(
+        &key,
+        "PUT /api/projects/other/segments/s1",
+        Some(json!({ "target": "Épée", "expected": "Epee" })),
+    );
+    assert_eq!(
+        (reply.status, reply.code().as_str()),
+        (404, "unknown_segment")
+    );
+    let reply = site.send(
+        &key,
+        "PUT /api/projects/other/position",
+        Some(json!({ "segmentId": "s1" })),
+    );
+    assert_eq!(reply.code(), "unknown_segment");
+    assert_eq!(site.target("s1").await, "Epee");
+}
+
+#[tokio::test]
+async fn a_correction_is_written_refused_over_another_text_and_undone() {
+    let site = Site::with(&LINES).await;
+    let (mine, other) = (site.key(), site.key());
+    let counting = site.link.counting();
+    site.link.counted(counting, 2);
+
+    let reply = site.correct(&mine, "s1", "Epee", "Épée");
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    let line = &reply.json()["line"];
+    assert_eq!(
+        (&line["target"], &line["verdict"]["kind"]),
+        (&json!("Épée"), &json!("ok"))
+    );
+    assert_eq!(site.link.blocked(), None, "the menu counts again");
+    assert_eq!(site.memory().await, ["Épée"]);
+
+    // Another tab still shows the previous text.
+    let reply = site.correct(&other, "s1", "Epee", "Lame");
+    assert_eq!(
+        (reply.status, reply.code().as_str()),
+        (409, "segment_changed")
+    );
+    assert_eq!(reply.json()["error"]["details"]["target"], "Épée");
+    assert_eq!(site.target("s1").await, "Épée");
+
+    // It cannot undo what it did not write.
+    let undo = "POST /api/projects/p/segments/s1/undo";
+    assert_eq!(site.send(&other, undo, None).code(), "nothing_to_undo");
+    let elsewhere = "POST /api/projects/p/segments/s4/undo";
+    assert_eq!(site.send(&mine, elsewhere, None).code(), "nothing_to_undo");
+    let undone = site.send(&mine, undo, None);
+    assert_eq!(undone.status, 200, "{}", undone.body);
+    assert_eq!(undone.json()["line"]["target"], "Epee");
+    assert!(site.memory().await.is_empty());
+    assert_eq!(site.send(&mine, undo, None).code(), "nothing_to_undo");
+
+    // A line written again since stays as it is.
+    site.correct(&mine, "s1", "Epee", "Épée");
+    site.correct(&other, "s1", "Épée", "Lame");
+    let reply = site.send(&mine, undo, None);
+    assert_eq!(
+        (reply.status, reply.code().as_str()),
+        (409, "segment_changed")
+    );
+    assert_eq!(site.target("s1").await, "Lame");
+}
+
+#[tokio::test]
+async fn the_page_and_the_terminal_count_the_same_lines() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    let check = site.get(&key, "/check?filter=toCorrect");
+    let menu = blocked(&site.context, "p").await.unwrap();
+    assert_eq!(check["toCorrect"], menu.total);
+    let ids = |lines: &Value| -> Vec<String> {
+        let lines = lines["lines"].as_array().unwrap().iter();
+        lines
+            .map(|line| line["id"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let shown: Vec<String> = menu.lines.iter().map(|line| line.id.clone()).collect();
+    assert_eq!(ids(&check), shown);
+    assert_eq!(ids(&check), ["s2", "s3"]);
+    // With the same words.
+    for (line, blocked) in check["lines"].as_array().unwrap().iter().zip(&menu.lines) {
+        let reasons = json!(blocked.reasons(Lang::Fr));
+        assert_eq!(
+            line["verdict"],
+            json!({ "kind": "toCorrect", "reasons": reasons })
+        );
+    }
+    // The verdict of a line alone is the one of the control.
+    let reply = site.correct(&key, "s2", "Chien", "\\C[1]Chien");
+    assert_eq!(reply.json()["line"]["verdict"]["kind"], "ok");
+    let reply = site.correct(&key, "s3", "", "Chat");
+    assert_eq!(reply.json()["line"]["verdict"]["kind"], "ok");
+    assert_eq!(site.get(&key, "/check?filter=toCorrect")["toCorrect"], 0);
+    assert_eq!(blocked(&site.context, "p").await.unwrap().total, 0);
+    let reply = site.correct(&key, "s4", "Oiseau", "");
+    assert_eq!(reply.json()["line"]["verdict"]["kind"], "toCorrect");
+    assert_eq!(blocked(&site.context, "p").await.unwrap().total, 1);
+}
+
+#[tokio::test]
+async fn more_than_the_lines_of_the_menu_are_counted_once() {
+    let ids: Vec<String> = (0..600).map(|number| format!("n{number:03}")).collect();
+    // The last ones hold a text all the same, with an error.
+    let lines: Vec<_> = ids
+        .iter()
+        .enumerate()
+        .map(|(number, id)| match number {
+            0..=589 => (id.as_str(), "猫", "", "untranslated"),
+            _ => (id.as_str(), "\\C[1]猫", "Chat", "untranslated"),
+        })
+        .collect();
+    let site = Site::with(&lines).await;
+    let menu = blocked(&site.context, "p").await.unwrap();
+    assert_eq!(menu.total, 600);
+    let check = site.get(&site.key(), "/check?filter=toCorrect");
+    assert_eq!(check["toCorrect"], 600);
+}
+
+#[tokio::test]
+async fn a_run_keeps_the_lines_it_is_going_to_translate() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    assert_eq!(site.get(&key, "/status")["busy"], false);
+    let run = ProjectLock::acquire(&site.state.data_dir, "p")
+        .await
+        .unwrap();
+    assert_eq!(site.get(&key, "/status")["busy"], true);
+    let reply = site.correct(&key, "s3", "", "Chat");
+    assert_eq!(
+        (reply.status, reply.code().as_str()),
+        (409, "segment_pending_in_run")
+    );
+    assert_eq!(site.correct(&key, "s1", "Epee", "Épée").status, 200);
+    drop(run);
+    assert_eq!(site.correct(&key, "s3", "", "Chat").status, 200);
+}
+
+#[tokio::test]
+async fn the_status_names_the_waiting_game_and_the_last_line_read() {
+    let site = Site::with(&LINES).await;
+    let key = site.key();
+    let status = site.get(&key, "/status");
+    assert!(status["waiting"].is_null() && status["position"].is_null());
+    assert_eq!(status["stats"]["totalSegments"], 4);
+    let waiting = site.link.wait_for(Waiting {
+        project_id: "other".to_string(),
+        title: "Autre".to_string(),
+    });
+    let body = json!({ "segmentId": "s3" });
+    let reply = site.send(&key, "PUT /api/projects/p/position", Some(body));
+    assert_eq!(reply.status, 200);
+    let status = site.get(&key, "/status");
+    assert_eq!(status["waiting"]["projectId"], "other");
+    assert_eq!(
+        status["position"],
+        json!({ "segmentId": "s3", "offset": 2 })
+    );
+    drop(waiting);
+    assert!(site.get(&key, "/status")["waiting"].is_null());
+}
+
+#[tokio::test]
+async fn the_server_stops_with_its_owner() {
+    let site = Site::with(&LINES).await;
+    // A tab keeps its connection.
+    let open = TcpStream::connect(("127.0.0.1", site.port)).unwrap();
+    let (port, start) = (site.port, std::time::Instant::now());
+    drop(site);
+    assert!(start.elapsed().as_secs() < 6, "{:?}", start.elapsed());
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+    drop(open);
+}

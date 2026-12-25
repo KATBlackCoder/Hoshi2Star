@@ -51,6 +51,41 @@ pub fn project_title(project: &Project) -> String {
 
 /// Whether the game folder is no longer there. A disk that is not mounted
 /// looks the same.
+/// The titles of a list of projects. Several with the same one also show their
+/// folder (WB-D14), with as many parents as it takes to tell them apart.
+pub fn titles(projects: &[Project]) -> Vec<String> {
+    let titles: Vec<String> = projects.iter().map(project_title).collect();
+    let folder = |project: &Project, depth: usize| -> String {
+        let parts: Vec<_> = Path::new(&project.game_path).components().collect();
+        let end = &parts[parts.len().saturating_sub(depth)..];
+        let end: std::path::PathBuf = end.iter().collect();
+        end.display().to_string()
+    };
+    projects
+        .iter()
+        .zip(&titles)
+        .map(|(project, title)| {
+            let same: Vec<&Project> = projects
+                .iter()
+                .zip(&titles)
+                .filter(|(other, name)| *name == title && other.id != project.id)
+                .map(|(other, _)| other)
+                .collect();
+            if same.is_empty() {
+                return title.clone();
+            }
+            let longest = Path::new(&project.game_path).components().count().max(1);
+            let depth = (1..longest)
+                .find(|depth| {
+                    let mine = folder(project, *depth);
+                    same.iter().all(|other| folder(other, *depth) != mine)
+                })
+                .unwrap_or(longest);
+            format!("{title} · {}", folder(project, depth))
+        })
+        .collect()
+}
+
 pub fn is_missing(project: &Project) -> bool {
     !Path::new(&project.game_path).is_dir()
 }
@@ -504,4 +539,43 @@ async fn unpack(context: &Context, state: &AppState, path: &str) -> Result<Value
         }
     })?;
     Ok(json!(report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: &str, name: &str, path: &str) -> Project {
+        let text = str::to_string;
+        Project {
+            id: text(id),
+            name: text(name),
+            engine: text("mv_mz"),
+            game_path: text(path),
+            source_lang: text("ja"),
+            target_lang: text("fr"),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn projects_with_the_same_title_show_their_folder() {
+        let titles = titles(&[
+            project("a", "Rin", "/jeux/petit-jeu"),
+            project("b", "Rin", "/jeux/petit-jeu-2"),
+            project("c", "Autre", "/jeux/petit-jeu"),
+            project("d", "Web", "/un/www"),
+            project("e", "Web", "/deux/www"),
+        ]);
+        let ends = |index: usize, end: &str| {
+            let title: &str = &titles[index];
+            assert!(title.ends_with(end), "{title}");
+        };
+        ends(0, "ja → fr · petit-jeu");
+        ends(1, "ja → fr · petit-jeu-2");
+        ends(2, "ja → fr");
+        ends(3, "ja → fr · un/www");
+        ends(4, "ja → fr · deux/www");
+    }
 }

@@ -13,7 +13,8 @@
 //! - `reasons`: the errors of the control in plain words, for the menu;
 //! - `entries`: the entries of the menu of a game, as the messages name them;
 //! - `guided`: the commands of a whole game, one after the other, for the menu;
-//! - `signals`: Ctrl+C and the end of the terminal.
+//! - `signals`: Ctrl+C and the end of the terminal;
+//! - `web`: the page to read and correct the lines, and its local server.
 
 mod args;
 mod entries;
@@ -32,7 +33,7 @@ mod run;
 mod segments;
 mod server;
 mod signals;
-#[allow(dead_code)] // Served from the next step of the plan.
+#[allow(dead_code)] // Opened by the menu from the next commit.
 mod web;
 
 use std::ffi::OsString;
@@ -54,6 +55,7 @@ const APP_IDENTIFIER: &str = "com.blackat.hoshi2star";
 const API_KEY_VARIABLE: &str = "HOSHI2STAR_API_KEY";
 
 /// What every command needs.
+#[derive(Clone)]
 struct Context {
     ui: Ui,
     data_dir: PathBuf,
