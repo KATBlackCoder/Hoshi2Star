@@ -1,7 +1,7 @@
 # Plan WB — Lire et corriger dans le navigateur, servi par `hoshi2star-cli`
 
 **Date :** 2026-12-25 — Claude (session locale)
-**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 codé et à relire, lot 2 pas commencé.
+**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) lancé, lot 2 pas commencé.
 **Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
@@ -75,6 +75,10 @@ La page s'ouvre aussi à tout moment depuis le menu, pour relire.
 - **WB-D15. Rangement ciblé, pas de refactorisation générale.** Vérifié à `ffdc7e5` : `core/`, `llm/`, `engines/` et `db/` n'appellent ni `commands/`, ni
   `cli/`, ni Tauri ; cette séparation est bonne. Mais les actions partagées sont dans `commands/`, le dossier de l'app. On déplace seulement celles
   dont la page a besoin. Ouvrir, traduire et exporter y restent, comme `llm/pipeline.rs` et les moteurs : ils marchent, et la page ne les appelle pas.
+- **WB-D16. Les lignes sont dans un tableau.** Demande de l'utilisateur après son premier essai (2026-12-25) : sur 10 000 lignes, une suite de blocs est difficile à
+  gérer ; un tableau permet de choisir combien de lignes afficher. Maquette montrée, puis acceptée. Colonnes : numéro, fichier, texte du jeu, traduction, état.
+  25, 50, 100 ou 200 lignes par page, un numéro de page à taper, un fichier à la fois. Jamais toutes les lignes d'un coup : la page deviendrait lente.
+  Seule la présentation change : correction, refus, annulation et contrôle restent ceux du lot 1.
 
 ## Sécurité
 
@@ -216,12 +220,25 @@ Fait et fusionné le 2026-12-25 (PR #52) : `docs/journal/2026-12-25-wb-lot-0-ran
 
 Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à part des écrans.
 
+**Lot 1b — Un tableau pour les lignes (une PR)**
+- [ ] **WB-11.** Tableau à la place des blocs, sur l'écran Lignes (WB-D16).
+  - **Rangées serrées**, titres de colonnes toujours visibles, vrai `<table>`. Numéro : la place de la ligne dans le jeu, la même quel que soit le filtre.
+    Le personnage reste visible. Traduction modifiable dans la case ; Entrée enregistre et va à la case du dessous. Dernière rangée : la page suivante, une
+    fois la ligne enregistrée. Raison d'une erreur, conflit, refus et « Lignes autour » s'ouvrent sous la rangée. Fenêtre étroite : utilisable sans défilement de côté.
+  - **Lignes par page :** 25, 50 (au départ), 100, 200. Choix gardé par le programme dans le dossier de données, comme la position, car le port change à
+    chaque lancement. Changer ce nombre garde la même ligne à l'écran. Le serveur garde une limite, portée à 200.
+  - **Pages :** « Page N sur M », numéro à taper, précédente, suivante. Un numéro trop grand mène à la dernière page.
+  - **Un fichier à la fois :** liste des fichiers du jeu avec leur nombre de lignes, combinable avec les quatre filtres et la recherche. Le nombre
+    de « À corriger » reste celui de tout le jeu (WB-D13), et la page dit quand la liste n'en montre qu'une partie.
+  - **Saisies non enregistrées** gardées quand on change de page, de fichier ou de nombre de lignes.
+  - Mesurer sur environ 20 000 lignes avec 200 lignes affichées : ouverture d'une page, saisie, relecture toutes les 2 s.
+
 **Lot 2 — Noms (une PR)**
 - [ ] **WB-9.** Écran Noms : corriger, ajouter, retirer, contradictions en haut. Entrée « Relire dans le navigateur », attente et proposition de
   retraduire au retour. Documentation complétée.
 
 **Essai par l'utilisateur**
-- [ ] **WB-10.** Après les lots 1 et 2, sur le petit jeu, puis sur un vrai jeu : corriger dans la page jusqu'au zip. Noter chaque retour à l'app et sa raison. C'est ce qui décidera de la
+- [ ] **WB-10.** Après chaque lot, sur le petit jeu, puis sur un vrai jeu : corriger dans la page jusqu'au zip. Noter chaque retour à l'app et sa raison. C'est ce qui décidera de la
   suite pour l'app (WB-D7).
 
 ## Vérifications

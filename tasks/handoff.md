@@ -1,19 +1,23 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB lot 1, à relire).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #53, plan WB lot 1, relue et fusionnée).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, à relire
+## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, fusionné, essayé ; lot 1b lancé
 
-- Branche `claude/relaxed-bohr-io4l63`, depuis `a1e3df2`. Pas de PR. Journal : `docs/journal/2026-12-25-wb-lot-1-page.md` (commits, écarts, mesures).
+- Branche `claude/relaxed-bohr-io4l63`, depuis `a1e3df2`. Journal : `docs/journal/2026-12-25-wb-lot-1-page.md` (commits, écarts, mesures).
 - Fait : WB-1 à WB-8. Page Lignes et Avancement (`src/web/`), serveur local (`cli/web/`), menu et commande `web`, `pnpm cli:build`.
-- À relire en priorité : `cli/web/access.rs` (sécurité), `core/segments.rs` et `core/tm.rs` (écriture, annulation), `src/web/useCorrections.ts`.
+- PR #53 relue (sécurité, écriture, annulation, page, fabrication : rien de bloquant) et fusionnée le 2026-12-25 (`17aba46`, commit relu `b705bfc`). Tests non relancés en local.
 - Contrôles cloud verts : 1087 tests Rust avec `--features cli`, 926 sans (12 ignorés), 260 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
 - Essayé dans Chromium jusqu'au zip, et pendant une traduction simulée. **Non vérifié :** vrai modèle, vrai jeu, Wolf, Firefox, Windows, app lancée.
-- **Défaut trouvé, antérieur :** au-delà d'environ 32 000 lignes, `qa`, l'export et « À corriger » échouent. À corriger à part (`tasks/todo.md`, « À planifier »).
-- **Prochaine action :** relecture et PR par la session locale ; l'utilisateur recompile avec `pnpm cli:build` quand il le décide, puis essaie. Lot 2 (Noms) ensuite, pas commencé.
+- **Défaut trouvé, antérieur :** au-delà d'environ 32 000 lignes, `qa`, l'export et « À corriger » échouent. À corriger à part (`tasks/todo.md`, « À planifier ») : tâche proposée
+  par la session cloud, à démarrer par l'utilisateur depuis `main` à jour.
+- **Essai de l'utilisateur (2026-12-25, petit jeu, `gemma4:e4b`) :** `pnpm cli:build` en 1 min 14 ; 34/34 lignes, 0 erreur, zip écrit ; page ouverte, position gardée. Une ligne
+  réécrite puis revenue à son texte, sans entrée de mémoire : compatible avec une correction annulée. Non essayé : corriger puis exporter, vrai jeu.
+- **Son retour :** « le web passe mais je le pensai comme un tableau », pour gérer plus de 10 000 lignes. Maquette acceptée : WB-D16 et WB-11.
+- **Prochaine action :** lot 1b (tableau) lancé dans la session cloud le 2026-12-25 ; à relire, puis PR. Lot 2 (Noms) ensuite, sur son accord : il reprendra le tableau.
 
 ## Rangement avant la page (2026-12-25, Claude, session cloud) — plan WB, lot 0, fusionné
 
