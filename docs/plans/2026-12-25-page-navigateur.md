@@ -1,7 +1,7 @@
 # Plan WB — Lire et corriger dans le navigateur, servi par `hoshi2star-cli`
 
 **Date :** 2026-12-25 — Claude (session locale)
-**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) et lot 2 pas commencés.
+**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) codé, à relire, lot 2 pas commencé.
 **Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
@@ -242,7 +242,7 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
   - Mesurer sur environ 20 000 lignes avec 200 lignes affichées : ouverture d'une page, saisie, relecture toutes les 2 s.
 
 **Lot 1c — Exporter depuis la page (une petite PR)**
-- [ ] **WB-12.** Bouton « Exporter le jeu » (WB-D17), nommé par `cli/entries.rs`.
+- [x] **WB-12.** Bouton « Exporter le jeu » (WB-D17), nommé par `cli/entries.rs`.
   - **Où :** sur l'écran Avancement, et en bas de l'écran Lignes quand il ne reste rien à corriger, à côté de « l'export est possible ».
   - **Avant :** s'il y a des saisies non enregistrées sur ce jeu, la page dit combien et qu'elles ne seront pas dans le zip ; l'utilisateur choisit d'exporter ou de revenir.
   - **Pendant :** « Export en cours ». Un seul export à la fois, même avec deux clics ou deux onglets. Une correction refusée à ce moment garde sa saisie. Les autres écrans ne disent
@@ -255,8 +255,9 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
     Écrire à côté puis renommer, comme `utils/atomic.rs`. Sert aussi à l'app et au terminal ; contenu du zip inchangé.
   - **« Tout faire » qui attend :** après un export depuis la page, Entrée dans le terminal reprend normalement et dit que le contenu est identique.
   - Les phrases qui envoient au terminal pour le zip (Avancement, bas de l'écran Lignes) proposent aussi la page. ADR-012, `docs/cli.md`, `docs/architecture.md` à jour.
-- [ ] **WB-13.** Numéro de page quand une recherche ne trouve rien : Entrée demande une position négative, refusée par le programme (`src/web/LinesScreen.tsx`, `go` du `Pager`).
-  Trouvé à la lecture : le reproduire par un test, puis corriger.
+- [x] **WB-13.** Numéro de page quand une recherche ne trouve rien : Entrée demande une position négative, refusée par le programme (`src/web/LinesScreen.tsx`, `go` du `Pager`).
+  Trouvé à la lecture, reproduit par un test, corrigé (`src/web/rows.ts`).
+  - Fait le 2026-12-25 : `docs/journal/2026-12-25-wb-lot-1c-export.md` (écarts, essais). Une différence : aucune correction n'est enregistrée depuis la page pendant son export.
 
 **Lot 2 — Noms (une PR)**
 - [ ] **WB-9.** Écran Noms : corriger, ajouter, retirer, contradictions en haut. Entrée « Relire dans le navigateur », attente et proposition de

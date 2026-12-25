@@ -1,9 +1,19 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, PR #54, plan WB lot 1b, relue et fusionnée).
+**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB lot 1c codé, à relire).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
+
+## Exporter depuis la page (2026-12-25, Claude, session cloud) — plan WB, lot 1c, codé, à relire
+
+- Branche `claude/relaxed-bohr-io4l63`, depuis `f859c69`. Journal : `docs/journal/2026-12-25-wb-lot-1c-export.md` (commits, écarts, essais).
+- Fait : WB-12 (bouton « Exporter le jeu », même fonction et mêmes refus que le terminal, va au bout sans l'onglet, attendu à l'arrêt) et WB-13 (numéro de page).
+- **Visible dans l'app :** le zip est remplacé d'un seul coup (`commands/export.rs::write_zip`), contenu inchangé.
+- Contrôles cloud verts : 1095 tests Rust avec `--features cli`, 927 sans (12 ignorés), 273 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Essayé dans Chromium jusqu'au zip.
+- **Non vérifié :** vrai jeu, Wolf, Firefox, Windows, app lancée.
+- Risque antérieur noté, pas corrigé : ligne corrigée pendant un export lancé ailleurs (`tasks/todo.md`, « À planifier »).
+- **Prochaine action :** relire, puis PR et fusion sur l'accord de l'utilisateur ; ensuite son essai (WB-10) et le lot 2 (Noms), sur son accord.
 
 ## Les lignes dans un tableau (2026-12-25, Claude, session cloud) — plan WB, lot 1b, fusionné, essayé
 
@@ -12,13 +22,13 @@
 - Écriture, conflit, annulation, sécurité, nombre « À corriger » et export : inchangés. Aucune dépendance ajoutée.
 - PR #54 relue et fusionnée le 2026-12-25 (`887f2a8`, commit relu `cfd26f6`). Corrigé avant la fusion (`c49eff5`) : des lignes étaient sautées à la page suivante quand la liste avait raccourci. Tests non relancés en local.
 - **Défaut mineur restant**, trouvé à la lecture, pas reproduit : recherche sans résultat, puis Entrée dans le numéro de page : position négative, donc une erreur au lieu de la liste vide
-  (`src/web/LinesScreen.tsx`, `go` du `Pager`, quand `total` vaut 0). À corriger au lot 1c (WB-13), avec un test.
+  (`src/web/LinesScreen.tsx`, `go` du `Pager`, quand `total` vaut 0). Corrigé au lot 1c (WB-13).
 - Contrôles cloud verts : 1091 tests Rust avec `--features cli`, 926 sans (12 ignorés), 267 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
 - **Non vérifié :** vrai jeu, page pendant une vraie traduction, Firefox, Windows, app lancée.
 - **Essai de l'utilisateur (2026-12-25, petit jeu) :** tableau validé (« Oui, c'est bon »). `pnpm cli:build` en 1 min 02 ; 25 lignes par page gardées ; une ligne corrigée dans la page, puis
   exportée depuis le menu : la correction est dans le zip. Non essayé : vrai jeu.
 - **Sa demande :** exporter aussi depuis la page, comme dans le terminal. Ajouté au plan : WB-D17, lot 1c (WB-12, WB-13).
-- **Prochaine action :** lot 1c dans le cloud, sur son accord. Ensuite le lot 2 (Noms) : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
+- **Suite :** lot 1c (section précédente). Pour le lot 2 (Noms) : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
 
 ## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, fusionné, essayé
 

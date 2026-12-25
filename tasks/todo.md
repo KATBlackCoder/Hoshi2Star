@@ -4,7 +4,7 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 
 | Quoi | État |
 |---|---|
-| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) puis lot 2 (Noms) non démarrés ; remplace CL-11 et CL-12 |
+| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) ; lot 1b (tableau, WB-11) fusionné (PR #54) et essayé ; lot 1c (exporter depuis la page, WB-12, et numéro de page, WB-13) codé, à relire ; lot 2 (Noms) non démarré ; remplace CL-11 et CL-12 |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |
@@ -438,6 +438,9 @@ Ce qui n'est pas fini dans les plans déplacés vers `tasks/archive/`. Le détai
 - [ ] **Contrôle impossible au-delà d'environ 32 000 lignes** (trouvé le 2026-12-25, antérieur au plan WB) : `core/terminology/resolver.rs` (l. 137, 213, 258) passe
       un paramètre SQL par ligne ; SQLite en accepte 32 766. `qa`, l'export et « À corriger » échouent avec `too many SQL variables`. Correction : `json_each`, comme
       `core/segments.rs`, avec un test au-delà de la limite. Vérifier les autres listes `IN (…)` (`core/tm.rs`, `core/terminology/renamed.rs`, `commands/translate.rs`).
+- [ ] **Ligne corrigée pendant un export lancé ailleurs** (trouvé à la lecture le 2026-12-25, pas reproduit, antérieur au plan WB) : `core/segments.rs::update_segments_core` accepte une
+      ligne déjà traduite quand le projet est occupé. Corrigée après le contrôle de l'export, elle peut entrer dans le zip sans être contrôlée. La page le refuse pendant son propre export ; reste le
+      cas d'un export du terminal ou de l'app.
 - [ ] Garde « jeu mis à jour » pour Wolf : il n'y a pas de copie d'origine.
 - [ ] Wolf : commandes 122, 150, 210, 300 et `Evtext/` non extraites ; clés internes et scripts mêlés aux textes ; codes `\img[…]`, `\v3[n]`, `\a` non protégés.
 - [ ] Wolf : coupe après un trait d'union (« H- ⏎ scenes ») ; motifs de WF à trancher (`デバフ`, `コンテスト`, `Contest`, `警告！`).
