@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-24 — Claude (session cloud, plan CM : menu complet de `hoshi2star-cli`, PR à relire).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #48 « menu complet » relue et fusionnée ; ensuite, essai par l'utilisateur).
 **Publication :** **v0.5.0 publiée le 2026-11-19** (commit `3e85950`, tag `v0.5.0`, workflow `release.yml` vert Linux
 et Windows, release publiée à 07:25 UTC ; `latest.json` en 0.5.0 pour la mise à jour automatique). Faite **avant** DD V2/V4 (exports avant/après DD non comparés), à sa demande ; extraction Wolf
 vérifiée sur 2 jeux sur 4 de `Beta-Games/`.
@@ -16,16 +16,16 @@ pendant le déchiffrement, détail des erreurs repliable) sur `fix/wolf-unpack-d
 bibliothèque le 2026-11-19. Copies
 d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-19 (demande utilisateur).
 
-## Menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — plan CM, PR à relire
+## Menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — plan CM, fusionné, à essayer
 
 - Demande : traduire un jeu entier depuis le menu, sans commande et sans IA. Branche `feat/cli-menu-complet`, depuis `main` @ `de6a482`,
-  [KATBlackCoder/Hoshi2Star#48](https://github.com/KATBlackCoder/Hoshi2Star/pull/48), **non fusionnée**. Journal (contrôles, décisions, limites) : `docs/journal/2026-12-24-cli-menu-complet.md`.
+  [KATBlackCoder/Hoshi2Star#48](https://github.com/KATBlackCoder/Hoshi2Star/pull/48), **relue et fusionnée le 2026-12-25** (`4db9adf`), sans point bloquant ; tests du cloud non relancés en local. Journal (contrôles, décisions, limites) : `docs/journal/2026-12-24-cli-menu-complet.md`.
 - Fait : langues à l'ouverture, « Réglages » (serveur, modèle), « Tout faire » (`cli/guided.rs`), mode d'emploi en tête de `docs/cli.md`.
 - Ajouté ensuite (CM-6 à CM-10) : premier lancement sans Ollama, téléchargement d'un modèle, nombre de lignes au choix, touches
   tapées trop tôt oubliées.
 - Contrôles cloud verts : 997 tests Rust avec `--features cli`, 897 sans, 244 Vitest.
 - **Non vérifié :** vrai Ollama (dont le téléchargement), vrai jeu, Windows.
-- **Prochaine action :** relire la PR ; après fusion, l'utilisateur compile et essaie « Tout faire » avec Ollama sur une copie d'un vrai jeu
+- **Prochaine action :** l'utilisateur recompile le CLI et essaie lui-même « Tout faire » avec Ollama sur une copie d'un vrai jeu
   (CL-10). `context_leak` pendant la traduction reste à décider avec lui (section suivante).
 
 ## Marques inventées par le modèle (2026-12-24, Claude, session cloud) — plan MI, fusionné

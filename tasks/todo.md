@@ -1,6 +1,6 @@
 # Tasks — Hoshi2Star
 
-## Plan — CM : menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — périmètre approuvé par l'utilisateur (« Lance l'amélioration », puis « oui envoie » pour CM-6 à CM-10) ; PR à relire
+## Plan — CM : menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — périmètre approuvé par l'utilisateur (« Lance l'amélioration », puis « oui envoie » pour CM-6 à CM-10) ; fusionné le 2026-12-25 (PR #48, `4db9adf`), pas encore essayé avec un vrai Ollama
 
 **But (utilisateur).** « il faut que je puisse le faire aussi sans toi » : traduire un jeu entier depuis le menu, sans taper de
 commande et sans IA. Le menu ne corrige pas les traductions : l'app le fait.
