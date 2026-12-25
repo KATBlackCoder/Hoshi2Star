@@ -14,14 +14,14 @@ use crate::llm::tokenizer::unknown_marks;
 use crate::utils::text::escape_xml;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sqlx::{FromRow, QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{FromRow, QueryBuilder, Sqlite, SqliteExecutor, SqlitePool};
 use std::collections::HashMap;
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct TmEntry {
     pub id: String,
@@ -126,7 +126,7 @@ pub async fn insert(
     target_text: &str,
     engine: &str,
     lang_pair: &str,
-    db: &SqlitePool,
+    db: impl SqliteExecutor<'_>,
 ) -> Result<(), sqlx::Error> {
     if !is_reusable(source_text, target_text) {
         return Ok(());
@@ -154,6 +154,61 @@ pub async fn insert(
     .execute(db)
     .await?;
 
+    Ok(())
+}
+
+/// The entry of a source (see [`hash_source`]) for a language pair.
+pub(crate) async fn find(
+    source_hash: &str,
+    lang_pair: &str,
+    db: impl SqliteExecutor<'_>,
+) -> Result<Option<TmEntry>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, source_hash, source_text, target_text, engine, lang_pair, \
+                confidence, created_at \
+         FROM tm_entries WHERE source_hash = ? AND lang_pair = ?",
+    )
+    .bind(source_hash)
+    .bind(lang_pair)
+    .fetch_optional(db)
+    .await
+}
+
+/// Remove the entry of a source for a language pair.
+pub(crate) async fn remove(
+    source_hash: &str,
+    lang_pair: &str,
+    db: impl SqliteExecutor<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM tm_entries WHERE source_hash = ? AND lang_pair = ?")
+        .bind(source_hash)
+        .bind(lang_pair)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Write a removed entry again, exactly as it was.
+pub(crate) async fn put_back(
+    entry: &TmEntry,
+    db: impl SqliteExecutor<'_>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO tm_entries \
+             (id, source_hash, source_text, target_text, engine, lang_pair, confidence, \
+              created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&entry.id)
+    .bind(&entry.source_hash)
+    .bind(&entry.source_text)
+    .bind(&entry.target_text)
+    .bind(&entry.engine)
+    .bind(&entry.lang_pair)
+    .bind(entry.confidence)
+    .bind(&entry.created_at)
+    .execute(db)
+    .await?;
     Ok(())
 }
 

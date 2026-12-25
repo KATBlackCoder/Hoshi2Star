@@ -179,6 +179,7 @@ impl Menu<'_> {
         let edit = SegmentEdit {
             id: line_id.to_string(),
             target,
+            expected: None,
         };
         runtime()?.block_on(segments::write(self.context, id, vec![edit]))?;
         Ok(())

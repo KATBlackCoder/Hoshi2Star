@@ -12,7 +12,7 @@ use crate::{
         terminology::resolver,
         text_fit, tm,
     },
-    db::project_context::ProjectContext,
+    db::{pool, project_context::ProjectContext},
     domain::types::{Segment, SegmentSearchResult},
     engines::detector::Engine,
     engines::mv_mz::layout::message::is_fitted_segment,
@@ -200,119 +200,214 @@ pub(crate) async fn update_segment_core(
     id: String,
     target_text: String,
 ) -> Result<Segment, String> {
-    // Fetch source_text + project context for QA, TM and manifest refresh.
-    let (
-        source_text,
-        segment_kind,
-        context_json,
-        json_key,
-        engine,
-        project_id,
-        source_lang,
-        target_lang,
-    ): (
-        String,
-        String,
-        Option<String>,
-        String,
-        String,
-        String,
-        String,
-        String,
-    ) = sqlx::query_as::<
-        _,
-        (
-            String,
-            String,
-            Option<String>,
-            String,
-            String,
-            String,
-            String,
-            String,
-        ),
-    >(
-        "SELECT s.source_text, s.segment_kind, s.context_json, s.json_key, p.engine, p.id, \
-                COALESCE(p.source_language, 'ja'), \
-                COALESCE(p.target_language, 'en') \
-             FROM segments s \
-             JOIN source_files sf ON s.source_file_id = sf.id \
-             JOIN projects p ON sf.project_id = p.id \
-             WHERE s.id = ?",
-    )
-    .bind(&id)
-    .fetch_one(&state.db)
-    .await
-    .map_err(|e| e.to_string())?;
+    match save(state, &id, &target_text, None).await {
+        Ok((segment, _)) => Ok(segment),
+        // Without an expected text, nothing can differ from it.
+        Err(SaveError::Changed(_)) => Err(sqlx::Error::RowNotFound.to_string()),
+        Err(SaveError::Failed(message)) => Err(message),
+    }
+}
 
-    let is_empty = target_text.trim().is_empty();
-    let (stored_target, status, qa_score) = if is_empty {
-        ("", "untranslated", None)
-    } else {
-        // QA check — the project's engine plus the segment's own placeholder
-        // syntax (System terms / plugin templates protect bare `%n`).
-        let qa_result = qa::check_segment(
-            &source_text,
-            &target_text,
-            &[],
-            &engine,
-            &segment_kind,
-            context_json.as_deref(),
-            Some(json_key.as_str()),
-        );
-        (
-            target_text.as_str(),
-            "translated",
-            Some(qa_result.score as i64),
-        )
-    };
+/// What a correction may change in a line.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+struct LineState {
+    target_text: String,
+    status: String,
+    qa_score: Option<i64>,
+}
+
+impl LineState {
+    async fn read(
+        id: &str,
+        db: impl sqlx::SqliteExecutor<'_>,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query_as("SELECT target_text, status, qa_score FROM segments WHERE id = ?")
+            .bind(id)
+            .fetch_optional(db)
+            .await
+    }
+}
+
+/// A correction and what it replaced, to undo it (plan WB, WB-D11).
+#[derive(Debug, Clone)]
+pub struct Correction {
+    pub segment_id: String,
+    pub project_id: String,
+    line_before: LineState,
+    line_after: LineState,
+    source_hash: String,
+    lang_pair: String,
+    memory_before: Option<tm::TmEntry>,
+    memory_after: Option<tm::TmEntry>,
+}
+
+/// Why [`save`] wrote nothing.
+enum SaveError {
+    /// The line holds another text than the expected one.
+    Changed(String),
+    Failed(String),
+}
+
+impl From<sqlx::Error> for SaveError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+/// Write a translation and its entry of the translation memory, together.
+/// With an `expected` text, only over that one.
+async fn save(
+    state: &AppState,
+    id: &str,
+    target_text: &str,
+    expected: Option<&str>,
+) -> Result<(Segment, Correction), SaveError> {
+    let project_id: String = sqlx::query_scalar(
+        "SELECT sf.project_id FROM segments s \
+         JOIN source_files sf ON s.source_file_id = sf.id WHERE s.id = ?",
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
 
     // Held until the line is written: a run starting now waits for it.
     let edit = match ProjectLock::for_edit(&state.data_dir, &project_id) {
         Ok(lock) => Some(lock),
         Err(LockError::Busy) => {
-            refuse_pending_segment(&state.db, &id).await?;
+            refuse_pending_segment(&state.db, id)
+                .await
+                .map_err(SaveError::Failed)?;
             None
         }
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(SaveError::Failed(error.to_string())),
     };
 
-    // Update DB with new translation + QA score
-    sqlx::query(
-        "UPDATE segments \
-         SET target_text = ?, status = ?, qa_score = ?, \
-             updated_at = datetime('now') \
-         WHERE id = ?",
-    )
-    .bind(stored_target)
-    .bind(status)
-    .bind(qa_score)
-    .bind(&id)
-    .execute(&state.db)
-    .await
-    .map_err(|e| e.to_string())?;
-
-    drop(edit);
-
-    // Insert into TM (best-effort — never fail the command if TM insert fails).
-    if !is_empty {
-        let lang_pair = format!("{source_lang}-{target_lang}");
-        let _ = tm::insert(&source_text, &target_text, &engine, &lang_pair, &state.db).await;
+    let mut tx = pool::begin_write(&state.db).await?;
+    #[derive(sqlx::FromRow)]
+    struct Facts {
+        source_text: String,
+        segment_kind: String,
+        context_json: Option<String>,
+        json_key: String,
+        engine: String,
+        source_language: String,
+        target_language: String,
     }
+    let facts: Facts = sqlx::query_as(
+        "SELECT s.source_text, s.segment_kind, s.context_json, s.json_key, p.engine, \
+                COALESCE(p.source_language, 'ja') AS source_language, \
+                COALESCE(p.target_language, 'en') AS target_language \
+             FROM segments s \
+             JOIN source_files sf ON s.source_file_id = sf.id \
+             JOIN projects p ON sf.project_id = p.id \
+             WHERE s.id = ?",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let line_before = LineState::read(id, &mut *tx)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+
+    let is_empty = target_text.trim().is_empty();
+    let line_after = if is_empty {
+        LineState {
+            target_text: String::new(),
+            status: "untranslated".to_string(),
+            qa_score: None,
+        }
+    } else {
+        // QA check — the project's engine plus the segment's own placeholder
+        // syntax (System terms / plugin templates protect bare `%n`).
+        let qa_result = qa::check_segment(
+            &facts.source_text,
+            target_text,
+            &[],
+            &facts.engine,
+            &facts.segment_kind,
+            facts.context_json.as_deref(),
+            Some(facts.json_key.as_str()),
+        );
+        LineState {
+            target_text: target_text.to_string(),
+            status: "translated".to_string(),
+            qa_score: Some(qa_result.score as i64),
+        }
+    };
+
+    let written = write_line(id, &line_after, expected, &mut *tx).await?;
+    if !written {
+        return Err(SaveError::Changed(line_before.target_text));
+    }
+
+    let lang_pair = format!("{}-{}", facts.source_language, facts.target_language);
+    let source_hash = tm::hash_source(&facts.source_text);
+    let memory_before = tm::find(&source_hash, &lang_pair, &mut *tx).await?;
+    // Best-effort: the line is saved even if the memory refuses the entry.
+    if !is_empty {
+        let _ = tm::insert(
+            &facts.source_text,
+            target_text,
+            &facts.engine,
+            &lang_pair,
+            &mut *tx,
+        )
+        .await;
+    }
+    let memory_after = tm::find(&source_hash, &lang_pair, &mut *tx).await?;
+    tx.commit().await?;
+    drop(edit);
 
     // Update manifest stats (best-effort — indicative only, never blocks the command)
     manifest::refresh_stats(&state.db, &project_id).await;
 
+    let correction = Correction {
+        segment_id: id.to_string(),
+        project_id,
+        line_before,
+        line_after,
+        source_hash,
+        lang_pair,
+        memory_before,
+        memory_after,
+    };
+    Ok((fetch_segment(id, &state.db).await?, correction))
+}
+
+/// Write what a line holds. The `expected` text is compared by the statement
+/// that writes: false, and nothing written, when the line holds another one.
+async fn write_line(
+    id: &str,
+    line: &LineState,
+    expected: Option<&str>,
+    db: impl sqlx::SqliteExecutor<'_>,
+) -> Result<bool, sqlx::Error> {
+    let written = sqlx::query(
+        "UPDATE segments \
+         SET target_text = ?1, status = ?2, qa_score = ?3, \
+             updated_at = datetime('now') \
+         WHERE id = ?4 AND (?5 IS NULL OR target_text = ?5)",
+    )
+    .bind(&line.target_text)
+    .bind(&line.status)
+    .bind(line.qa_score)
+    .bind(id)
+    .bind(expected)
+    .execute(db)
+    .await?;
+    Ok(written.rows_affected() > 0)
+}
+
+async fn fetch_segment(id: &str, db: &SqlitePool) -> Result<Segment, sqlx::Error> {
     sqlx::query_as::<_, Segment>(
         "SELECT id, source_file_id, json_key, source_text, target_text, \
                 segment_kind, scene_id, sequence_index, speaker, branch_path, \
                 context_json, text_category, status, qa_score, created_at, updated_at \
          FROM segments WHERE id = ?",
     )
-    .bind(&id)
-    .fetch_one(&state.db)
+    .bind(id)
+    .fetch_one(db)
     .await
-    .map_err(|e| e.to_string())
 }
 
 /// Stable marker of an edit refused because a run will translate the line.
@@ -324,6 +419,10 @@ pub const SEGMENT_PENDING_IN_RUN: &str = "segment_pending_in_run";
 pub struct SegmentEdit {
     pub id: String,
     pub target: String,
+    /// The text to replace: nothing is written over another one (WB-D6). None
+    /// to write whatever the line holds. Never read from an input.
+    #[serde(skip)]
+    pub expected: Option<String>,
 }
 
 /// Why [`update_segments_core`] wrote nothing, but for `Failed`.
@@ -335,8 +434,18 @@ pub enum EditRefusal {
     Unknown(Vec<String>),
     /// Lines a running operation is still going to write.
     Pending(Vec<String>),
+    /// This line no longer holds the expected text, but `target`.
+    Changed { id: String, target: String },
     /// The database failed; the lines before this one may be written.
     Failed(String),
+}
+
+/// A line written by [`update_segments_core`] or [`correct_segment_core`].
+#[derive(Debug)]
+pub struct Corrected {
+    pub segment: Segment,
+    pub qa: qa::QaResult,
+    pub correction: Correction,
 }
 
 /// Write several translations of one project, like [`update_segment_core`]
@@ -346,7 +455,7 @@ pub async fn update_segments_core(
     state: &AppState,
     project_id: &str,
     edits: Vec<SegmentEdit>,
-) -> Result<Vec<(Segment, qa::QaResult)>, EditRefusal> {
+) -> Result<Vec<Corrected>, EditRefusal> {
     let failed = |error: sqlx::Error| EditRefusal::Failed(error.to_string());
     let mut seen = std::collections::HashSet::new();
     let duplicates: Vec<String> = edits
@@ -391,9 +500,15 @@ pub async fn update_segments_core(
 
     let mut written = Vec::with_capacity(edits.len());
     for edit in edits {
-        let segment = update_segment_core(state, edit.id, edit.target)
+        let (segment, correction) = save(state, &edit.id, &edit.target, edit.expected.as_deref())
             .await
-            .map_err(EditRefusal::Failed)?;
+            .map_err(|error| match error {
+                SaveError::Changed(target) => EditRefusal::Changed {
+                    id: edit.id.clone(),
+                    target,
+                },
+                SaveError::Failed(message) => EditRefusal::Failed(message),
+            })?;
         let qa = check_segment_live(
             &state.db,
             &segment.source_text,
@@ -403,21 +518,168 @@ pub async fn update_segments_core(
             Some(&segment.id),
         )
         .await;
-        written.push((segment, qa));
+        written.push(Corrected {
+            segment,
+            qa,
+            correction,
+        });
     }
     Ok(written)
 }
 
-/// Refuse a segment that a run picks up, by the run's own rule.
-async fn refuse_pending_segment(db: &sqlx::SqlitePool, id: &str) -> Result<(), String> {
-    let pending: bool = sqlx::query_scalar(&format!(
+/// Correct one line on a screen that showed `expected`: refused if the line
+/// changed since. The line breaks of a screen become the ones of the game.
+pub async fn correct_segment_core(
+    state: &AppState,
+    project_id: &str,
+    id: &str,
+    target: &str,
+    expected: String,
+) -> Result<Corrected, EditRefusal> {
+    let failed = |error: sqlx::Error| EditRefusal::Failed(error.to_string());
+    let source: Option<String> =
+        sqlx::query_scalar("SELECT source_text FROM segments WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&state.db)
+            .await
+            .map_err(failed)?;
+    let edit = SegmentEdit {
+        id: id.to_string(),
+        target: with_line_breaks_of(source.as_deref().unwrap_or_default(), target),
+        expected: Some(expected),
+    };
+    let mut written = update_segments_core(state, project_id, vec![edit]).await?;
+    written
+        .pop()
+        .ok_or_else(|| EditRefusal::Unknown(vec![id.to_string()]))
+}
+
+/// `text` with the line breaks of `source`, whichever it was typed with.
+fn with_line_breaks_of(source: &str, text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
+    if source.contains("\r\n") {
+        text.replace('\n', "\r\n")
+    } else {
+        text
+    }
+}
+
+/// Why [`undo_correction_core`] changed nothing.
+#[derive(Debug)]
+pub enum UndoRefusal {
+    /// The line was written again since, or is no longer there.
+    LineChanged,
+    /// The entry of the translation memory was written again since.
+    MemoryChanged,
+    /// A running operation is going to translate this line.
+    Pending,
+    Failed(String),
+}
+
+impl From<sqlx::Error> for UndoRefusal {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+/// Give back a line and the translation memory as they were before
+/// `correction` (WB-D11). The memory gets its previous entry, or loses the new
+/// one. The previous text of the line does not enter it: it may come from the
+/// model, and the memory only holds what a person wrote.
+pub async fn undo_correction_core(
+    state: &AppState,
+    correction: &Correction,
+) -> Result<Segment, UndoRefusal> {
+    let id = correction.segment_id.as_str();
+    let edit = match ProjectLock::for_edit(&state.data_dir, &correction.project_id) {
+        Ok(lock) => Some(lock),
+        Err(LockError::Busy) => {
+            if is_pending(&state.db, id).await?.unwrap_or(false) {
+                return Err(UndoRefusal::Pending);
+            }
+            None
+        }
+        Err(error) => return Err(UndoRefusal::Failed(error.to_string())),
+    };
+
+    // One transaction that writes from the start: what is compared here is
+    // what is replaced.
+    let mut tx = pool::begin_write(&state.db).await?;
+    if LineState::read(id, &mut *tx).await?.as_ref() != Some(&correction.line_after) {
+        return Err(UndoRefusal::LineChanged);
+    }
+    if correction.memory_before != correction.memory_after {
+        let (hash, pair) = (&correction.source_hash, &correction.lang_pair);
+        if tm::find(hash, pair, &mut *tx).await? != correction.memory_after {
+            return Err(UndoRefusal::MemoryChanged);
+        }
+        tm::remove(hash, pair, &mut *tx).await?;
+        if let Some(entry) = &correction.memory_before {
+            tm::put_back(entry, &mut *tx).await?;
+        }
+    }
+    write_line(id, &correction.line_before, None, &mut *tx).await?;
+    tx.commit().await?;
+    drop(edit);
+
+    manifest::refresh_stats(&state.db, &correction.project_id).await;
+    Ok(fetch_segment(id, &state.db).await?)
+}
+
+/// How many lines come before this one in [`list_project_segments`] without a
+/// filter. None if it is not a line of this project.
+pub async fn segment_place(
+    pool: &SqlitePool,
+    project_id: &str,
+    id: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM segments s \
+                 JOIN source_files sf ON s.source_file_id = sf.id \
+                 WHERE sf.project_id = ?1 \
+                   AND (sf.file_name, s.rowid) < (file.file_name, line.rowid)) \
+         FROM segments line JOIN source_files file ON line.source_file_id = file.id \
+         WHERE line.id = ?2 AND file.project_id = ?1",
+    )
+    .bind(project_id)
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// The lines of a project whose status says that they have no translation, in
+/// the order of the game. The export refuses the project as long as one is left.
+pub async fn untranslated_ids(
+    pool: &SqlitePool,
+    project_id: &str,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT s.id FROM segments s JOIN source_files sf ON s.source_file_id = sf.id \
+         WHERE sf.project_id = ? AND s.status = 'untranslated' \
+         ORDER BY sf.file_name, s.rowid",
+    )
+    .bind(project_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// Whether a run picks this line up. None if it is not there.
+async fn is_pending(db: &SqlitePool, id: &str) -> Result<Option<bool>, sqlx::Error> {
+    sqlx::query_scalar(&format!(
         "SELECT {} FROM segments WHERE id = ?",
         RESUMABLE_SEGMENT
     ))
     .bind(id)
-    .fetch_one(db)
+    .fetch_optional(db)
     .await
-    .map_err(|error| error.to_string())?;
+}
+
+/// Refuse a segment that a run picks up, by the run's own rule.
+async fn refuse_pending_segment(db: &sqlx::SqlitePool, id: &str) -> Result<(), String> {
+    let pending = is_pending(db, id)
+        .await
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| sqlx::Error::RowNotFound.to_string())?;
     if pending {
         return Err(format!(
             "{SEGMENT_PENDING_IN_RUN}: an operation is running on this project and this line is \
@@ -618,5 +880,252 @@ mod tests {
         .unwrap();
 
         assert_eq!(picked, vec!["legacy-fallback", "untranslated"]);
+    }
+
+    /// A project with the line `s1`, 剣, and an installation around it.
+    async fn world(
+        target: &str,
+        status: &str,
+        score: Option<i64>,
+    ) -> (AppState, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.db");
+        let db = crate::db::pool::init(path.to_str().unwrap()).await.unwrap();
+        sqlx::query(
+            "INSERT INTO projects (id, name, engine, game_path) VALUES ('p', 'P', 'mv_mz', '/none'); \
+             INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
+             VALUES ('f', 'p', 'Map001.json', '/none/Map001.json', 'map')",
+        )
+        .execute(&db)
+        .await
+        .unwrap();
+        for id in ["s1", "s2"] {
+            sqlx::query(
+                "INSERT INTO segments (id, source_file_id, json_key, source_text, target_text, \
+                                       status, qa_score) VALUES (?, 'f', ?, '剣', ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(format!("/{id}"))
+            .bind(target)
+            .bind(status)
+            .bind(score)
+            .execute(&db)
+            .await
+            .unwrap();
+        }
+        let state = AppState::new(db, dir.path().to_path_buf()).unwrap();
+        (state, dir)
+    }
+
+    async fn line(state: &AppState, id: &str) -> LineState {
+        LineState::read(id, &state.db).await.unwrap().unwrap()
+    }
+
+    async fn memory(state: &AppState) -> Vec<tm::TmEntry> {
+        sqlx::query_as("SELECT * FROM tm_entries")
+            .fetch_all(&state.db)
+            .await
+            .unwrap()
+    }
+
+    async fn correct(state: &AppState, id: &str, from: &str, to: &str) -> Corrected {
+        correct_segment_core(state, "p", id, to, from.to_string())
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_line_that_changed_is_not_overwritten() {
+        let (state, _dir) = world("Sword", "translated", Some(100)).await;
+        let refusal = correct_segment_core(&state, "p", "s1", "Blade", "Swrod".to_string())
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            refusal,
+            EditRefusal::Changed { id, target } if id == "s1" && target == "Sword"
+        ));
+        assert_eq!(line(&state, "s1").await.target_text, "Sword");
+        assert!(memory(&state).await.is_empty(), "nor the memory");
+        // The app and the terminal expect nothing.
+        let saved = update_segment_core(&state, "s1".into(), "Blade".into()).await;
+        assert_eq!(saved.unwrap().target_text, "Blade");
+    }
+
+    #[tokio::test]
+    async fn of_two_corrections_at_once_only_one_is_written() {
+        for _ in 0..10 {
+            let (state, _dir) = world("Sword", "translated", None).await;
+            let save =
+                |to: &'static str| correct_segment_core(&state, "p", "s1", to, "Sword".to_string());
+            let (one, two) = tokio::join!(save("Blade"), save("Saber"));
+            let written = line(&state, "s1").await.target_text;
+            let (kept, refused) = match (one, two) {
+                (Ok(kept), Err(refused)) | (Err(refused), Ok(kept)) => (kept, refused),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(kept.segment.target_text, written);
+            assert!(matches!(
+                refused,
+                EditRefusal::Changed { target, .. } if target == written
+            ));
+            assert_eq!(memory(&state).await[0].target_text, written);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_line_of_another_project_is_not_corrected() {
+        let (state, _dir) = world("Sword", "translated", None).await;
+        let refusal =
+            correct_segment_core(&state, "other", "s1", "Blade", "Sword".to_string()).await;
+        assert!(matches!(refusal, Err(EditRefusal::Unknown(_))));
+        assert_eq!(line(&state, "s1").await.target_text, "Sword");
+    }
+
+    #[tokio::test]
+    async fn undoing_a_correction_removes_its_new_entry_of_the_memory() {
+        let (state, _dir) = world("Swrod", "needs_review", Some(60)).await;
+        let before = line(&state, "s1").await;
+        let corrected = correct(&state, "s1", "Swrod", "Sword").await;
+        assert_eq!(corrected.segment.status, "translated");
+        assert_eq!(memory(&state).await.len(), 1);
+
+        let segment = undo_correction_core(&state, &corrected.correction)
+            .await
+            .unwrap();
+        assert_eq!(segment.target_text, "Swrod");
+        assert_eq!(line(&state, "s1").await, before);
+        // What the model wrote does not pass for a correction made by hand.
+        assert!(memory(&state).await.is_empty());
+        // Once: the line is no longer the corrected one.
+        assert!(matches!(
+            undo_correction_core(&state, &corrected.correction).await,
+            Err(UndoRefusal::LineChanged)
+        ));
+    }
+
+    #[tokio::test]
+    async fn undoing_a_correction_gives_back_the_previous_entry_of_the_memory() {
+        let (state, _dir) = world("", "untranslated", None).await;
+        correct(&state, "s2", "", "Blade").await;
+        sqlx::query("UPDATE tm_entries SET created_at = '2020-01-01 00:00:00', confidence = 0.5")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        let before = memory(&state).await;
+        let corrected = correct(&state, "s1", "", "Sword").await;
+        assert_eq!(memory(&state).await[0].target_text, "Sword");
+        undo_correction_core(&state, &corrected.correction)
+            .await
+            .unwrap();
+        assert_eq!(memory(&state).await, before);
+        assert_eq!(line(&state, "s1").await.status, "untranslated");
+        assert_eq!(line(&state, "s2").await.target_text, "Blade");
+    }
+
+    #[tokio::test]
+    async fn a_correction_is_not_undone_over_a_later_change() {
+        let (state, _dir) = world("Swrod", "translated", None).await;
+        let corrected = correct(&state, "s1", "Swrod", "Sword").await;
+        // The same text of the game elsewhere: its entry of the memory.
+        correct(&state, "s2", "Swrod", "Blade").await;
+        assert!(matches!(
+            undo_correction_core(&state, &corrected.correction).await,
+            Err(UndoRefusal::MemoryChanged)
+        ));
+        assert_eq!(line(&state, "s1").await.target_text, "Sword");
+        assert_eq!(memory(&state).await[0].target_text, "Blade");
+
+        let corrected = correct(&state, "s1", "Sword", "Saber").await;
+        // The same text, but reviewed since.
+        sqlx::query("UPDATE segments SET status = 'reviewed' WHERE id = 's1'")
+            .execute(&state.db)
+            .await
+            .unwrap();
+        assert!(matches!(
+            undo_correction_core(&state, &corrected.correction).await,
+            Err(UndoRefusal::LineChanged)
+        ));
+        assert_eq!(memory(&state).await[0].target_text, "Saber");
+    }
+
+    #[tokio::test]
+    async fn a_removed_translation_comes_back_without_touching_the_memory() {
+        let (state, _dir) = world("Sword", "reviewed", Some(100)).await;
+        let corrected = correct(&state, "s1", "Sword", "  ").await;
+        assert_eq!(corrected.segment.status, "untranslated");
+        let segment = undo_correction_core(&state, &corrected.correction)
+            .await
+            .unwrap();
+        assert_eq!(segment.status, "reviewed");
+        assert!(memory(&state).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn during_a_run_only_translated_lines_are_corrected_or_undone() {
+        let (state, _dir) = world("Sword", "translated", None).await;
+        sqlx::query(
+            "UPDATE segments SET target_text = '', status = 'untranslated' WHERE id = 's2'",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let run = ProjectLock::acquire(&state.data_dir, "p").await.unwrap();
+        let refused = correct_segment_core(&state, "p", "s2", "Blade", String::new()).await;
+        assert!(matches!(refused, Err(EditRefusal::Pending(_))));
+        let corrected = correct(&state, "s1", "Sword", "Saber").await;
+        undo_correction_core(&state, &corrected.correction)
+            .await
+            .unwrap();
+        // Emptied, the line waits for the run.
+        drop(run);
+        let emptied = correct(&state, "s1", "Sword", "").await;
+        let _run = ProjectLock::acquire(&state.data_dir, "p").await.unwrap();
+        assert!(matches!(
+            undo_correction_core(&state, &emptied.correction).await,
+            Err(UndoRefusal::Pending)
+        ));
+    }
+
+    #[test]
+    fn line_breaks_follow_the_game() {
+        assert_eq!(
+            with_line_breaks_of("犬\r\n猫", "Chien\nChat"),
+            "Chien\r\nChat"
+        );
+        assert_eq!(
+            with_line_breaks_of("犬\r\n猫", "Chien\r\nChat"),
+            "Chien\r\nChat"
+        );
+        assert_eq!(
+            with_line_breaks_of("犬\n猫", "Chien\r\nChat"),
+            "Chien\nChat"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_place_of_a_line_is_the_one_of_the_list() {
+        let (state, _dir) = world("", "untranslated", None).await;
+        sqlx::query(
+            "INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
+             VALUES ('a', 'p', 'Actors.json', '/none/Actors.json', 'data'); \
+             INSERT INTO segments (id, source_file_id, json_key, source_text) \
+             VALUES ('s0', 'a', '/0', 'リン')",
+        )
+        .execute(&state.db)
+        .await
+        .unwrap();
+        let all = list_project_segments(&state.db, "p", &SegmentFilter::default(), 9, 0)
+            .await
+            .unwrap();
+        assert_eq!(all.items.len(), 3);
+        for (place, segment) in all.items.iter().enumerate() {
+            let found = segment_place(&state.db, "p", &segment.id).await.unwrap();
+            assert_eq!(found, Some(place as i64), "{}", segment.id);
+        }
+        assert_eq!(
+            untranslated_ids(&state.db, "p").await.unwrap(),
+            ["s0", "s1", "s2"]
+        );
+        assert_eq!(segment_place(&state.db, "other", "s1").await.unwrap(), None);
     }
 }

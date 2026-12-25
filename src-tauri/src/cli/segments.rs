@@ -1,6 +1,6 @@
 //! `segments` and `set`: read the lines of a project and correct them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{IsTerminal, Read};
 
 use serde_json::{json, Value};
@@ -12,8 +12,10 @@ use crate::cli::{projects, shell_quoted, Context};
 use crate::core::qa::QaError;
 use crate::core::report::preview_project;
 use crate::core::segments::{
-    list_project_segments, update_segments_core, EditRefusal, SegmentEdit, SegmentFilter,
+    list_project_segments, untranslated_ids, update_segments_core, Corrected, EditRefusal,
+    SegmentEdit, SegmentFilter,
 };
+use crate::state::AppState;
 
 /// One line of the terminal, whatever the text holds.
 pub fn one_line(text: &str) -> String {
@@ -201,17 +203,37 @@ pub struct Blocked {
     pub pointed_out: Vec<BlockedLine>,
 }
 
-/// Lines without a translation read at a time: they are typed one by one.
-const UNTRANSLATED: i64 = 500;
+/// Lines without a translation shown by the menu: they are typed one by one.
+const UNTRANSLATED: usize = 500;
 
-/// What prevents the export of a project, by the rules of the export.
-pub async fn blocked(context: &Context, asked: &str) -> Result<Blocked, CliError> {
-    let state = context.state().await?;
-    let project = projects::find(context, &state, asked).await?;
-    let (_, details) = preview_project(&state.db, &project.id)
+/// The control of a whole project, by the rules of the export. The menu and
+/// the page read it, so that both count the same lines (WB-D13).
+#[derive(Debug, Default)]
+pub struct Control {
+    /// Lines with a critical error.
+    pub critical: Vec<BlockedLine>,
+    /// The other lines without a translation.
+    pub untranslated: Vec<String>,
+    /// Lines with errors that do not prevent the export.
+    pub pointed_out: Vec<BlockedLine>,
+}
+
+impl Control {
+    /// Lines to correct: what prevents the export.
+    pub fn total(&self) -> usize {
+        self.critical.len() + self.untranslated.len()
+    }
+}
+
+pub async fn control(
+    context: &Context,
+    state: &AppState,
+    project_id: &str,
+) -> Result<Control, CliError> {
+    let (_, details) = preview_project(&state.db, project_id)
         .await
         .map_err(|error| context.engine_error(error))?;
-    let (mut lines, pointed_out): (Vec<_>, Vec<_>) = details
+    let (critical, pointed_out): (Vec<_>, Vec<_>) = details
         .into_iter()
         .map(|detail| BlockedLine {
             id: detail.segment_id,
@@ -220,32 +242,45 @@ pub async fn blocked(context: &Context, asked: &str) -> Result<Blocked, CliError
             errors: detail.errors,
         })
         .partition(|line| is_critical(&line.errors));
-    let filter = SegmentFilter {
-        status: Some("untranslated".to_string()),
-        search: None,
-        ids: None,
-    };
-    let untranslated = list_project_segments(&state.db, &project.id, &filter, UNTRANSLATED, 0)
+    let mut untranslated = untranslated_ids(&state.db, project_id)
         .await
         .map_err(|error| context.engine_error(error))?;
-    let mut total = lines.len() + untranslated.total as usize;
-    for segment in untranslated.items {
-        // Found above if it holds a text all the same.
-        if !lines.iter().any(|line| line.id == segment.id) {
-            lines.push(BlockedLine {
-                id: segment.id,
-                source: segment.source_text,
-                target: segment.target_text,
-                errors: Vec::new(),
-            });
-        } else {
-            total -= 1;
-        }
-    }
+    // Counted above if it holds a text all the same.
+    let counted: HashSet<&str> = critical.iter().map(|line| line.id.as_str()).collect();
+    untranslated.retain(|id| !counted.contains(id.as_str()));
+    Ok(Control {
+        critical,
+        untranslated,
+        pointed_out,
+    })
+}
+
+/// What prevents the export of a project, with the lines to correct.
+pub async fn blocked(context: &Context, asked: &str) -> Result<Blocked, CliError> {
+    let state = context.state().await?;
+    let project = projects::find(context, &state, asked).await?;
+    let mut control = control(context, &state, &project.id).await?;
+    let total = control.total();
+    control.untranslated.truncate(UNTRANSLATED);
+    let filter = SegmentFilter {
+        ids: Some(control.untranslated),
+        ..SegmentFilter::default()
+    };
+    let untranslated =
+        list_project_segments(&state.db, &project.id, &filter, UNTRANSLATED as i64, 0)
+            .await
+            .map_err(|error| context.engine_error(error))?;
+    let mut lines = control.critical;
+    lines.extend(untranslated.items.into_iter().map(|segment| BlockedLine {
+        id: segment.id,
+        source: segment.source_text,
+        target: segment.target_text,
+        errors: Vec::new(),
+    }));
     Ok(Blocked {
         lines,
         total,
-        pointed_out,
+        pointed_out: control.pointed_out,
     })
 }
 
@@ -266,7 +301,7 @@ pub async fn write(context: &Context, asked: &str, edits: Vec<SegmentEdit>) -> C
     let mut lines: Vec<Value> = Vec::new();
     let mut critical = 0;
     let mut outcome = Outcome::new(Value::Null).title(projects::project_title(&project));
-    for (segment, qa) in &written {
+    for Corrected { segment, qa, .. } in &written {
         let translated = segment.status != "untranslated";
         // An emptied line is not an error: it waits for a translation again.
         let errors: &[QaError] = if translated { &qa.errors } else { &[] };
@@ -310,7 +345,7 @@ pub async fn write(context: &Context, asked: &str, edits: Vec<SegmentEdit>) -> C
     Ok(outcome.next(format!("qa {id}")))
 }
 
-fn edit_error(context: &Context, refusal: EditRefusal) -> CliError {
+pub fn edit_error(context: &Context, refusal: EditRefusal) -> CliError {
     let lang = context.lang();
     match refusal {
         EditRefusal::Duplicates(ids) => CliError::new(
@@ -345,6 +380,15 @@ fn edit_error(context: &Context, refusal: EditRefusal) -> CliError {
         )
         .hint(ids.join("\n"))
         .details(json!({ "ids": ids })),
+        EditRefusal::Changed { id, target } => CliError::new(
+            exit::BUSY,
+            "segment_changed",
+            lang.tr(
+                "Cette ligne a changé entre-temps, ici ou ailleurs. Rien n'a été écrit.",
+                "This line has changed in the meantime, here or elsewhere. Nothing was written.",
+            ),
+        )
+        .details(json!({ "id": id, "target": target })),
         EditRefusal::Failed(message) => context.engine_error(message),
     }
 }
