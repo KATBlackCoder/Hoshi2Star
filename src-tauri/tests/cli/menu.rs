@@ -2,12 +2,13 @@
 
 use std::time::Duration;
 
+use hoshi2star_lib::core::project_lock::ProjectLock;
 use serde_json::Value;
 
 use crate::server::{Download, MockServer, MODEL};
 use crate::terminal::{plain, wait_until, Terminal};
 use crate::wolf::packed_game;
-use crate::world::World;
+use crate::world::{block_on, World};
 
 const PROJECTS: &str = "Réglages (serveur";
 const ACTIONS: &str = "Changer de projet";
@@ -467,6 +468,25 @@ fn a_blocked_line_is_corrected_then_the_game_exported() {
     let saved = world.query("SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'");
     assert_eq!(saved, ["Or perdu ! \\V[1] pièces"]);
     assert_eq!(server.calls().len(), calls);
+}
+
+#[test]
+fn a_line_typed_during_an_export_is_kept_until_its_end() {
+    let (world, _server, mut menu) = blocked_menu();
+    let id = world.query("SELECT id FROM projects").remove(0);
+    // As an export of the app, or of another terminal, holds it.
+    let export = block_on(ProjectLock::for_export(&world.data_dir(), &id)).unwrap();
+    menu.choose(&[LINE, LINE_END], 0);
+    menu.answer(&[TYPED, "Or perdu."], " \\V[1] pièces");
+    let kept = "Que faire de ton texte ?";
+    menu.choose(&["Un export de ce jeu est en cours", kept, "Laisser"], 0);
+    menu.read(&["Un export de ce jeu est en cours", kept, "Laisser"]);
+    let saved = "SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'";
+    assert_eq!(world.query(saved), ["Or perdu."]);
+    drop(export);
+    menu.press("\r");
+    menu.read(&["ne bloque plus", "Le jeu est traduit", END]);
+    assert_eq!(world.query(saved), ["Or perdu. \\V[1] pièces"]);
 }
 
 #[test]

@@ -12,6 +12,10 @@
 //! - [`ProjectLock::for_edit`], shared: the time to save one line. Edits do not
 //!   exclude each other, and a starting run waits for them.
 //!
+//! An export has a lock of its own, [`ProjectLock::for_export`]: a run lets the
+//! translated lines be corrected, an export does not, and the one of the app
+//! does not ask for the project (CL-D8).
+//!
 //! The same process is refused like any other: a function that takes the lock
 //! must not call another one that takes it too.
 
@@ -51,7 +55,29 @@ pub struct ProjectLock {
 impl ProjectLock {
     /// Hold `project_id` alone, waiting up to one second for it.
     pub async fn acquire(data_dir: &Path, project_id: &str) -> Result<Self, LockError> {
-        let (file, path) = open(data_dir, &file_stem(project_id))?;
+        Self::alone(data_dir, &file_stem(project_id)).await
+    }
+
+    /// Hold `project_id` with other edits, or report it busy at once.
+    pub fn for_edit(data_dir: &Path, project_id: &str) -> Result<Self, LockError> {
+        Self::shared(data_dir, &file_stem(project_id))
+    }
+
+    /// Keep the lines of `project_id` as they are from the check of an export
+    /// to its zip, waiting up to one second for one being saved. Two exports
+    /// of a project exclude each other.
+    pub async fn for_export(data_dir: &Path, project_id: &str) -> Result<Self, LockError> {
+        Self::alone(data_dir, &export_stem(project_id)).await
+    }
+
+    /// Let no export of `project_id` start while a line is written, or report
+    /// it busy if there is one.
+    pub fn against_export(data_dir: &Path, project_id: &str) -> Result<Self, LockError> {
+        Self::shared(data_dir, &export_stem(project_id))
+    }
+
+    async fn alone(data_dir: &Path, stem: &str) -> Result<Self, LockError> {
+        let (file, path) = open(data_dir, stem)?;
         let deadline = Instant::now() + ACQUIRE_TIMEOUT;
         loop {
             match outcome(file.try_lock(), &path) {
@@ -64,9 +90,8 @@ impl ProjectLock {
         }
     }
 
-    /// Hold `project_id` with other edits, or report it busy at once.
-    pub fn for_edit(data_dir: &Path, project_id: &str) -> Result<Self, LockError> {
-        let (file, path) = open(data_dir, &file_stem(project_id))?;
+    fn shared(data_dir: &Path, stem: &str) -> Result<Self, LockError> {
+        let (file, path) = open(data_dir, stem)?;
         outcome(file.try_lock_shared(), &path)?;
         Ok(Self { _file: file })
     }
@@ -101,6 +126,10 @@ pub(crate) fn file_stem(project_id: &str) -> String {
     } else {
         format!("{:x}", Sha256::digest(project_id.as_bytes()))
     }
+}
+
+fn export_stem(project_id: &str) -> String {
+    format!("{}.export", file_stem(project_id))
 }
 
 fn open(data_dir: &Path, stem: &str) -> Result<(File, PathBuf), LockError> {
@@ -177,6 +206,28 @@ mod tests {
             drop(probe);
         });
         assert!(ProjectLock::acquire(dir.path(), A).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn an_export_and_the_corrections_exclude_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        // The project itself is another lock.
+        let _run = ProjectLock::acquire(dir.path(), A).await.unwrap();
+        let edit = ProjectLock::against_export(dir.path(), A).unwrap();
+        assert!(ProjectLock::against_export(dir.path(), A).is_ok());
+        assert!(matches!(
+            ProjectLock::for_export(dir.path(), A).await,
+            Err(LockError::Busy)
+        ));
+        drop(edit);
+        let export = ProjectLock::for_export(dir.path(), A).await.unwrap();
+        assert!(matches!(
+            ProjectLock::against_export(dir.path(), A),
+            Err(LockError::Busy)
+        ));
+        assert!(ProjectLock::against_export(dir.path(), B).is_ok());
+        drop(export);
+        assert!(ProjectLock::against_export(dir.path(), A).is_ok());
     }
 
     #[tokio::test]

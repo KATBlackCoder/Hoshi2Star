@@ -74,8 +74,12 @@ const SEGMENTS: Segment[] = Array.from({ length: 5 }, (_, i) => ({
  * regardless of the requested pageSize — the loader must keep fetching
  * pages until `total` is reached (Phase 3 fix).
  */
-function mockGridIpc(opts?: { failSave?: boolean; failFirstLoad?: boolean }) {
-  const calls = { getSegments: 0 };
+function mockGridIpc(opts?: {
+  failSave?: boolean;
+  failFirstLoad?: boolean;
+  exporting?: () => boolean;
+}) {
+  const calls = { getSegments: 0, saved: [] as string[] };
   mockIPC((cmd, args) => {
     switch (cmd) {
       case "get_segments": {
@@ -94,7 +98,10 @@ function mockGridIpc(opts?: { failSave?: boolean; failFirstLoad?: boolean }) {
       }
       case "update_segment": {
         if (opts?.failSave) throw new Error("disk full");
+        if (opts?.exporting?.())
+          throw "export_running: this game is being exported";
         const { id, targetText } = args as { id: string; targetText: string };
+        calls.saved.push(targetText);
         const seg = SEGMENTS.find((s) => s.id === id)!;
         return { ...seg, targetText };
       }
@@ -212,6 +219,31 @@ describe("SegmentGrid — save failure surfaces a toast (Phase 3)", () => {
     expect(String(toastError.mock.calls[0][0])).toContain(
       i18n.t("segmentGrid.saveError", { error: "" }).slice(0, 20),
     );
+  });
+});
+
+describe("SegmentGrid — a line typed during an export (GJ-2)", () => {
+  it("keeps the text, says what to do and saves it with Enter afterwards", async () => {
+    let isExporting = true;
+    const calls = mockGridIpc({ exporting: () => isExporting });
+    const user = userEvent.setup();
+    render(<SegmentGrid />);
+
+    const input = await screen.findByDisplayValue("target 1");
+    await user.clear(input);
+    await user.type(input, "new text");
+    // Leaving the cell saves it too.
+    await user.click(screen.getByDisplayValue("target 2"));
+    await waitFor(() => expect(toastError).toHaveBeenCalled());
+    expect(String(toastError.mock.calls[0][0])).toContain(
+      i18n.t("lockErrors.exportRunning"),
+    );
+    expect(input).toHaveValue("new text");
+
+    isExporting = false;
+    await user.type(input, "{Enter}");
+    await waitFor(() => expect(calls.saved).toEqual(["new text"]));
+    expect(toastError).toHaveBeenCalledTimes(1);
   });
 });
 

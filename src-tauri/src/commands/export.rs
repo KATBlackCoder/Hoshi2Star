@@ -339,7 +339,8 @@ impl From<String> for ExportError {
 /// [`export_project`] without Tauri. It only refuses critical QA errors: like
 /// the interface, a caller must itself refuse a project with untranslated
 /// segments (plan CL, CL-D4). It does not take the project lock either: the
-/// app exports freely, [`export_complete_project_core`] takes it (CL-D8).
+/// app exports freely, [`export_complete_project_core`] takes it (CL-D8). No
+/// line is corrected during any of them ([`ProjectLock::for_export`]).
 pub(crate) async fn export_project_core(
     state: &AppState,
     project_id: String,
@@ -347,12 +348,16 @@ pub(crate) async fn export_project_core(
     replace_existing: bool,
     set_locale: Option<bool>,
 ) -> Result<String, String> {
+    let _lines = ProjectLock::for_export(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     let options = ExportOptions::release(font_size, replace_existing, set_locale);
     export_release(state, &project_id, options)
         .await
         .map_err(|error| error.to_string())
 }
 
+/// The caller holds [`ProjectLock::for_export`].
 async fn export_release(
     state: &AppState,
     project_id: &str,
@@ -380,6 +385,7 @@ pub async fn export_complete_project_core(
     project_id: &str,
 ) -> Result<CompleteExport, ExportError> {
     let _lock = ProjectLock::acquire(&state.data_dir, project_id).await?;
+    let _lines = ProjectLock::for_export(&state.data_dir, project_id).await?;
     let stats = fetch_project_stats(&state.db, project_id)
         .await
         .map_err(|error| error.to_string())?;
@@ -418,6 +424,9 @@ pub async fn export_debug_project(
     project_id: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<DebugExport, String> {
+    let _lines = ProjectLock::for_export(&state.data_dir, &project_id)
+        .await
+        .map_err(|error| error.to_string())?;
     report::audit_project(&state.db, &project_id)
         .await
         .map_err(|error| error.to_string())?;

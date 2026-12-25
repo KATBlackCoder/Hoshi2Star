@@ -170,6 +170,16 @@ fn set_during_a_run_refuses_the_pending_lines() {
 
     let allowed = set(&world, &id, &json!([{ "id": done, "target": "Bon" }]));
     assert_eq!(allowed.code, 0, "{allowed:#?}");
+
+    // An export has already checked the translated lines: none changes.
+    let _export = block_on(ProjectLock::for_export(&world.data_dir(), &id)).unwrap();
+    let before = targets(&world);
+    let refused = set(&world, &id, &json!([{ "id": done, "target": "Mieux" }]));
+    assert_eq!(
+        (refused.code, refused.error_code().as_str()),
+        (6, "export_running")
+    );
+    assert_eq!(targets(&world), before);
 }
 
 #[test]

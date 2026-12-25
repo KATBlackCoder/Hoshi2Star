@@ -789,7 +789,8 @@
   },
   "lockErrors": {
     "projectBusy": "This project is in use by another operation: a translation, a term scan, or the command-line tool. Try again once it has finished.",
-    "segmentPendingInRun": "This line is still waiting for its translation, and an operation is running on this project. Wait for it to end, or stop it, to edit this line. Lines already translated can still be edited."
+    "segmentPendingInRun": "This line is still waiting for its translation, and an operation is running on this project. Wait for it to end, or stop it, to edit this line. Lines already translated can still be edited.",
+    "exportRunning": "This game is being exported. Your text stays in the cell: press Enter again once the export has finished."
   },
   "llmRun": {
     "completedOk": "Translation finished: {{translated}} segment(s) translated.",

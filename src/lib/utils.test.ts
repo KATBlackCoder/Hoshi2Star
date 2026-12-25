@@ -19,6 +19,7 @@ describe("errorMessage", () => {
     // The terminology commands put their own prefix first.
     ["terminology: project_busy: another operation", "projectBusy"],
     ["segment_pending_in_run: still waiting", "segmentPendingInRun"],
+    ["export_running: nothing was written", "exportRunning"],
   ] as const)("explains %s in the interface language", async (raw, key) => {
     expect(errorMessage(raw)).toBe(fr.lockErrors[key]);
     expect(errorMessage(new Error(raw))).toBe(fr.lockErrors[key]);
