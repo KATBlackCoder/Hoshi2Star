@@ -1,11 +1,11 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB lot 1c codé, à relire).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #55, plan WB lot 1c, relue et fusionnée ; rôles du terminal et de la page décidés).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
-**Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
+**Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Exporter depuis la page (2026-12-25, Claude, session cloud) — plan WB, lot 1c, codé, à relire
+## Exporter depuis la page (2026-12-25, Claude, session cloud) — plan WB, lot 1c, fusionné, à essayer
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `f859c69`. Journal : `docs/journal/2026-12-25-wb-lot-1c-export.md` (commits, écarts, essais).
 - Fait : WB-12 (bouton « Exporter le jeu », même fonction et mêmes refus que le terminal, va au bout sans l'onglet, attendu à l'arrêt) et WB-13 (numéro de page).
@@ -13,7 +13,9 @@
 - Contrôles cloud verts : 1095 tests Rust avec `--features cli`, 927 sans (12 ignorés), 273 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Essayé dans Chromium jusqu'au zip.
 - **Non vérifié :** vrai jeu, Wolf, Firefox, Windows, app lancée.
 - Risque antérieur noté, pas corrigé : ligne corrigée pendant un export lancé ailleurs (`tasks/todo.md`, « À planifier »).
-- **Prochaine action :** relire, puis PR et fusion sur l'accord de l'utilisateur ; ensuite son essai (WB-10) et le lot 2 (Noms), sur son accord.
+- PR #55 relue (rien de bloquant) et fusionnée le 2026-12-25 (`749f2a8`, commit relu `99a668a`). Tests non relancés en local.
+- **Décidé ensuite avec l'utilisateur :** à chacun son rôle (WB-D18). Menu du jeu plus court et navigateur en premier : lot 3 (WB-14 à WB-17), après le lot 2.
+- **Prochaine action :** l'utilisateur recompile (`pnpm cli:build`) et exporte depuis la page (WB-10). Lot 2 (Noms, WB-9) dans le cloud, sur son accord.
 
 ## Les lignes dans un tableau (2026-12-25, Claude, session cloud) — plan WB, lot 1b, fusionné, essayé
 

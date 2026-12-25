@@ -1,7 +1,7 @@
 # Plan WB — Lire et corriger dans le navigateur, servi par `hoshi2star-cli`
 
 **Date :** 2026-12-25 — Claude (session locale)
-**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) codé, à relire, lot 2 pas commencé.
+**Statut :** direction choisie par l'utilisateur le 2026-12-25 ; lot 0 fusionné (PR #52), lot 1 fusionné (PR #53) et essayé sur le petit jeu, lot 1b (tableau) fusionné (PR #54) et essayé, lot 1c (exporter depuis la page) fusionné (PR #55), à essayer, lots 2 (Noms) et 3 (menu) pas commencés.
 **Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
@@ -10,7 +10,7 @@
 
 > « pourquoi ne pas utilise la partie site web comme interface directement au lieu de faire un app »
 
-Le terminal traduit. Une page dans le navigateur sert à lire, corriger et suivre. Une seule commande pour fabriquer le tout, un seul programme à lancer.
+Le terminal fait travailler la machine ; la page, dans le navigateur, sert à lire et à décider (WB-D18). Une seule commande pour fabriquer le tout, un seul programme à lancer.
 
 Parcours visé :
 
@@ -83,6 +83,22 @@ La page s'ouvre aussi à tout moment depuis le menu, pour relire.
 - **WB-D17. Exporter depuis la page.** Demande de l'utilisateur après l'essai du tableau (2026-12-25) : « ajoute le fait de pouvoir export comme dans le cmd au web ».
   Même export que « Exporter le jeu » du menu : même fonction (`cli/quality.rs`, qui appelle `export_complete_project_core`), mêmes refus, mêmes avertissements, même
   fichier. Rien ne permet de passer outre un refus. La page ne choisit ni le dossier, ni le nom du fichier, ni une option. Traduire reste dans le terminal.
+- **WB-D18. À chacun son rôle.** Demande de l'utilisateur (2026-12-25) : « voyons notre logique par rapport à la vraie utilité du Web et du cmd enfin que chacun est un vrai
+  devoir ». Répartition proposée, puis acceptée. Constat : corriger, voir les lignes signalées, contrôler, suivre l'avancement et exporter existent des deux côtés.
+
+  | Terminal : préparer et lancer | Page : lire et décider |
+  |---|---|
+  | Installer le modèle, régler | Lire les lignes |
+  | Ouvrir un jeu, le retirer | Corriger |
+  | Traduire, pendant des heures s'il le faut | Régler les noms (lot 2) |
+  | Tout enchaîner, jusqu'au zip | Voir ce qui bloque et ce qui est signalé |
+  | Obéir à une IA ou à un script | Voir où en est le jeu |
+
+  - **Règle pour la suite :** une étape longue ou automatique va dans le terminal ; ce qui demande de lire, de choisir ou d'écrire va dans la page. Une nouvelle fonction n'est ajoutée que d'un côté.
+  - **Exporter est la seule exception voulue :** « Tout faire » finit par le zip, et les corrections finissent dans la page. C'est la même fonction (WB-D17).
+  - **Le terminal garde un secours :** sans navigateur (SSH, serveur), corriger et relire les noms y restent possibles, mais plus au premier niveau. Le secours ne reçoit plus de
+    nouvelle fonction. Les commandes (`segments`, `set`, `qa`, `glossary`…) ne changent pas : une IA et les scripts s'en servent.
+  - **Rejeté : lancer une traduction depuis la page.** Il faudrait aussi y mettre le modèle, les réglages et le choix du dossier : ce serait refaire l'app.
 
 ## Sécurité
 
@@ -151,6 +167,8 @@ Erreurs : `{ "error": { "code", "message" } }`, avec les mêmes codes que `--jso
 - Français et anglais, selon le réglage existant. Clair et sombre. Utilisable au clavier.
 
 ## Dans le terminal
+
+Cette section décrit les lots 1 et 2. Le lot 3 change ensuite le menu du jeu (WB-D18, WB-14 à WB-16).
 
 **Ouvrir la page, au bon endroit**
 
@@ -263,6 +281,23 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
 - [ ] **WB-9.** Écran Noms : corriger, ajouter, retirer, contradictions en haut. Entrée « Relire dans le navigateur », attente et proposition de
   retraduire au retour. Documentation complétée.
 
+**Lot 3 — À chacun son rôle (une PR, après le lot 2)**
+
+Après les noms, pas avant : « Relire et corriger » ouvrirait sinon une page où ils manquent.
+- [ ] **WB-14. Menu du jeu plus court.** Premier niveau : « Tout faire », « Relire et corriger dans le navigateur », « Exporter le jeu », « Plus d'options… », « Changer de projet », « Quitter ».
+  - « Relire et corriger dans le navigateur » remplace « Relire et corriger… » et « Ouvrir dans le navigateur ». La page s'ouvre sur « À corriger » si des lignes bloquent, avec leur nombre dans
+    l'entrée ; sinon, sur la dernière ligne lue. Plus d'entrée séparée « Corriger les lignes bloquées » au premier niveau.
+  - « Voir l'avancement » disparaît du menu : une ligne au-dessus de la liste dit combien de lignes sont traduites et combien restent à corriger, quand ce nombre est connu. Le contrôle
+    complet n'est pas relancé à chaque affichage du menu. La commande `status` reste.
+  - « Plus d'options… », puis « Corriger sans navigateur… » : les quatre entrées actuelles de « Relire et corriger… », telles quelles.
+  - La liste des projets garde « Ouvrir dans le navigateur ». Un seul projet ou plusieurs : rien d'autre n'y change.
+- [ ] **WB-15. Le navigateur en premier quand il faut décider.** Lignes qui bloquent pendant « Tout faire », et noms qui se contredisent avant la traduction : « dans le navigateur » est le
+  premier choix, celui d'Entrée. Corriger ici reste proposé en dessous. Si le navigateur ne peut pas s'ouvrir, le terminal donne l'adresse et propose de corriger sur place.
+- [ ] **WB-16. Relire pendant la traduction.** Le menu n'est pas disponible pendant qu'elle tourne. Dans la question « combien de lignes ? », ajouter un choix « Tout traduire, et relire dans le
+  navigateur » : la page s'ouvre, puis la traduction commence. Pas de question en plus, et les deux choix actuels ne changent pas. Une ligne qui attend sa traduction reste refusée (CL-D9).
+- [ ] **WB-17.** Textes de la page et du terminal qui nomment une entrée disparue : les corriger par `cli/entries.rs`. `docs/cli.md` présenté selon les deux rôles, `docs/cli-ia.md`, `docs/architecture.md`,
+  ADR-012, `CHANGELOG.md`, journal.
+
 **Essai par l'utilisateur**
 - [ ] **WB-10.** Après chaque lot, sur le petit jeu, puis sur un vrai jeu : corriger dans la page jusqu'au zip. Noter chaque retour à l'app et sa raison. C'est ce qui décidera de la
   suite pour l'app (WB-D7).
@@ -285,6 +320,8 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
 - **Jeu en cours :** changer de jeu dans le terminal, dans la page, et terminal en attente sur un autre jeu pendant une saisie.
 - **Export (lot 1c) :** même zip que celui du terminal, octet pour octet ou à contenu égal ; refus avec lignes vides, critiques, et les deux ; projet occupé ; deux demandes en même temps ;
   onglet fermé pendant l'export ; écriture qui échoue : l'ancien zip est intact ; sans clé ou depuis un autre site : refusé ; aucun chemin envoyé par la page.
+- **Rôles (lot 3) :** chaque ancienne action du menu a encore un chemin ; aucun texte ne nomme une entrée absente ; navigateur impossible à ouvrir : tout se corrige encore dans le terminal,
+  jusqu'au zip ; page ouverte avant une traduction, correction pendant, puis zip ; commandes et `--json` inchangés.
 - **Contrôles habituels :** fmt, Clippy et tests Rust avec et sans `--features cli`, typecheck, lint, Vitest. Dans le cloud, jamais sur le PC de l'utilisateur.
 
 ## Risques
@@ -299,4 +336,4 @@ Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à pa
 
 ## Hors de ce plan
 
-Lancer une traduction depuis la page, télécharger le zip par le navigateur, accès depuis un téléphone ou un autre PC, compte ou mot de passe, retrait de l'app.
+Lancer une traduction depuis la page (rejeté, WB-D18), télécharger le zip par le navigateur, accès depuis un téléphone ou un autre PC, compte ou mot de passe, retrait de l'app.
