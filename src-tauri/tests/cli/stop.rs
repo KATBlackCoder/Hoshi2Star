@@ -76,6 +76,7 @@ fn ctrl_c_in_the_menu_stops_the_command_after_a_scan() {
     menu.press("q");
     // Open a game…
     menu.choose(&["Réglages"], 1);
+    menu.choose(&["Créer ce dossier", "Retour"], 1);
     menu.answer(&["Dossier du jeu"], other.to_str().unwrap());
     menu.choose(&["Langue du jeu", "zh"], 0);
     let held = hold_database(&world);

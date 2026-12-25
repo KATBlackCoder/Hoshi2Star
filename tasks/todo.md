@@ -9,22 +9,22 @@ traductions des voisines sont lues dans la base avant le lot : une voisine tradu
 est inconnue à la réception. `qa`, lancé après, la connaît.
 
 Lot 1
-- [ ] CU-1 Pipeline : juger chaque réponse avec les traductions des voisines connues à la fin du lot ; redemander seule et sans
+- [x] CU-1 Pipeline : juger chaque réponse avec les traductions des voisines connues à la fin du lot ; redemander seule et sans
   voisines la ligne fautive (2 essais, `semantic_retry`) ; tous échoués : la ligne reste non traduite, comptée en échec.
   Une ligne écrite plus tôt dans le même run est rejugée quand sa voisine arrive. Une ligne d'un run précédent n'est pas
   réécrite (elle peut être de l'utilisateur) : son statut et son score sont mis d'accord avec `qa`. Règle de `qa.rs` inchangée.
-- [ ] CU-2 Menu : lignes qui bloquent, en mots simples (nombre borné) ; `--json` garde les codes.
-- [ ] CU-3 Menu : « Corriger les lignes bloquées », par le cœur de `set` ; proposé quand « Tout faire » s'arrête.
-- [ ] CU-4 « Quitter » dans le menu d'un jeu.
-- [ ] CU-5 Rappel des touches.
-- [ ] CU-6 Aucun nom de commande dans le menu.
+- [x] CU-2 Menu : lignes qui bloquent, en mots simples (nombre borné) ; `--json` garde les codes.
+- [x] CU-3 Menu : « Corriger les lignes bloquées », par le cœur de `set` ; proposé quand « Tout faire » s'arrête.
+- [x] CU-4 « Quitter » dans le menu d'un jeu.
+- [x] CU-5 Rappel des touches.
+- [x] CU-6 Aucun nom de commande dans le menu.
 
 Lot 2
-- [ ] CU-7 Dossier des jeux : `core/games_folder.rs` (recherche en lecture seule), réglage `games_dir`, liste dans « Ouvrir un jeu… »,
+- [x] CU-7 Dossier des jeux : `cli/games.rs` (seul le menu s'en sert) (recherche en lecture seule), réglage `games_dir`, liste dans « Ouvrir un jeu… »,
   changement dans « Réglages ».
 
 Fin
-- [ ] CU-8 Tests, contrôles complets, docs, journal, leçon, reprise.
+- [x] CU-8 Tests, contrôles complets, docs, journal, leçon, reprise.
 
 ## Plan — CM : menu complet de `hoshi2star-cli` (2026-12-24, Claude, session cloud) — périmètre approuvé par l'utilisateur (« Lance l'amélioration », puis « oui envoie » pour CM-6 à CM-10) ; fusionné le 2026-12-25 (PR #48, `4db9adf`), pas encore essayé avec un vrai Ollama
 

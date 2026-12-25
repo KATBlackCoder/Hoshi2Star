@@ -9,11 +9,13 @@
 //! - `projects`, `server`, `options`, `glossary`, `run`, `segments`, `quality`: the commands;
 //! - `menu`: without a command, in a terminal; it only calls the commands;
 //! - `ollama`: whether Ollama is there, and the download of a model, for the menu;
+//! - `games`: the games of the games folder, for the menu;
 //! - `reasons`: the errors of the control in plain words, for the menu;
 //! - `guided`: the commands of a whole game, one after the other, for the menu;
 //! - `signals`: Ctrl+C and the end of the terminal.
 
 mod args;
+mod games;
 mod glossary;
 mod guided;
 mod menu;

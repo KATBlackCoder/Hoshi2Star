@@ -4,6 +4,7 @@
 //! are chosen in `setup`.
 
 mod correct;
+mod games;
 mod setup;
 
 use std::ffi::OsString;
@@ -19,6 +20,7 @@ use crate::cli::segments::{self, Blocked};
 use crate::cli::{projects, signals, Context};
 use crate::commands::project::list_projects_core;
 use crate::core::settings::GAME_LANGUAGES;
+use crate::domain::types::Project;
 
 type Answer<T> = Result<Option<T>, dialoguer::Error>;
 /// Runs a command line, without printing its answer.
@@ -347,8 +349,8 @@ impl Menu<'_> {
             let mut lines: Vec<String> = projects.iter().map(|(_, title)| title.clone()).collect();
             lines.push(lang.tr("Ouvrir un jeu…", "Open a game…"));
             lines.push(lang.tr(
-                "Réglages (serveur et modèle)",
-                "Settings (server and model)",
+                "Réglages (serveur, modèle, dossier des jeux)",
+                "Settings (server, model, games folder)",
             ));
             lines.push(lang.tr("Quitter", "Quit"));
             self.say_keys(&lang.tr("quitter", "quit"));
@@ -370,20 +372,13 @@ impl Menu<'_> {
     }
 
     /// Ask for a game and its languages, open it, then offer its actions.
-    fn open(&self) -> Result<Ended, dialoguer::Error> {
+    /// Open the game of `folder`, then show what can be done with it.
+    fn open_game(&self, folder: &str) -> Result<Ended, dialoguer::Error> {
         let lang = self.context.lang();
-        let typed = self.typed(lang.tr(
-            "Dossier du jeu (vide : retour)",
-            "Game folder (empty: back)",
-        ))?;
-        if typed.is_empty() {
-            return Ok(Ended::back(exit::OK));
-        }
-        let folder = typed_folder(&typed, dirs::home_dir().as_deref());
-        if !Path::new(&folder).is_dir() {
+        if !Path::new(folder).is_dir() {
             // Refused by the command itself, before any other question.
             return Ok(Ended::back(
-                self.print(self.command(&["open", "--", &folder])),
+                self.print(self.command(&["open", "--", folder])),
             ));
         }
         let settings = match self.context.settings() {
@@ -401,7 +396,7 @@ impl Menu<'_> {
 
         let mut options = vec!["--from", &from, "--to", &to];
         let result = loop {
-            let answer = self.command(&[&["open"], &options[..], &["--", &folder]].concat());
+            let answer = self.command(&[&["open"], &options[..], &["--", folder]].concat());
             let code = answer.1.as_ref().err().map_or("", |error| error.code);
             let again = match code {
                 "wolf_packed" if !options.contains(&"--unpack") => {
@@ -477,17 +472,22 @@ impl Menu<'_> {
         )
     }
 
-    fn known_projects(&self) -> Result<Vec<(String, String)>, CliError> {
+    fn all_projects(&self) -> Result<Vec<Project>, CliError> {
         super::runtime()?.block_on(async {
             let state = self.context.state().await?;
-            let projects = list_projects_core(&state)
+            list_projects_core(&state)
                 .await
-                .map_err(|error| self.context.engine_error(error))?;
-            Ok(projects
-                .into_iter()
-                .map(|project| (project.id.clone(), projects::project_title(&project)))
-                .collect())
+                .map_err(|error| self.context.engine_error(error))
         })
+    }
+
+    fn known_projects(&self) -> Result<Vec<(String, String)>, CliError> {
+        let projects = self.all_projects()?;
+        let titled = |project: Project| {
+            let title = projects::project_title(&project);
+            (project.id, title)
+        };
+        Ok(projects.into_iter().map(titled).collect())
     }
 
     fn actions(&self, (id, title): &(String, String)) -> Result<Ended, dialoguer::Error> {

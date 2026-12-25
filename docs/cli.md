@@ -37,7 +37,9 @@ taper, aucune IA nécessaire.
    - Pas de modèle : il propose de télécharger `gemma4:e4b` (environ 6,6 Go, conseillé) ou `gemma4:e2b` (environ 4,6 Go, moins fiable).
      Il demande ton accord. Ctrl+C arrête le téléchargement, qui reprend au même endroit la fois suivante.
    - « Choisir un autre serveur » : LM Studio, OpenAI, Hugging Face, ou l'adresse d'un serveur que tu as déjà (un pod RunPod par exemple).
-2. **« Ouvrir un jeu… »** : colle le dossier du jeu, puis choisis la langue du jeu et celle de la traduction.
+2. **« Ouvrir un jeu… »** : la première fois, le programme propose de créer le dossier des jeux, `Hoshi2Star/Jeux` dans ton dossier
+   personnel. Mets-y une **copie** de chaque jeu, un dossier par jeu, puis « Réessayer ». Ensuite, choisis le jeu dans la liste, puis sa langue
+   et celle de la traduction. « Autre dossier… » permet de coller le chemin d'un jeu rangé ailleurs.
 3. **« Tout faire »** : le programme cherche les noms, les traduit, puis demande combien de lignes traduire.
    - « Tout traduire directement » : il traduit tout, contrôle, et écrit le zip dans le dossier du jeu, sans autre question.
    - « Choisir un nombre… » : il traduit ce nombre de lignes, te les montre (20 au plus), puis repose la question pour le reste.
@@ -45,12 +47,17 @@ taper, aucune IA nécessaire.
 Bon à savoir :
 
 - Un jeu entier peut prendre des heures. **Ctrl+C** arrête proprement ; « Tout faire » reprend là où tu en étais.
-- Si des noms, des lignes ou des erreurs critiques restent, le programme dit combien et s'arrête avant le zip. Corrige-les dans
-  l'app, puis choisis de nouveau « Tout faire ». Le menu ne corrige pas les traductions.
+- Si des lignes ont une erreur critique, le programme montre les 10 premières, dit pourquoi, et propose de les corriger tout de suite. Il
+  contrôle de nouveau, puis écrit le zip quand plus rien ne bloque.
+- **« Corriger les lignes bloquées »** fait la même chose à tout moment, aussi pour les lignes sans traduction. La traduction actuelle est
+  déjà écrite : modifie-la, puis Entrée. Vide ou inchangée, la ligne est laissée telle quelle. Garde les codes du jeu comme `\V[1]` : le programme
+  dit lequel manque. Un texte sur plusieurs lignes se tape ligne par ligne. Un nom, ou une ligne qui ne bloque pas, se corrige dans l'app.
+- Le dossier des jeux se change dans « Réglages ». Le programme n'y déplace, n'y copie et n'y efface aucun jeu. Un jeu un niveau plus bas
+  (archive extraite) est trouvé ; un raccourci (lien) n'est pas suivi ; ce qui n'est pas reconnu est compté.
 - Pour un jeu Wolf RPG empaqueté, il demande l'accord avant de déchiffrer, car cela change le dossier : travaille sur une copie.
 - Hugging Face, OpenAI ou un serveur protégé demandent une clé API, à donner avant de lancer le programme
   ([Serveur et pauses](#serveur-et-pauses)).
-- Échap revient en arrière. Une touche tapée pendant une longue étape est oubliée (Linux, macOS). Les autres lignes du menu font une seule étape à la fois.
+- Échap revient en arrière, sauf pendant que tu écris un texte : laisse-le vide. « Quitter » termine le programme. Une touche tapée pendant une longue étape est oubliée (Linux, macOS). Les autres lignes du menu font une seule étape à la fois.
 
 ## Parcours habituel, avec les commandes
 
@@ -96,6 +103,9 @@ Options communes : `--json`, `--data-dir <dossier>` (une autre base que celle de
 echo '[{"id": "37bbe061-e319-4fa4-a338-2c4e05c21db6", "target": "Aoi"}]' | hoshi2star-cli set 3fa94c21
 ```
 
+**Phrase voisine recopiée.** Si le modèle ajoute à une ligne le texte de la suivante, la réponse est refusée et la ligne redemandée seule, deux
+fois au plus. Sans bonne réponse, elle reste non traduite et comptée en échec (code 3).
+
 **Export.** Il est refusé si une ligne n'est pas traduite ou a une erreur QA critique. Aucune option ne contourne ce refus.
 Une marque technique `⟦ph_…⟧` restée dans une traduction est une erreur critique (`unknown_placeholder`).
 Pour un essai en jeu avant la fin, l'app a un export de debug.
@@ -117,6 +127,8 @@ read -rs HOSHI2STAR_API_KEY && export HOSHI2STAR_API_KEY
 - Le proxy d'un pod RunPod coupe une requête après 100 s (erreur 524). Le lot, de lignes ou de termes, est alors coupé en
   deux et les suivants gardent la taille qui passe. Une ligne ou un terme coupé même seul est compté en échec, et la commande
   continue (code 3). Trois d'affilée l'arrêtent (code 5) ; ce qui est déjà enregistré le reste.
+
+- `games_dir` : dossier des jeux du menu, en chemin complet. Vide : `Hoshi2Star/Jeux` dans ton dossier personnel. L'app le garde sans l'utiliser.
 
 ## Arrêter et reprendre
 

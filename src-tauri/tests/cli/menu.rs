@@ -33,6 +33,11 @@ fn ready() -> (World, MockServer, String) {
     (world, server, id)
 }
 
+/// From "Open a game…", without a games folder, to the path of a game.
+fn other_folder(menu: &mut Terminal) {
+    menu.choose(&["Ce dossier n'existe pas", "Créer ce dossier", BACK], 1);
+}
+
 /// The menu, on the actions of the only project.
 fn project_menu(world: &World) -> Terminal {
     let mut menu = Terminal::menu(world);
@@ -68,6 +73,7 @@ fn a_whole_game_from_its_folder_to_the_zip() {
     let mut menu = Terminal::menu(&world);
 
     menu.choose(&[PROJECTS], 0);
+    other_folder(&mut menu);
     menu.answer(&["Dossier du jeu"], "'~/Mon Jeu'");
     menu.choose(&["Langue du jeu", "zh"], 0);
     // Just under French, the language of the settings.
@@ -552,6 +558,7 @@ fn a_server_and_its_model_are_chosen_in_the_settings() {
 
     // A silent server changes nothing.
     menu.choose(&["plus tard", PROJECTS], 1);
+    menu.choose(&["Que changer ?", "Ne rien changer"], 0);
     menu.choose(&["Quel serveur ?", "Ne rien changer"], 0);
     menu.choose(&["Quelle adresse ?", "une autre adresse"], 1);
     menu.answer(&["Adresse du serveur"], "http://127.0.0.1:9/v1");
@@ -561,6 +568,7 @@ fn a_server_and_its_model_are_chosen_in_the_settings() {
 
     // Another server: its address, then one of its models. A key is refused.
     menu.press("\u{1b}[B\r");
+    menu.choose(&["Que changer ?", "Ne rien changer"], 0);
     menu.choose(&["Quel serveur ?", "Ne rien changer"], 4);
     menu.answer(&["Adresse du serveur"], "https://u:sk-secret@hote/v1");
     menu.answer(&["HOSHI2STAR_API_KEY", "Adresse du serveur"], &server.url());
@@ -583,6 +591,7 @@ fn a_packed_game_is_decrypted_only_after_a_yes() {
     let mut menu = Terminal::menu(&world);
     let mut open = |down| {
         menu.choose(&[PROJECTS], 0);
+        other_folder(&mut menu);
         menu.answer(&["Dossier du jeu"], &format!("\"{}\"", game.display()));
         menu.choose(&["Langue du jeu", "zh"], 0);
         menu.choose(&["Traduire en", "zh"], 0);
@@ -603,9 +612,101 @@ fn a_known_game_keeps_its_languages() {
     world.data(&["open", game.to_str().unwrap(), "--to", "en"]);
     let mut menu = Terminal::menu(&world);
     menu.choose(&[PROJECTS], 1);
+    other_folder(&mut menu);
     menu.answer(&["Dossier du jeu"], game.to_str().unwrap());
     menu.choose(&["Langue du jeu", "zh"], 0);
     menu.choose(&["Traduire en", "zh"], 0);
     menu.choose(&["d'autres langues", "ja → en", "Rouvrir", "Non"], 0);
     menu.read(&["rouvert", LINES, ACTIONS]);
+}
+
+#[test]
+fn a_game_is_chosen_in_the_games_folder() {
+    let world = World::new();
+    let server = MockServer::start();
+    world.use_server(&server);
+    let usual = world.path().join("Hoshi2Star/Jeux");
+    let mut menu = Terminal::menu(&world);
+
+    // Proposed with its path, created, and still empty.
+    menu.choose(&[PROJECTS], 0);
+    menu.choose(
+        &[
+            "une copie",
+            usual.to_str().unwrap(),
+            "Créer ce dossier",
+            BACK,
+        ],
+        0,
+    );
+    menu.read(&[
+        "Dossier créé",
+        "Aucun jeu à traduire ici",
+        "Réessayer",
+        BACK,
+    ]);
+    assert!(usual.is_dir());
+
+    world.game_named("mz", "Hoshi2Star/Jeux/Un jeu");
+    world.game_named("mv", "Hoshi2Star/Jeux/Archive/Dedans");
+    packed_game(&world, "こんにちは");
+    std::fs::rename(world.path().join("wolf"), usual.join("Loup")).unwrap();
+    std::fs::create_dir(usual.join("Photos")).unwrap();
+    menu.press("\r");
+    let list = menu.choose(&["Quel jeu ?", "Autre dossier…", BACK], 2);
+    for line in [
+        "1 (Photos)",
+        "Archive/Dedans · RPG Maker MV/MZ",
+        "Loup · Wolf RPG · à déchiffrer",
+        "Un jeu · RPG Maker MV/MZ",
+    ] {
+        assert!(list.contains(line), "{line}: {list}");
+    }
+    assert!(!list.contains("déjà"), "{list}");
+    menu.choose(&["Langue du jeu", "zh"], 0);
+    menu.choose(&["Traduire en", "zh"], 0);
+    menu.choose(&["Projet créé", ACTIONS], 11);
+
+    // Known now: straight to what can be done with it.
+    menu.choose(&[PROJECTS], 1);
+    let list = menu.choose(&["Quel jeu ?", "Autre dossier…", BACK], 2);
+    assert_eq!(list.matches("déjà dans les projets").count(), 1, "{list}");
+    assert!(list.contains("Un jeu · RPG Maker MV/MZ · déjà"), "{list}");
+    let shown = menu.choose(&[ACTIONS, "Quitter"], 12);
+    assert!(!shown.contains("Langue du jeu"), "{shown}");
+    assert_eq!(menu.ended(), Some(0));
+    assert_eq!(
+        world.data(&["list"])["projects"].as_array().unwrap().len(),
+        1
+    );
+}
+
+#[test]
+fn another_games_folder_is_chosen_in_the_settings() {
+    let (world, _server, _id) = ready();
+    let before: Value = serde_json::from_str(&settings(&world)).unwrap();
+    assert!(before.get("games_dir").is_none());
+    std::fs::write(world.path().join("fichier"), "").unwrap();
+    world.game_named("mv", "Mes jeux/Deux");
+    let folder = world.path().join("Mes jeux");
+    let mut menu = Terminal::menu(&world);
+
+    menu.choose(&[PROJECTS], 2);
+    menu.choose(&["Que changer ?", "Ne rien changer"], 1);
+    menu.answer(
+        &["Hoshi2Star/Jeux", "Nouveau dossier des jeux"],
+        "~/fichier",
+    );
+    menu.answer(
+        &["Ce n'est pas un dossier", "Nouveau dossier des jeux"],
+        "~/Mes jeux",
+    );
+    menu.choose(&["n'ont pas été déplacés", PROJECTS], 1);
+    menu.read(&["Deux · RPG Maker MV/MZ", "Autre dossier…", BACK]);
+
+    let mut after: Value = serde_json::from_str(&settings(&world)).unwrap();
+    assert_eq!(after["games_dir"], folder.to_str().unwrap());
+    after.as_object_mut().unwrap().remove("games_dir");
+    assert_eq!(after, before);
+    assert!(folder.join("Deux/www/data").is_dir());
 }

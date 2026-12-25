@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::cli::args::{ConfigAction, ModelArgs, ServerArgs};
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Notice, Outcome};
-use crate::cli::{api_key, Context, API_KEY_VARIABLE};
+use crate::cli::{api_key, games, Context, API_KEY_VARIABLE};
 use crate::commands::translate::get_provider_models;
 use crate::core::settings::{
     check_batch_size, is_plain_server_url, provider_preset, Settings, SettingsError, SETTING_KEYS,
@@ -62,6 +62,9 @@ fn shown(context: &Context, settings: &Settings, lang: Lang) -> Outcome {
     if !settings.provider_url.is_empty() && !is_plain_server_url(&settings.provider_url) {
         values["provider_url"] = json!("***");
     }
+    // The usual folder is not written in the file.
+    let games_dir = games::folder(&settings.games_dir, dirs::home_dir().as_deref());
+    values["games_dir"] = json!(games_dir.map(|dir| dir.to_string_lossy().into_owned()));
     let fields = values
         .as_object()
         .into_iter()

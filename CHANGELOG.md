@@ -10,7 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 - Remember the work and rest durations chosen in "Translate all".
 - Add `hoshi2star-cli`, a program for the terminal that goes from the game folder to the translated zip: open a game, prepare the glossary, translate, check, correct and export. It shares the database and settings of the app.
   - Output is readable and coloured, with a progress bar and a menu, or a single JSON object with `--json` for another program or an AI.
-  - Without a command, its menu translates a whole game with nothing to type: open a game with its languages, then "Do everything" looks for the names, translates them, asks how many lines to translate (all of them, or a number, whose lines are shown before it asks again), checks and builds the zip. It can be stopped and goes on from there; it stops before the zip when something is left to correct in the app.
+  - Without a command, its menu translates a whole game with nothing to type: open a game with its languages, then "Do everything" looks for the names, translates them, asks how many lines to translate (all of them, or a number, whose lines are shown before it asks again), checks and builds the zip. It can be stopped and goes on from there; it stops before the zip when something is left to correct.
+  - The games to translate can be kept in one folder, `Hoshi2Star/Jeux` in your home by default, created only if you accept: "Open a game" lists what it holds, with the engine and the games already open. It can be changed in "Settings"; a path can still be typed. Games are never moved, copied or deleted.
+  - The lines that block the export are shown with the reason in plain words, and can be corrected in the menu, starting from the current text. The check is done again after each one.
   - On the first launch, or when the server or its model is missing, the menu explains how to install or start Ollama, offers to download a model with a progress bar, or lets you choose another server. It never installs Ollama itself.
   - The export is refused while a line is untranslated or has a critical QA error.
   - The API key is read from `HOSHI2STAR_API_KEY` only, and is never written or shown.
@@ -24,6 +26,7 @@ Format: [Keep a Changelog](https://keepachangelog.com) — [Semantic Versioning]
 - Explain, in French and in English, that the app must be updated when the database comes from a newer, incompatible version.
 
 ### Fixed
+- Fix the text of the next or previous line being added to a translation by the model, saved with a QA score of 100, then blocking the export (RPG Maker MV/MZ). The answers are now checked against the translations of their neighbours in the same request and in the same run. The faulty line alone is asked again, without its neighbours, twice at most; without a good answer it stays untranslated and counts as a failure. A line from an earlier run keeps its text and is marked to review. This applies to the app and to `hoshi2star-cli`; what the QA accepts has not changed.
 - Fix a technical mark invented by the model (`⟦ph_N⟧`, `⟦ph_7⟧`…) being saved as a good translation, with a QA score of 100, and reaching the game. An answer holding a mark the source does not have is now refused and asked again; if every attempt has one, the line stays untranslated. This applies to the app, to `hoshi2star-cli`, to A/B comparisons and to glossary terms.
   - A mark already saved, typed by hand or imported is a new critical QA error, "Technical mark left in the translation", which blocks the export.
   - Such a translation no longer enters the translation memory, and an older one is no longer suggested or reused.

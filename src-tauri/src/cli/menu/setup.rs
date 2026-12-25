@@ -27,11 +27,23 @@ enum Line<'a> {
 }
 
 impl Menu<'_> {
-    /// Show the settings, then choose a server and one of its models.
+    /// Show the settings, then change the server or the games folder.
     pub(super) fn settings(&self) -> Result<u8, dialoguer::Error> {
         let code = self.print(self.command(&["config"]));
         if code != exit::OK {
             return Ok(code);
+        }
+        let lang = self.lang();
+        let lines = [
+            lang.tr("Le serveur et son modèle", "The server and its model"),
+            lang.tr("Le dossier des jeux", "The games folder"),
+            lang.tr("Ne rien changer", "Change nothing"),
+        ];
+        let prompt = lang.tr("Que changer ?", "What to change?");
+        match self.choose(prompt, &lines, 0)? {
+            Some(0) => {}
+            Some(1) => return self.change_games_folder(),
+            _ => return Ok(exit::OK),
         }
         let done = self.change_server()?;
         if done.is_err() {
