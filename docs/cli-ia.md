@@ -6,7 +6,7 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
 ## Règles
 
 - **Ton rôle : régler, lancer, rendre le résultat. Tu ne corriges pas les traductions et tu ne relis pas tout le jeu** : cela
-  coûte trop de tokens. L'utilisateur corrige dans la page du navigateur, dans l'app, ou te demande une correction précise.
+  coûte trop de tokens. L'utilisateur lit et corrige dans la page du navigateur (`hoshi2star-cli web <projet>`, ou le menu), dans l'app, ou te demande une correction précise.
 - N'affiche que les totaux : filtre la sortie de `qa`, `segments` et `glossary list`, qui peuvent être très longues.
 - Ajoute `--json` à chaque commande. Teste `exitCode` et `error.code`, jamais le texte des messages.
 - **Demande l'accord de l'utilisateur avant** :

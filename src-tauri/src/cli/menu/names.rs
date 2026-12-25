@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 
+use super::web::Back;
 use super::Menu;
 use crate::cli::entries::Entry;
 use crate::cli::glossary::{corrected_in_page, lines_to_redo, Corrected};
@@ -79,10 +80,10 @@ impl Menu<'_> {
             };
             let Some(chosen) = chosen.checked_sub(to_page) else {
                 (first, place) = (0, 0);
-                if self.names_in_page(id)? {
-                    continue;
+                match self.names_in_page(id)? {
+                    Back::GoOn | Back::Here => continue,
+                    Back::Stop => return Ok(exit::OK),
                 }
-                return Ok(exit::OK);
             };
             match chosen.checked_sub(names.len()) {
                 None => {
@@ -249,12 +250,12 @@ impl Menu<'_> {
         );
     }
 
-    /// Correct the names in the page. False to stop there.
-    fn names_in_page(&self, id: &str) -> Result<bool, dialoguer::Error> {
+    /// Correct the names in the page.
+    fn names_in_page(&self, id: &str) -> Result<Back, dialoguer::Error> {
         match self.send_to_page(id, Screen::Names) {
             Some(page) => self.is_back(&page),
             // Said: the names can still be corrected here.
-            None => Ok(true),
+            None => Ok(Back::Here),
         }
     }
 
@@ -375,6 +376,8 @@ impl Menu<'_> {
     /// accepted. False to stop there.
     pub(super) fn names_agree(&self, id: &str) -> Result<Result<bool, u8>, dialoguer::Error> {
         let lang = self.lang();
+        // The page first (WB-D18), until it cannot be opened.
+        let mut first = 0;
         loop {
             if let Err(code) = self.offer_corrected(id)? {
                 return Ok(Err(code));
@@ -410,29 +413,28 @@ impl Menu<'_> {
             if let Some(hidden @ 1..) = pairs.len().checked_sub(PAIRS) {
                 self.say_hidden(hidden);
             }
-            let mut lines: Vec<String> = names
-                .iter()
-                .map(|name| {
-                    let (source, target) = (text(name, "source"), text(name, "target"));
-                    lang.tr(
-                        format!("Corriger {source} → {target}"),
-                        format!("Correct {source} → {target}"),
-                    )
-                })
-                .collect();
-            lines.push(in_browser(lang));
+            let mut lines = vec![in_browser(lang)];
+            lines.extend(names.iter().map(|name| {
+                let (source, target) = (text(name, "source"), text(name, "target"));
+                lang.tr(
+                    format!("Corriger {source} → {target}"),
+                    format!("Correct {source} → {target}"),
+                )
+            }));
             lines.push(lang.tr("Continuer ainsi", "Go on like this"));
             lines.push(lang.tr("Retour", "Back"));
             let question = lang.tr(
                 "Le même nom aurait deux traductions dans le jeu. Que faire ?",
                 "The same name would have two translations in the game. What to do?",
             );
-            match self.choose(question, &lines, 0)? {
-                Some(chosen) if chosen < names.len() => self.correct_name(id, names[chosen])?,
-                Some(chosen) if chosen == names.len() => {
-                    if !self.names_in_page(id)? {
-                        return Ok(Ok(false));
-                    }
+            match self.choose(question, &lines, first)? {
+                Some(0) => match self.names_in_page(id)? {
+                    Back::GoOn => {}
+                    Back::Here => first = 1,
+                    Back::Stop => return Ok(Ok(false)),
+                },
+                Some(chosen) if chosen <= names.len() => {
+                    self.correct_name(id, names[chosen - 1])?;
                 }
                 Some(chosen) if chosen == names.len() + 1 => return Ok(Ok(true)),
                 _ => return Ok(Ok(false)),

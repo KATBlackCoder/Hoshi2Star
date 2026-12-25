@@ -6,14 +6,16 @@ use crate::cli::output::Lang;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Everything,
-    Status,
-    /// Also in the list of projects.
-    Web,
+    /// To the page, on this game.
     Review,
     Export,
     More,
     Leave,
     Quit,
+    /// In the list of projects only: to the page, without a game.
+    Web,
+    /// What the page does, for a computer without a browser.
+    Here,
     Check,
     Correct,
     PointedOut,
@@ -26,12 +28,9 @@ pub enum Entry {
     Remove,
 }
 
-/// The first level. [`Entry::Correct`] is added to it when lines are known to
-/// prevent the export.
-pub const MAIN: [Entry; 8] = [
+/// The first level.
+pub const MAIN: [Entry; 6] = [
     Entry::Everything,
-    Entry::Status,
-    Entry::Web,
     Entry::Review,
     Entry::Export,
     Entry::More,
@@ -39,8 +38,8 @@ pub const MAIN: [Entry; 8] = [
     Entry::Quit,
 ];
 
-/// Under [`Entry::Review`].
-pub const REVIEW: [Entry; 4] = [
+/// Under [`Entry::Here`].
+pub const HERE: [Entry; 4] = [
     Entry::Check,
     Entry::Correct,
     Entry::PointedOut,
@@ -48,7 +47,8 @@ pub const REVIEW: [Entry; 4] = [
 ];
 
 /// Under [`Entry::More`].
-pub const MORE: [Entry; 6] = [
+pub const MORE: [Entry; 7] = [
+    Entry::Here,
     Entry::Options,
     Entry::Scan,
     Entry::TranslateNames,
@@ -64,9 +64,12 @@ impl Entry {
                 "Tout faire : noms, traduction, contrôle, zip",
                 "Do everything: names, translation, check, zip",
             ),
-            Self::Status => lang.tr("Voir l'avancement", "Show the progress"),
             Self::Web => lang.tr("Ouvrir dans le navigateur", "Open in the browser"),
-            Self::Review => lang.tr("Relire et corriger…", "Read and correct…"),
+            Self::Review => lang.tr(
+                "Relire et corriger dans le navigateur",
+                "Read and correct in the browser",
+            ),
+            Self::Here => lang.tr("Corriger sans navigateur…", "Correct without a browser…"),
             Self::Export => lang.tr("Exporter le jeu", "Export the game"),
             Self::More => lang.tr("Plus d'options…", "More options…"),
             Self::Leave => lang.tr("Changer de projet", "Change project"),
@@ -95,10 +98,10 @@ impl Entry {
         }
     }
 
-    /// The entry of the first level that leads to this one.
+    /// The entry that leads to this one; none at the first level.
     fn group(self) -> Option<Self> {
-        if REVIEW.contains(&self) {
-            Some(Self::Review)
+        if HERE.contains(&self) {
+            Some(Self::Here)
         } else if MORE.contains(&self) {
             Some(Self::More)
         } else {
@@ -117,13 +120,22 @@ impl Entry {
         match self.group() {
             Some(group) => format!(
                 "{}{}{}",
-                quoted(group),
+                group.named(lang),
                 lang.tr(", puis ", ", then "),
                 quoted(self)
             ),
             None => quoted(self),
         }
     }
+}
+
+/// Where the names are read and corrected, in a message.
+pub fn names_in_page(lang: Lang) -> String {
+    let entry = Entry::Review.named(lang);
+    lang.tr(
+        format!("{entry}, écran Noms"),
+        format!("{entry}, screen Names"),
+    )
 }
 
 #[cfg(test)]
@@ -136,7 +148,8 @@ mod tests {
         assert_eq!(named(Entry::Everything), "« Tout faire »");
         assert_eq!(
             named(Entry::Correct),
-            "« Relire et corriger… », puis « Corriger les lignes bloquées »"
+            "« Plus d'options… », puis « Corriger sans navigateur… », puis « Corriger les lignes \
+             bloquées »"
         );
         assert_eq!(
             Entry::Scan.named(Lang::En),

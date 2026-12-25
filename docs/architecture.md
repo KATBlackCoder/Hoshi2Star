@@ -39,7 +39,7 @@ Documents liés : [terminologie](architecture/terminology.md) (architecture dét
 ```
 
 Le programme `hoshi2star-cli` (`cli/`, ADR-011) remplace les deux premières couches : il appelle directement les cœurs
-`*_core` de `core/` et de `commands/`, et `llm/`. Il sert aussi une page web (`src/web/`, ADR-012), à ce PC seulement :
+`*_core` de `core/` et de `commands/`, et `llm/`. Il sert aussi une page web (`src/web/`, ADR-012), à ce PC seulement. Le terminal prépare et lance, la page sert à lire et à décider (WB-D18) :
 
 ```
 navigateur ── src/web/ ──HTTP 127.0.0.1──► cli/web/ ──► core/ ──► SQLite
@@ -77,7 +77,7 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `run.rs` | `translate` : reçoit les `RunEvents`, tient l'état du run et l'affichage. |
 | `menu.rs` | Menu sans argument, dans un terminal : questions (langues, nombre de lignes) ; il construit des lignes de commande, sauf pour les corrections et le retrait d'un projet. |
 | `menu/games.rs`, `games.rs` | « Ouvrir un jeu… » et choix du dossier des jeux ; recherche des jeux de ce dossier, en lecture seule. |
-| `entries.rs` | Entrées du menu d'un jeu, sur deux niveaux. Les messages y prennent leur nom : ils ne peuvent pas en citer une absente. |
+| `entries.rs` | Entrées du menu d'un jeu : six au premier niveau, puis « Plus d'options… », puis « Corriger sans navigateur… ». Les messages y prennent leur nom : ils ne peuvent pas en citer une absente. |
 | `menu/ending.rs` | Fin d'un export : résumé, puis question ; ouverture du dossier dans le gestionnaire de fichiers. |
 | `menu/names.rs`, `menu/project.rs` | Relire, corriger, ajouter, retirer les noms (`glossary …`), noms qui se contredisent ; dossier introuvable et retrait d'un projet (`delete_project_core`). |
 | `menu/correct.rs`, `reasons.rs` | Lignes bloquées ou signalées, par le code de `set` et la liste de l'export ; erreurs QA en mots simples, pour le menu seul. |
@@ -101,7 +101,7 @@ Aucune règle métier non plus. Erreurs : `{ "error": { "code", "message" } }`, 
 | `answer.rs`, `link.rs` | Réponses et erreurs JSON ; ce que le terminal et la page partagent : jeu et écran attendus, lignes bloquées, noms corrigés dans la page dont les lignes restent à proposer. |
 | `position.rs`, `lines_per_page.rs` | Dernière ligne lue de chaque jeu, lignes par page (et leur limite, 200) : petits fichiers du dossier de données. |
 | `page.rs` | Page incluse dans le programme (`rust-embed`), depuis `dist-web/`. Sans elle, tout compile et le programme dit comment la fabriquer. |
-| `../menu/web.rs`, `../opening.rs` | Entrées du menu, attente de la page (lignes, noms) ; ouverture du navigateur et des dossiers. |
+| `../menu/web.rs`, `../opening.rs` | Entrées du menu, attente de la page (lignes, noms), suite dans le terminal si le navigateur ne s'ouvre pas ; ouverture du navigateur et des dossiers. |
 
 ### `commands/` — couche IPC
 

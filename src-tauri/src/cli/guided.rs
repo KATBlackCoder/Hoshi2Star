@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use crate::cli::entries::Entry;
+use crate::cli::entries::{self, Entry};
 use crate::cli::output::{exit, Block, CliError, CommandResult, Lang, Mark};
 use crate::cli::segments::{one_line, Blocked};
 
@@ -85,7 +85,12 @@ pub trait Steps {
     /// there; the error is an exit code, already explained.
     fn names_agree(&self, id: &str) -> Result<Result<bool, u8>, dialoguer::Error>;
     /// How many of the `left` lines; none to stop. `again` after a batch.
-    fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error>;
+    fn how_many(
+        &self,
+        id: &str,
+        left: i64,
+        again: bool,
+    ) -> Result<Option<Amount>, dialoguer::Error>;
     /// What prevents the export of the project.
     fn blocked(&self, id: &str) -> Result<Blocked, CliError>;
     /// Offer to correct these lines now, here or in the page.
@@ -146,10 +151,11 @@ pub fn check(steps: &dyn Steps, id: &str) -> u8 {
         return qa.exit;
     }
     if !is_blocked(&qa.data) {
-        say_pointed_out(steps, count(&qa.data, "/segmentsTotal") as usize);
+        let lines = count(&qa.data, "/segmentsTotal") as usize;
+        say_pointed_out(steps, lines, Entry::PointedOut);
         return qa.exit;
     }
-    if let Err(error) = show_blocked(steps, id) {
+    if let Err(error) = show_blocked(steps, id, Entry::PointedOut) {
         say_error(steps, &error);
         return error.exit;
     }
@@ -168,8 +174,9 @@ fn is_blocked(qa: &Value) -> bool {
     count(qa, "/untranslatedCount") > 0 || count(qa, "/report/criticalCount") > 0
 }
 
-/// Show the lines whose translation prevents the export, and why.
-fn show_blocked(steps: &dyn Steps, id: &str) -> Result<(), CliError> {
+/// Show the lines whose translation prevents the export, and why. `see`: the
+/// entry that shows those only pointed out.
+fn show_blocked(steps: &dyn Steps, id: &str, see: Entry) -> Result<(), CliError> {
     let lang = steps.lang();
     let blocked = steps.blocked(id)?;
     let critical: Vec<_> = blocked
@@ -205,16 +212,16 @@ fn show_blocked(steps: &dyn Steps, id: &str) -> Result<(), CliError> {
             ));
         }
     }
-    say_pointed_out(steps, blocked.pointed_out.len());
+    say_pointed_out(steps, blocked.pointed_out.len(), see);
     Ok(())
 }
 
-fn say_pointed_out(steps: &dyn Steps, lines: usize) {
+fn say_pointed_out(steps: &dyn Steps, lines: usize, see: Entry) {
     if lines == 0 {
         return;
     }
     let lang = steps.lang();
-    let (lines, entry) = (lang.lines(lines), Entry::PointedOut.named(lang));
+    let (lines, entry) = (lang.lines(lines), see.named(lang));
     steps.say(Block::Line(
         Mark::Plain,
         lang.tr(
@@ -310,12 +317,12 @@ impl Sequence<'_> {
                 format!(
                     "Écris leur traduction ({}), puis choisis de nouveau « Tout faire » : la suite \
                      reprendra ici.",
-                    Entry::Names.named(lang)
+                    entries::names_in_page(lang)
                 ),
                 format!(
                     "Write their translation ({}), then choose \"Do everything\" again: it will \
                      go on from here.",
-                    Entry::Names.named(lang)
+                    entries::names_in_page(lang)
                 ),
             ),
         )
@@ -339,7 +346,7 @@ impl Sequence<'_> {
         let lang = self.lang;
         let mut again = false;
         while left > 0 {
-            let Some(amount) = self.steps.how_many(left, again)? else {
+            let Some(amount) = self.steps.how_many(self.id, left, again)? else {
                 return Err(self.stopped_here());
             };
             let Amount::Lines(number) = amount else {
@@ -425,15 +432,15 @@ impl Sequence<'_> {
             lang.tr(
                 format!(
                     "Un nom à corriger ? De préférence avant de continuer : {}. Une ligne qui \
-                     bloque l'export pourra être corrigée après le contrôle ; pour une autre : {}.",
-                    Entry::Names.named(lang),
-                    Entry::Web.named(lang)
+                     bloque l'export pourra être corrigée après le contrôle ; pour une autre, \
+                     même endroit, écran Lignes.",
+                    entries::names_in_page(lang)
                 ),
                 format!(
                     "A name to correct? Preferably before you go on: {}. A line that blocks the \
-                     export can be corrected after the check; for another one: {}.",
-                    Entry::Names.named(lang),
-                    Entry::Web.named(lang)
+                     export can be corrected after the check; for another one, same place, screen \
+                     Lines.",
+                    entries::names_in_page(lang)
                 ),
             ),
         ));
@@ -447,10 +454,12 @@ impl Sequence<'_> {
                 .step(lang.tr("Contrôler", "Check"), &["qa", self.id])?
                 .data;
             if !is_blocked(&qa) {
-                say_pointed_out(self.steps, count(&qa, "/segmentsTotal") as usize);
+                let lines = count(&qa, "/segmentsTotal") as usize;
+                say_pointed_out(self.steps, lines, Entry::Review);
                 return Ok(());
             }
-            show_blocked(self.steps, self.id).map_err(|error| self.refuse(&error))?;
+            show_blocked(self.steps, self.id, Entry::Review)
+                .map_err(|error| self.refuse(&error))?;
             match self.steps.correct(self.id)? {
                 Correcting::Done => {}
                 Correcting::Refused => break qa,
@@ -490,11 +499,11 @@ impl Sequence<'_> {
             lang.tr(
                 format!(
                     "Corrige-les ({}), puis choisis de nouveau « Tout faire » pour finir.",
-                    Entry::Correct.named(lang)
+                    Entry::Review.named(lang)
                 ),
                 format!(
                     "Correct them ({}), then choose \"Do everything\" again to finish.",
-                    Entry::Correct.named(lang)
+                    Entry::Review.named(lang)
                 ),
             ),
         )
@@ -778,7 +787,12 @@ mod tests {
             })
         }
 
-        fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error> {
+        fn how_many(
+            &self,
+            _: &str,
+            left: i64,
+            again: bool,
+        ) -> Result<Option<Amount>, dialoguer::Error> {
             let question = if again { "again" } else { "how many" };
             self.ran.borrow_mut().push(format!("{question} {left}"));
             let mut amounts = self.amounts.borrow_mut();
@@ -999,7 +1013,7 @@ mod tests {
     fn the_check_alone_names_the_entry_that_corrects() {
         let game = Fake::new(0);
         assert_eq!(check(&game, "id"), exit::OK);
-        assert!(!game.says("Corriger"));
+        assert!(!game.says("Corriger les lignes"));
         game.critical.set(1);
         assert_eq!(check(&game, "id"), exit::OK);
         assert!(game.says("Chat 0.") && game.says("Corriger les lignes bloquées"));

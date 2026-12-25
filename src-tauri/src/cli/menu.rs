@@ -25,7 +25,7 @@ use crate::cli::guided::{self, Amount, Correcting, Reply, Steps};
 use crate::cli::output::{exit, printable, Block, CliError, CommandResult, Lang, Mark};
 use crate::cli::segments::{self, one_line, Blocked};
 use crate::cli::web::link::{Counting, Link};
-use crate::cli::web::Server;
+use crate::cli::web::{Screen, Server, Target};
 use crate::cli::{projects, signals, Context};
 use crate::core::projects::list_projects_core;
 use crate::core::settings::GAME_LANGUAGES;
@@ -205,11 +205,20 @@ impl Steps for Menu<'_> {
         Menu::names_agree(self, id)
     }
 
-    fn how_many(&self, left: i64, again: bool) -> Result<Option<Amount>, dialoguer::Error> {
+    fn how_many(
+        &self,
+        id: &str,
+        left: i64,
+        again: bool,
+    ) -> Result<Option<Amount>, dialoguer::Error> {
         let lang = self.context.lang();
         let lines = [
             lang.tr("Tout traduire directement", "Translate everything now"),
             lang.tr("Choisir un nombre…", "Choose a number…"),
+            lang.tr(
+                "Tout traduire, et relire dans le navigateur",
+                "Translate everything, and read in the browser",
+            ),
             if again {
                 lang.tr("S'arrêter là", "Stop here")
             } else {
@@ -229,6 +238,15 @@ impl Steps for Menu<'_> {
                         return Ok(Some(amount));
                     }
                 }
+                Some(2) => {
+                    // Without a page, already said, the lines are translated all
+                    // the same.
+                    let _ = self.open_page(Target {
+                        project_id: Some(id.to_string()),
+                        screen: Screen::Lines,
+                    });
+                    return Ok(Some(Amount::Everything));
+                }
                 _ => return Ok(None),
             }
         }
@@ -247,14 +265,15 @@ impl Steps for Menu<'_> {
             "Corriger ces lignes maintenant ?",
             "Correct these lines now?",
         );
+        // Reading and deciding are done in the page (WB-D18).
         let lines = [
+            lang.tr("Oui, dans le navigateur", "Yes, in the browser"),
             lang.tr("Oui, ici", "Yes, here"),
-            lang.tr("Corriger dans le navigateur", "Correct in the browser"),
             lang.tr("Non", "No"),
         ];
         match self.choose(question, &lines, 0)? {
-            Some(0) if self.correct_lines(id)?.written => Ok(Correcting::Done),
-            Some(1) => self.correct_in_page(id),
+            Some(0) => self.correct_in_page(id),
+            Some(1) if self.correct_lines(id)?.written => Ok(Correcting::Done),
             _ => Ok(Correcting::Refused),
         }
     }
@@ -262,9 +281,10 @@ impl Steps for Menu<'_> {
 
 impl Menu<'_> {
     /// Which keys to use, just above the main lists. `escape`: what Esc does.
-    fn say_keys(&self, escape: &str) {
+    /// `web`: the entry of this list that opens the page.
+    fn say_keys(&self, escape: &str, web: Entry) {
         let lang = self.context.lang();
-        self.say_page();
+        self.say_page(web);
         self.say_line(
             Mark::Plain,
             lang.tr(
@@ -436,7 +456,7 @@ impl Menu<'_> {
                 lines.push(Entry::Web.label(lang));
             }
             lines.push(lang.tr("Quitter", "Quit"));
-            self.say_keys(&lang.tr("quitter", "quit"));
+            self.say_keys(&lang.tr("quitter", "quit"), Entry::Web);
             let title = lang.tr("Quel projet ?", "Which project?");
             let quit = Ended { code, quit: true };
             let ended = match self.choose(title, &lines, 0)? {
@@ -445,7 +465,7 @@ impl Menu<'_> {
                     None => self.project(&projects[chosen])?,
                     Some(0) => self.open()?,
                     Some(1) => Ended::back(self.settings()?),
-                    Some(2) if web => Ended::back(self.show_page(None)),
+                    Some(2) if web => Ended::back(self.show_page()),
                     Some(_) => quit,
                 },
             };
@@ -575,28 +595,25 @@ impl Menu<'_> {
         self.link.forget_blocked();
         let mut code = exit::OK;
         loop {
-            let mut entries = entries::MAIN.to_vec();
-            let blocked = self.link.blocked().filter(|count| *count > 0);
-            if blocked.is_some() {
-                entries.insert(1, Entry::Correct);
-            }
-            let labels: Vec<String> = entries
-                .iter()
-                .map(|entry| match (entry, blocked) {
-                    (Entry::Correct, Some(count)) => {
-                        format!("{} ({})", entry.label(lang), lang.number(count as i64))
-                    }
-                    _ => entry.label(lang),
-                })
-                .collect();
-            self.say_keys(&lang.tr("retour", "back"));
+            let blocked = self.link.blocked();
+            let to_correct = |count: usize| {
+                let count = lang.number(count as i64);
+                lang.tr(format!("{count} à corriger"), format!("{count} to correct"))
+            };
+            let labels = entries::MAIN.map(|entry| match (entry, blocked) {
+                (Entry::Review, Some(count @ 1..)) => {
+                    format!("{} ({})", entry.label(lang), to_correct(count))
+                }
+                _ => entry.label(lang),
+            });
+            self.say_keys(&lang.tr("retour", "back"), Entry::Review);
+            self.say_progress(&project.id, blocked.map(to_correct));
             let chosen = self.choose(project.title.clone(), &labels, 0)?;
-            let ended = match chosen.map_or(Entry::Leave, |chosen| entries[chosen]) {
+            let ended = match chosen.map_or(Entry::Leave, |chosen| entries::MAIN[chosen]) {
                 Entry::Leave => return Ok(Ended::back(code)),
                 Entry::Quit => return Ok(Ended { code, quit: true }),
-                Entry::Review => self.more(project, Entry::Review, &entries::REVIEW, code)?,
-                Entry::More => self.more(project, Entry::More, &entries::MORE, code)?,
-                entry => self.act(project, entry)?,
+                Entry::Review => Next::Here(self.review(&project.id)),
+                entry => self.act(project, entry, code)?,
             };
             match ended {
                 Next::Here(last) => code = last,
@@ -621,15 +638,39 @@ impl Menu<'_> {
             let Some(entry) = chosen.and_then(|chosen| entries.get(chosen)) else {
                 return Ok(Next::Here(code));
             };
-            match self.act(project, *entry)? {
+            match self.act(project, *entry, code)? {
                 Next::Here(last) => code = last,
                 away => return Ok(away),
             }
         }
     }
 
-    /// Do what an entry says.
-    fn act(&self, project: &Known, entry: Entry) -> Result<Next, dialoguer::Error> {
+    /// Where the game is, above its menu. Nothing is checked for it: what is
+    /// left to correct is only said once something had to count it.
+    fn say_progress(&self, id: &str, to_correct: Option<String>) {
+        let lang = self.context.lang();
+        let stats = super::runtime().and_then(|runtime| {
+            runtime.block_on(async {
+                let state = self.context.state().await?;
+                projects::stats(self.context, &state, id).await
+            })
+        });
+        // Only information: the entries say what is wrong with the database.
+        let Ok(stats) = stats else { return };
+        let done = lang.number(stats.total_segments - stats.untranslated_count);
+        let total = lang.number(stats.total_segments);
+        let mut line = lang.tr(
+            format!("Lignes traduites : {done} sur {total}"),
+            format!("Lines translated: {done} of {total}"),
+        );
+        if let Some(to_correct) = to_correct {
+            line += &format!(" · {to_correct}");
+        }
+        self.say_line(Mark::Plain, line);
+    }
+
+    /// Do what an entry says. `code`: the one of the last command.
+    fn act(&self, project: &Known, entry: Entry, code: u8) -> Result<Next, dialoguer::Error> {
         let id = project.id.as_str();
         let run = |command: &[&str]| self.print(self.command(&[command, &[id]].concat()));
         let code = match entry {
@@ -653,8 +694,8 @@ impl Menu<'_> {
                 Some(ended) => return Ok(Next::Away(ended)),
                 None => exit::OK,
             },
-            Entry::Status => run(&["status"]),
-            Entry::Web => self.show_page(Some(id)),
+            Entry::More => return self.more(project, entry, &entries::MORE, code),
+            Entry::Here => return self.more(project, entry, &entries::HERE, code),
             Entry::Options => run(&["options"]),
             Entry::Scan => run(&["glossary", "scan"]),
             Entry::TranslateNames => run(&["glossary", "translate"]),
@@ -668,8 +709,8 @@ impl Menu<'_> {
             Entry::Correct => self.correct_lines(id)?.exit,
             Entry::PointedOut => self.pointed_out(id)?,
             Entry::Names => self.names(id)?,
-            // Not actions: the lists deal with them.
-            Entry::Review | Entry::More | Entry::Leave | Entry::Quit => exit::OK,
+            // Not actions of these lists, which deal with them.
+            Entry::Review | Entry::Web | Entry::Leave | Entry::Quit => code,
         };
         Ok(Next::Here(code))
     }

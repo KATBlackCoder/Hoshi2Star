@@ -1,6 +1,6 @@
 {
   "opening": "Opening…",
-  "notOpened": "Open this page from the terminal: \"Open in the browser\".",
+  "notOpened": "Open this page from the terminal, with its menu.",
   "stopped": "The program is stopped. Start it again from the terminal.",
   "stoppedDrafts": "What you typed stays here: copy it before you close the tab.",
   "game": "Game",

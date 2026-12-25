@@ -1,6 +1,7 @@
 //! The page of the browser, from the menu: one server, started by the first
 //! opening and stopped with the menu.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use super::Menu;
@@ -12,12 +13,39 @@ use crate::cli::web::link::{Waiting, WaitingFor};
 use crate::cli::web::{open_page, Screen, Server, Target};
 
 impl Menu<'_> {
-    /// "Open in the browser". Returns the exit code.
-    pub(super) fn show_page(&self, id: Option<&str>) -> u8 {
-        self.open_page(self.context.target(id.map(str::to_string)))
+    /// "Open in the browser", from the list of projects. Returns the exit code.
+    pub(super) fn show_page(&self) -> u8 {
+        self.open_page(self.context.target(None))
+            .err()
+            .unwrap_or(exit::OK)
     }
 
-    pub(super) fn open_page(&self, target: Target) -> u8 {
+    /// "Read and correct in the browser": the lines to correct if some are
+    /// known, else the last line read. Returns the exit code.
+    pub(super) fn review(&self, id: &str) -> u8 {
+        let mut target = self.context.target(Some(id.to_string()));
+        // Not the number of the list: the page may have changed it since.
+        let blocked = self.link.blocked().unwrap_or(0);
+        if target.screen == Screen::Lines && blocked > 0 {
+            target.screen = Screen::ToCorrect;
+        }
+        let opened = self.open_page(target);
+        if opened != Ok(true) {
+            let (lang, entry) = (self.lang(), Entry::Here.named(self.lang()));
+            self.say_line(
+                Mark::Plain,
+                lang.tr(
+                    format!("Sans navigateur : {entry}."),
+                    format!("Without a browser: {entry}."),
+                ),
+            );
+        }
+        opened.err().unwrap_or(exit::OK)
+    }
+
+    /// Whether the browser opened: its address is given otherwise. The error is
+    /// an exit code, already explained.
+    pub(super) fn open_page(&self, target: Target) -> Result<bool, u8> {
         let mut page = self.page.borrow_mut();
         let server = match page.take() {
             Some(server) => Ok(server),
@@ -26,23 +54,20 @@ impl Menu<'_> {
             }),
         };
         match server {
-            Ok(server) => {
-                open_page(self.context, page.insert(server), target);
-                exit::OK
-            }
+            Ok(server) => Ok(open_page(self.context, page.insert(server), target)),
             Err(error) => {
                 say_error(self, &error);
-                error.exit
+                Err(error.exit)
             }
         }
     }
 
-    /// A reminder above the main lists.
-    pub(super) fn say_page(&self) {
+    /// A reminder above the main lists, with their entry that opens the page.
+    pub(super) fn say_page(&self, entry: Entry) {
         if self.page.borrow().is_none() {
             return;
         }
-        let (lang, entry) = (self.lang(), Entry::Web.named(self.lang()));
+        let (lang, entry) = (self.lang(), entry.named(self.lang()));
         self.say_line(
             Mark::Plain,
             lang.tr(
@@ -92,27 +117,56 @@ impl Menu<'_> {
             project_id: Some(id.to_string()),
             screen,
         };
-        (self.open_page(target.clone()) == exit::OK).then_some(InPage {
+        let is_open = self.open_page(target.clone()).ok()?;
+        Some(InPage {
             _waiting: waiting,
             target,
+            is_open: Cell::new(is_open),
         })
     }
 
-    /// Whether to go on after the page; false to stop there.
-    pub(super) fn is_back(&self, page: &InPage<'_>) -> Result<bool, dialoguer::Error> {
+    /// Wait for the user, who is in the page. If the browser did not open, they
+    /// may use the address, or correct here.
+    pub(super) fn is_back(&self, page: &InPage<'_>) -> Result<Back, dialoguer::Error> {
         let lang = self.lang();
-        let lines = [
-            lang.tr("Continuer", "Go on"),
-            lang.tr("Rouvrir la page", "Open the page again"),
-            lang.tr("S'arrêter là", "Stop here"),
-        ];
         let id = page.target.project_id.as_deref().unwrap_or_default();
+        let go_on = lang.tr("Continuer", "Go on");
+        let again = lang.tr("Rouvrir la page", "Open the page again");
+        let stop = lang.tr("S'arrêter là", "Stop here");
         loop {
-            let prompt = lang.tr(
-                "Corrige dans la page, puis appuie sur Entrée pour continuer",
-                "Correct in the page, then press Enter to go on",
-            );
-            match self.choose(prompt, &lines, 0)? {
+            let (prompt, lines) = if page.is_open.get() {
+                (
+                    lang.tr(
+                        "Corrige dans la page, puis appuie sur Entrée pour continuer",
+                        "Correct in the page, then press Enter to go on",
+                    ),
+                    vec![go_on.clone(), again.clone(), stop.clone()],
+                )
+            } else {
+                (
+                    lang.tr(
+                        "Le navigateur ne s'est pas ouvert. Que faire ?",
+                        "The browser did not open. What to do?",
+                    ),
+                    vec![
+                        lang.tr("Corriger ici", "Correct here"),
+                        lang.tr(
+                            "Continuer : j'ai corrigé avec cette adresse",
+                            "Go on: I corrected with this address",
+                        ),
+                        lang.tr("Donner une nouvelle adresse", "Give another address"),
+                        stop.clone(),
+                    ],
+                )
+            };
+            let mut chosen = self.choose(prompt, &lines, 0)?;
+            if !page.is_open.get() {
+                if chosen == Some(0) {
+                    return Ok(Back::Here);
+                }
+                chosen = chosen.map(|chosen| chosen - 1);
+            }
+            match chosen {
                 Some(0) if self.is_page_exporting(id) => self.say_line(
                     Mark::Warn,
                     lang.tr(
@@ -120,11 +174,12 @@ impl Menu<'_> {
                         "The page is exporting this game: wait for the end, then go on.",
                     ),
                 ),
-                Some(0) => return Ok(true),
+                Some(0) => return Ok(Back::GoOn),
                 Some(1) => {
-                    self.open_page(page.target.clone());
+                    let is_open = self.open_page(page.target.clone());
+                    page.is_open.set(is_open == Ok(true));
                 }
-                _ => return Ok(false),
+                _ => return Ok(Back::Stop),
             }
         }
     }
@@ -133,9 +188,20 @@ impl Menu<'_> {
     pub(super) fn correct_in_page(&self, id: &str) -> Result<Correcting, dialoguer::Error> {
         let lang = self.lang();
         let Some(page) = self.send_to_page(id, Screen::ToCorrect) else {
-            return Ok(Correcting::Refused);
+            let question = lang.tr("Corriger ces lignes ici ?", "Correct these lines here?");
+            let is_done = self.yes_or_no(question, true)? && self.correct_lines(id)?.written;
+            return Ok(if is_done {
+                Correcting::Done
+            } else {
+                Correcting::Refused
+            });
         };
-        while self.is_back(&page)? {
+        loop {
+            match self.is_back(&page)? {
+                Back::GoOn => {}
+                Back::Here if self.correct_lines(id)?.written => return Ok(Correcting::Done),
+                Back::Here | Back::Stop => return Ok(Correcting::Stopped),
+            }
             match self.blocked(id) {
                 Ok(blocked) if blocked.total == 0 => return Ok(Correcting::Done),
                 Ok(blocked) => {
@@ -151,7 +217,6 @@ impl Menu<'_> {
                 Err(error) => say_error(self, &error),
             }
         }
-        Ok(Correcting::Stopped)
     }
 }
 
@@ -159,4 +224,13 @@ impl Menu<'_> {
 pub(super) struct InPage<'a> {
     _waiting: WaitingFor<'a>,
     target: Target,
+    is_open: Cell<bool>,
+}
+
+/// What the user does after the page.
+pub(super) enum Back {
+    GoOn,
+    /// Correct in the terminal: the browser did not open.
+    Here,
+    Stop,
 }

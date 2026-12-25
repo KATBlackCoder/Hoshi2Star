@@ -1,6 +1,6 @@
 {
   "opening": "Ouverture…",
-  "notOpened": "Ouvre cette page depuis le terminal : « Ouvrir dans le navigateur ».",
+  "notOpened": "Ouvre cette page depuis le terminal, par son menu.",
   "stopped": "Le programme est arrêté. Relance-le depuis le terminal.",
   "stoppedDrafts": "Tes saisies restent affichées ici : copie-les avant de fermer l'onglet.",
   "game": "Jeu",

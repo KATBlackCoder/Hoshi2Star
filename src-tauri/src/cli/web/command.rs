@@ -13,8 +13,9 @@ use crate::cli::glossary::corrected_in_page;
 use crate::cli::output::{exit, printable, Block, CliError, CommandResult, Mark, Outcome};
 use crate::cli::{opening, projects, shell_quoted, signals, Context};
 
-/// Show the page in the browser, or say where it is.
-pub fn open_page(context: &Context, server: &Server, target: Target) {
+/// Show the page in the browser, or say where it is. Returns whether the browser
+/// opened.
+pub fn open_page(context: &Context, server: &Server, target: Target) -> bool {
     let lang = context.lang();
     let say = |mark, text| context.ui.notice_block(Block::Line(mark, text));
     if !page::is_there() {
@@ -35,7 +36,7 @@ pub fn open_page(context: &Context, server: &Server, target: Target) {
                 "Page open in the browser.",
             ),
         );
-        return;
+        return true;
     }
     say(
         Mark::Warn,
@@ -45,6 +46,7 @@ pub fn open_page(context: &Context, server: &Server, target: Target) {
         ),
     );
     say_address(context, server, target);
+    false
 }
 
 /// An address typed by hand has no time limit, but opens the page once too.
