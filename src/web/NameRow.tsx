@@ -6,13 +6,17 @@ import { TableCell, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { Changed } from "./Changed";
 import { useNumber } from "./format";
-import { DetailRow } from "./PageTable";
+import { CURRENT_ROW, DetailRow } from "./PageTable";
+import { StateMark, type State } from "./StateMark";
 import type { Name, Status } from "./types";
 import type { Draft } from "./useDrafts";
 import { targetOf } from "./useNames";
 
-/** Name, translation, example, lines, action. */
+/** Name, translation, example, lines, state. */
 export const COLUMNS = 5;
+
+/** A name has no error of its own: at most, another one contradicts it. */
+export type NameState = Exclude<State, "toCorrect">;
 
 interface NameRowProps {
   status: Pick<Status, "sourceLang" | "targetLang">;
@@ -20,6 +24,9 @@ interface NameRowProps {
   place: string;
   name: Name;
   isLinked: boolean;
+  state: NameState;
+  /** The last one edited. */
+  isActive: boolean;
   draft: Draft | undefined;
   isSaving: boolean;
   error: string | undefined;
@@ -37,8 +44,11 @@ interface NameRowProps {
 
 /** `リン → Rin · 12 lines`, and what there is to say about it. */
 export const NameRow = memo(function NameRow(props: NameRowProps) {
-  const { status, place, name, isLinked, draft, isSaving, error } = props;
+  const { status, place, name, isLinked, state, isActive } = props;
   const {
+    draft,
+    isSaving,
+    error,
     field,
     onFocus,
     onType,
@@ -85,14 +95,16 @@ export const NameRow = memo(function NameRow(props: NameRowProps) {
     error !== undefined ||
     linesToRedo + linesProtected > 0;
   const example = name.examples[0];
+  const color = isActive ? CURRENT_ROW : "hover:bg-transparent";
 
   return (
     <>
       <TableRow
         role="row"
         className={cn(
-          "grid grid-cols-[1fr_auto] items-center gap-x-3 hover:bg-transparent max-md:px-3 max-md:py-1.5 md:table-row",
+          "grid grid-cols-[1fr_auto] items-center gap-x-3 max-md:px-3 max-md:py-1.5 md:table-row",
           hasDetails && "border-b-0",
+          color,
         )}
       >
         <TableCell role="cell" className="max-md:p-0 md:py-1">
@@ -117,7 +129,7 @@ export const NameRow = memo(function NameRow(props: NameRowProps) {
             aria-label={t("translationOf", { source: name.source })}
             aria-invalid={isBlank}
             autoComplete="off"
-            className="text-base md:text-base"
+            className="bg-card text-base font-medium md:text-base"
             placeholder={t("names.none")}
             value={text}
             onFocus={() => onFocus(place)}
@@ -139,7 +151,7 @@ export const NameRow = memo(function NameRow(props: NameRowProps) {
         </TableCell>
         <TableCell
           role="cell"
-          className="text-muted-foreground tabular-nums max-md:p-0 md:py-1 md:text-right"
+          className="text-xs text-muted-foreground tabular-nums max-md:p-0 md:py-1 md:text-right"
         >
           {number(name.lines)}
           <span className="md:hidden">
@@ -175,25 +187,24 @@ export const NameRow = memo(function NameRow(props: NameRowProps) {
               </Button>
             </div>
           ) : (
-            <Button
-              size="xs"
-              variant="ghost"
-              className="min-h-6 text-muted-foreground max-md:px-0"
-              aria-label={t("names.removeOne", { source: name.source })}
-              aria-expanded={isRemoving}
-              onClick={() => setRemoving(!isRemoving)}
-            >
-              {t("names.remove")}
-            </Button>
+            <div className="flex items-center justify-between gap-2">
+              <StateMark state={state} word={t(`names.states.${state}`)} />
+              <Button
+                size="xs"
+                variant="ghost"
+                className="min-h-6 font-normal text-muted-foreground max-md:px-0"
+                aria-label={t("names.removeOne", { source: name.source })}
+                aria-expanded={isRemoving}
+                onClick={() => setRemoving(!isRemoving)}
+              >
+                {t("names.remove")}
+              </Button>
+            </div>
           )}
         </TableCell>
       </TableRow>
       {hasDetails && (
-        <DetailRow
-          columns={COLUMNS}
-          indent="md:pl-63"
-          className="hover:bg-transparent"
-        >
+        <DetailRow columns={COLUMNS} indent="md:pl-63" className={color}>
           {isChanged && (
             <Changed
               title={t("names.changed")}

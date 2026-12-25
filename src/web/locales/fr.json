@@ -1,6 +1,6 @@
 {
   "opening": "Ouverture…",
-  "notOpened": "Ouvre cette page depuis le terminal : « Ouvrir dans le navigateur ».",
+  "notOpened": "Ouvre cette page depuis le terminal, par son menu.",
   "stopped": "Le programme est arrêté. Relance-le depuis le terminal.",
   "stoppedDrafts": "Tes saisies restent affichées ici : copie-les avant de fermer l'onglet.",
   "game": "Jeu",
@@ -18,6 +18,7 @@
     "names": "Noms",
     "progress": "Avancement"
   },
+  "toCorrectCount": "{{number}} à corriger",
   "running": "Travail en cours sur ce jeu",
   "runningCount": "Traduction en cours : {{done}} sur {{total}} lignes",
   "seeProgress": "Voir l'avancement",
@@ -46,6 +47,7 @@
     "state": "État"
   },
   "states": {
+    "good": "Bonne",
     "pointedOut": "Signalée",
     "translated": "Traduite",
     "untranslated": "Non traduite"
@@ -98,13 +100,18 @@
   "retry": "Réessayer",
   "withoutName": "Lignes déjà traduites sans « {{target}} » ({{source}}). Tu peux les corriger ici à la main.",
   "names": {
+    "states": {
+      "good": "Bon",
+      "pointedOut": "Signalé",
+      "untranslated": "Non traduit",
+      "translated": "Traduit"
+    },
     "search": "Chercher un nom ou sa traduction",
     "add": "Ajouter un nom…",
     "scope": "Corriger un nom ne change que ce jeu. Le retirer vaut pour tous tes jeux.",
     "source": "Nom dans le jeu",
     "example": "Exemple dans le jeu",
     "lines": "Lignes",
-    "action": "Action",
     "none": "sans traduction",
     "contradict": "Des noms se contredisent",
     "contradictAbout": "Le même nom aurait deux traductions dans le jeu. Corrige l'un des deux, ou laisse-les ainsi si c'est voulu.",
@@ -148,7 +155,14 @@
     "linesOf_other": "lignes"
   },
   "progress": {
-    "done": "{{done}} lignes traduites sur {{total}}",
+    "translated": "Traduites",
+    "of": "sur {{total}}",
+    "left": "Restantes",
+    "toCorrect": "À corriger",
+    "beforeExport": "avant l'export",
+    "withUntranslated": "non traduites comprises",
+    "readLines": "Relire les lignes traduites",
+    "correct": "Au dernier contrôle, des lignes empêchaient l'export. Corrige-les d'abord.",
     "idle": "Rien en cours",
     "next": "La suite",
     "translate": "Dans le terminal, {{action}} traduit ce qui reste puis fabrique le zip.",
@@ -162,6 +176,7 @@
     "unsaved_other": "{{count}} saisies de ce jeu ne sont pas enregistrées : elles ne seront pas dans le zip.",
     "anyway": "Exporter sans",
     "back": "Revenir",
+    "gameReady": "Ton jeu est prêt",
     "ready": "Le zip est prêt.",
     "unchanged": "Rien de nouveau depuis le dernier zip : celui-ci a le même contenu.",
     "lines": "Lignes",

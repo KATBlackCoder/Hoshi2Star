@@ -471,6 +471,66 @@ it("shows the progress, and what to do in the terminal", async () => {
   ).toBeVisible();
 });
 
+describe("what is shown at a glance", () => {
+  const checks = (server: ReturnType<typeof fakeServer>) =>
+    server.sent("GET").filter(({ path }) => path.includes("/check"));
+
+  it("tells the state of a line by a word too, and never that it is right without a check", async () => {
+    const server = fakeServer([
+      ["\\V[1]枚", "Des pièces"],
+      ["はい", "Oui"],
+      ["いいえ", ""],
+    ]);
+    open(server);
+    expect(await row("はい")).toHaveTextContent("Traduite");
+    expect(await row("\\V[1]枚")).toHaveTextContent("Traduite");
+    expect(await row("いいえ")).toHaveTextContent("Non traduite");
+
+    await userEvent.click(screen.getByRole("button", { name: /^À corriger/ }));
+    await waitFor(async () =>
+      expect(await row("\\V[1]枚")).toHaveTextContent("À corriger"),
+    );
+    expect(await field("\\V[1]枚")).toBeInvalid();
+    expect(await row("いいえ")).toHaveTextContent("Non traduite");
+    expect(await field("いいえ")).not.toBeInvalid();
+    fireEvent.change(await field("\\V[1]枚"), {
+      target: { value: "\\V[1] pièces" },
+    });
+    fireEvent.keyDown(await field("\\V[1]枚"), { key: "Enter" });
+    await waitFor(async () =>
+      expect(await row("\\V[1]枚")).toHaveTextContent("Bonne"),
+    );
+  });
+
+  it("counts what is left to correct beside the screens, without any check for it", async () => {
+    const server = fakeServer([
+      ["\\V[1]枚", "Des pièces"],
+      ["はい", "Oui"],
+    ]);
+    server.session.target.screen = "progress";
+    open(server);
+    await screen.findByRole("progressbar");
+    expect(screen.queryByText("À corriger")).toBeNull();
+    // Nothing is known: the export is what comes next.
+    expect(screen.getByText(/Tu peux exporter le jeu ici/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Lignes" }));
+    await field("はい");
+    expect(checks(server)).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole("button", { name: /^À corriger/ }));
+    const count = { name: "Lignes · 1 à corriger" };
+    expect(await screen.findByRole("button", count)).toBeVisible();
+    const before = checks(server).length;
+    await userEvent.click(screen.getByRole("button", { name: "Avancement" }));
+    expect(screen.getByText("À corriger").parentElement).toHaveTextContent("1");
+    expect(checks(server)).toHaveLength(before);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Voir les lignes à corriger" }),
+    );
+    expect(await field("\\V[1]枚")).toBeVisible();
+  });
+});
+
 describe("opening", () => {
   it("changes the ticket for a session, and erases it from the address", async () => {
     const server = fakeServer([]);
@@ -515,6 +575,7 @@ describe("export", () => {
     await userEvent.click(await button());
 
     expect(await screen.findByText("Le zip est prêt.")).toBeVisible();
+    expect(screen.getByText("Ton jeu est prêt")).toBeVisible();
     expect(screen.getByText("/jeux/un/hoshi2star.zip")).toBeVisible();
     expect(screen.getByText("1 sur 1")).toBeVisible();
     expect(screen.getByText(/ne connaît pas les accents/)).toBeVisible();

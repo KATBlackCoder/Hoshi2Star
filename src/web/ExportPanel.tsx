@@ -1,5 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { CircleCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ApiError, type Api } from "./api";
 import { useExplain, useNumber } from "./format";
@@ -12,9 +13,18 @@ interface ExportProps {
   names: Session["names"];
 }
 
-export function ExportButton({ status, exporting, names }: ExportProps) {
+export function ExportButton({
+  status,
+  exporting,
+  names,
+  isMain = true,
+}: ExportProps & {
+  /** Whether it is what to do now. */
+  isMain?: boolean;
+}) {
   return (
     <Button
+      variant={isMain ? "default" : "outline"}
       className="justify-self-start"
       disabled={status.busy || exporting.isRunning}
       onClick={exporting.ask}
@@ -92,10 +102,14 @@ function Done({
   });
   const total = number(status.stats.totalSegments);
   return (
-    <>
-      <p role="status" className="font-medium">
-        {t(done.unchanged ? "export.unchanged" : "export.ready")}
-      </p>
+    <div className="grid gap-2 rounded-lg border border-good bg-good/10 p-3">
+      <div role="status">
+        <p className="flex items-center gap-2 text-base font-semibold">
+          <CircleCheck aria-hidden className="size-5 shrink-0 text-good" />
+          {t("export.gameReady")}
+        </p>
+        <p>{t(done.unchanged ? "export.unchanged" : "export.ready")}</p>
+      </div>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4">
         <dt className="text-muted-foreground">{t("export.lines")}</dt>
         <dd>{t("export.linesDone", { total })}</dd>
@@ -113,11 +127,7 @@ function Done({
       )}
       <p>{t("export.play")}</p>
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="outline"
-          disabled={folder.isPending}
-          onClick={() => folder.mutate()}
-        >
+        <Button disabled={folder.isPending} onClick={() => folder.mutate()}>
           {t("export.openFolder")}
         </Button>
         <Button variant="ghost" onClick={close}>
@@ -132,7 +142,7 @@ function Done({
               })}
         </span>
       </div>
-    </>
+    </div>
   );
 }
 

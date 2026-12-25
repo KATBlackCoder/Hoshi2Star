@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::cli::args::{GlossaryAction, GlossaryListArgs, ModelArgs, ProjectArg, TermArgs};
-use crate::cli::entries::Entry;
+use crate::cli::entries::{names_in_page, Entry};
 use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::progress::Meter;
 use crate::cli::web::link::Link;
@@ -810,12 +810,12 @@ async fn translate(
                     format!(
                         "{count} termes sans réponse utilisable ({reason}). Pour les écrire \
                          toi-même : {}.",
-                        Entry::Names.named(lang)
+                        names_in_page(lang)
                     ),
                     format!(
                         "{count} terms without a usable answer ({reason}). To write them \
                          yourself: {}.",
-                        Entry::Names.named(lang)
+                        names_in_page(lang)
                     ),
                 ),
                 lang.tr(
@@ -854,12 +854,12 @@ async fn translate(
                     format!(
                         "Regarde les noms avant de traduire les lignes : une erreur se \
                          retrouverait dans tout le jeu. Pour les corriger : {}.",
-                        Entry::Names.named(lang)
+                        names_in_page(lang)
                     ),
                     format!(
                         "Look at the names before translating the lines: a mistake would spread \
                          to the whole game. To correct them: {}.",
-                        Entry::Names.named(lang)
+                        names_in_page(lang)
                     ),
                 ),
                 lang.tr(

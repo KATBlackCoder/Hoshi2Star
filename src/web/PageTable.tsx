@@ -70,6 +70,10 @@ export function PageTable({
   );
 }
 
+/** Where the user is: a line on its left, under the details too. */
+export const CURRENT_ROW =
+  "bg-accent/40 shadow-[inset_3px_0_0_var(--primary)] hover:bg-accent/40";
+
 /** What there is to say about the row above, over the whole width. */
 export function DetailRow({
   columns,

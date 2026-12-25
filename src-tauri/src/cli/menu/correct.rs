@@ -283,7 +283,7 @@ impl Menu<'_> {
                 }
                 Some(chosen) if more && chosen == page.len() => first = last,
                 Some(chosen) if chosen == page_entry => {
-                    self.open_page(Target {
+                    let _ = self.open_page(Target {
                         project_id: Some(id.to_string()),
                         screen: Screen::PointedOut,
                     });

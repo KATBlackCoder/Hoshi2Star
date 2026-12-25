@@ -12,6 +12,17 @@
 @source "../components/brand";
 @source "../lib/highlight-utils.tsx";
 
+/* The states of a line or a name (WB-20), from the colours of the theme, darker or
+   lighter with the text so that an icon stands out in both. */
+@theme inline {
+  --color-good: color-mix(in oklab, var(--chart-4) 65%, var(--foreground));
+  --color-pointed-out: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--star) 65%, var(--seal)) 80%,
+    var(--foreground)
+  );
+}
+
 /* Fonts of the system: nothing to download, and Japanese is there already
    (WB-7). The names only choose a Japanese shape before a Chinese one. */
 @theme inline {

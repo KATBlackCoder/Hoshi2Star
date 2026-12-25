@@ -9,7 +9,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useExplain, useNumber } from "./format";
-import { COLUMNS, NameRow } from "./NameRow";
+import { COLUMNS, NameRow, type NameState } from "./NameRow";
 import { PageTable } from "./PageTable";
 import { merged } from "./rows";
 import type { Name, Names, Status } from "./types";
@@ -80,8 +80,8 @@ export function NameList(props: NameListProps) {
       names: merged(kept.names, found.terms, isEdited),
     });
   }
-  const pairs = props.withPairs ? found?.contradictions : undefined;
-  const top = useMemo(() => pairRows(pairs ?? []), [pairs]);
+  const onTop = props.withPairs ? found?.contradictions : undefined;
+  const top = useMemo(() => pairRows(onTop ?? []), [onTop]);
   const list = useMemo(
     () =>
       kept.names.map((name) => ({
@@ -113,6 +113,7 @@ export function NameList(props: NameListProps) {
     () => [...top, ...list].map((row) => row.place),
     [top, list],
   );
+  const [active, setActive] = useState<string | null>(null);
   const focused = useRef<string | null>(null);
   const shown = useRef<string[]>([]);
   useEffect(() => {
@@ -128,6 +129,7 @@ export function NameList(props: NameListProps) {
   }, [places]);
   const onFocus = useCallback((place: string) => {
     focused.current = place;
+    setActive(place);
   }, []);
 
   const { type, drop } = drafts;
@@ -163,6 +165,21 @@ export function NameList(props: NameListProps) {
     [places, next],
   );
 
+  const pairs = found?.contradictions ?? [];
+  const contradictory = new Set(
+    pairs.flatMap(({ name, inside }) => [name.id, inside.id]),
+  );
+  // The others are only counted: a name may be one of them.
+  const areAllKnown = pairs.length >= (found?.contradictory ?? 0);
+  const stateOf = (name: Name): NameState =>
+    !name.target
+      ? "untranslated"
+      : contradictory.has(name.id)
+        ? "pointedOut"
+        : areAllKnown
+          ? "good"
+          : "translated";
+
   const rows = (rows: Row[]) =>
     rows.map(({ place, name, isLinked }) => (
       <NameRow
@@ -171,6 +188,8 @@ export function NameList(props: NameListProps) {
         place={place}
         name={name}
         isLinked={isLinked}
+        state={stateOf(name)}
+        isActive={place === active}
         draft={drafts.get(name.id)}
         isSaving={names.saving.has(name.id)}
         error={names.errors.get(name.id)}
@@ -184,7 +203,7 @@ export function NameList(props: NameListProps) {
         showLines={showLines}
       />
     ));
-  const hidden = (found?.contradictory ?? 0) - (pairs?.length ?? 0);
+  const hidden = (found?.contradictory ?? 0) - (onTop?.length ?? 0);
   return (
     <PageTable
       label={t("screens.names")}
@@ -193,7 +212,7 @@ export function NameList(props: NameListProps) {
         { name: t("columns.target") },
         { name: t("names.example") },
         { name: t("names.lines"), width: "w-20 md:text-right" },
-        { name: t("names.action"), width: "w-48" },
+        { name: t("columns.state"), width: "w-48" },
       ]}
       isBusy={isLoading}
       box={box}

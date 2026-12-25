@@ -152,6 +152,8 @@ describe("names", () => {
         (source) => `Traduction de : ${source}`,
       ),
     );
+    const states = (word: string) => screen.queryAllByText(word).length;
+    expect([states("Signalé"), states("Bon")]).toEqual([6, 0]);
     // One text for the two places of a name.
     fireEvent.change(fields[0], { target: { value: "Rin" } });
     expect(fields[3]).toHaveValue("Rin");
@@ -162,8 +164,25 @@ describe("names", () => {
     );
     const rinField = await field("リン");
     expect(rinField).toHaveValue("Rin");
+    expect([states("Signalé"), states("Bon")]).toEqual([0, 3]);
     // The next one of the top has gone with it.
     await waitFor(() => expect(rinField).toHaveFocus());
+  });
+
+  it("says of no name that it is good while others contradict it out of sight", async () => {
+    const [rin, village] = [name("リン", "Lynn"), name("リン村", "Rinville")];
+    const server = fakeServer([["はい", "Oui"]]);
+    server.names = [rin, village, name("門", "")];
+    server.contradictions = [{ name: village, inside: rin }];
+    server.session.target.screen = "names";
+    render(<App opening={Promise.resolve(server.session)} />);
+    await screen.findByText("Des noms se contredisent");
+    // A search does not bring the pairs.
+    await userEvent.type(screen.getByRole("searchbox"), "村");
+    expect(await screen.findByText("Traduit")).toBeVisible();
+    expect(screen.queryByText("Bon")).toBeNull();
+    await userEvent.clear(screen.getByRole("searchbox"));
+    expect(await screen.findByText("Non traduit")).toBeVisible();
   });
 
   it("keeps what was typed from screen to screen, also when a name cannot be saved", async () => {

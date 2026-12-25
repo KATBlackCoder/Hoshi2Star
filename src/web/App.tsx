@@ -152,6 +152,10 @@ function Workspace({ session }: { session: Session }) {
     corrections.count,
     drafts,
   );
+  const { step } = exporting;
+  // Nothing was left to correct in what was just exported.
+  const isExported = step?.name === "ended" && "done" in step.ended;
+  const toCorrect = isExported ? 0 : check.result?.toCorrect;
   const error = projectId ? status.error : projects.error;
 
   const unsaved = drafts.count;
@@ -175,6 +179,7 @@ function Workspace({ session }: { session: Session }) {
         screen={screen}
         status={status.data}
         isExporting={exporting.isRunning}
+        toCorrect={toCorrect}
         go={go}
       />
       {error && (
@@ -196,7 +201,8 @@ function Workspace({ session }: { session: Session }) {
           status={status.data}
           exporting={exporting}
           names={session.names}
-          toCorrect={() => go(projectId, "toCorrect")}
+          left={toCorrect}
+          show={(screen) => go(projectId, screen)}
         />
       ) : screen === "names" ? (
         <NamesScreen

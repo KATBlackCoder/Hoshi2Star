@@ -5,13 +5,16 @@ use std::process::Stdio;
 
 use serde_json::{json, Value};
 
-use crate::menu::{blocked_menu, file_manager, hold_project, project_menu, ready, translated};
+use crate::menu::{
+    blocked_menu, file_manager, hold_project, project_menu, ready, translated, without_browser,
+};
 use crate::terminal::{ended, plain, wait_until, Terminal};
 use crate::world::{block_on, finish, World};
 
 const PROJECTS: &str = "Réglages (serveur";
 const ACTIONS: &str = "Changer de projet";
 const OPEN: &str = "Ouvrir dans le navigateur";
+const REVIEW: &str = "Relire et corriger dans le navigateur";
 const WAIT: &str = "Corrige dans la page, puis appuie sur Entrée pour continuer";
 const STOP: &str = "S'arrêter là";
 const FIXED: &str = "Or \\V[1] pièces";
@@ -120,7 +123,7 @@ fn everything_waits_for_the_page_then_goes_to_the_zip() {
     menu.pick(&["Bloque encore", ACTIONS], "Tout faire");
     menu.pick(
         &["Corriger ces lignes maintenant ?"],
-        "Corriger dans le navigateur",
+        "Oui, dans le navigateur",
     );
     menu.read(&["Page ouverte", WAIT, STOP]);
     let page = Page::enter(&opened(&asked));
@@ -158,19 +161,26 @@ fn escape_stops_there_without_the_zip() {
     menu.pick(&[ACTIONS], "Tout faire");
     menu.pick(
         &["Corriger ces lignes maintenant ?"],
-        "Corriger dans le navigateur",
+        "Oui, dans le navigateur",
     );
     menu.read(&[WAIT, STOP]);
     menu.press("\u{1b}");
-    let shown = menu.read(&["Arrêté avant l'export : 1 ligne", "bloquées (1)", ACTIONS]);
+    let shown = menu.read(&["Arrêté avant l'export : 1 ligne", "1 à corriger)", ACTIONS]);
 
     // The count of the menu follows what the page writes.
     let page = Page::enter(&opened(&asked));
-    menu.pick_in(&shown, "Relire et corriger");
+    menu.pick_in(&shown, REVIEW);
+    let shown = menu.read(&["Page ouverte", ACTIONS, "Quitter"]);
+    let target = &Page::enter(&opened(&asked)).session["target"];
+    assert_eq!(*target, json!({ "projectId": id, "screen": "toCorrect" }));
     page.correct(&id);
-    menu.pick(&["Voir les lignes signalées", "Retour"], "Retour");
-    let shown = menu.read(&["Relire et corriger", ACTIONS, "Quitter"]);
-    assert!(!plain(&shown).contains("bloquées"), "{shown}");
+    menu.pick_in(&shown, REVIEW);
+    let shown = menu.read(&["Page ouverte", ACTIONS, "Quitter"]);
+    let shown = plain(&shown);
+    let (_, list) = shown.split_once("Page ouverte").unwrap();
+    assert!(!list.contains("à corriger"), "{list}");
+    let target = &Page::enter(&opened(&asked)).session["target"];
+    assert_eq!(*target, json!({ "projectId": id, "screen": "lines" }));
     assert!(!world.path().join("mz/hoshi2star.zip").exists());
 }
 
@@ -194,7 +204,14 @@ fn the_page_opens_where_the_menu_is_and_stops_with_it() {
     let title = &page.call("GET", "/projects", Value::Null)["projects"][0]["title"];
 
     menu.press("\r");
-    let shown = menu.pick(&["« Ouvrir dans le navigateur »", ACTIONS, "Quitter"], OPEN);
+    let shown = menu.pick(
+        &[
+            "« Relire et corriger dans le navigateur »",
+            ACTIONS,
+            "Quitter",
+        ],
+        REVIEW,
+    );
     assert!(
         plain(&shown).contains(title.as_str().unwrap()),
         "{title}: {shown}"
@@ -205,7 +222,7 @@ fn the_page_opens_where_the_menu_is_and_stops_with_it() {
 
     // A run elsewhere: the page opens on it.
     let run = hold_project(&world, &id);
-    menu.pick_in(&shown, OPEN);
+    menu.pick_in(&shown, REVIEW);
     let shown = menu.read(&["Page ouverte", ACTIONS, "Quitter"]);
     let target = &Page::enter(&opened(&asked)).session["target"];
     assert_eq!(*target, json!({ "projectId": id, "screen": "progress" }));
@@ -229,8 +246,14 @@ fn a_page_never_opened_does_not_hold_the_user() {
     let (world, _server, _id) = ready();
     // No browser: the address is given.
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], OPEN);
-    let shown = menu.read(&["Impossible d'ouvrir", "une seule fois", ACTIONS, "Quitter"]);
+    menu.pick(&[ACTIONS], REVIEW);
+    let shown = menu.read(&[
+        "Impossible d'ouvrir",
+        "une seule fois",
+        "Sans navigateur : « Plus d'options… », puis « Corriger sans navigateur… »",
+        ACTIONS,
+        "Quitter",
+    ]);
     assert!(shown_address(&shown).contains("/#"));
     menu.pick_in(&shown, "Quitter");
     assert_eq!(menu.ended(), Some(0));
@@ -243,7 +266,7 @@ fn the_lines_pointed_out_are_shown_in_the_page() {
     world.data(&["glossary", "add", &id, "回復薬", "Panacée"]);
     let asked = file_manager(&world, 0);
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], "Relire et corriger");
+    without_browser(&mut menu);
     menu.pick(
         &["Voir les lignes signalées", "Retour"],
         "Voir les lignes signalées",
@@ -259,6 +282,93 @@ fn the_lines_pointed_out_are_shown_in_the_page() {
     let path = format!("/projects/{id}/check?filter=pointedOut");
     let check = page.call("GET", &path, Value::Null);
     assert!(check["pointedOut"].as_i64() > Some(0), "{check}");
+}
+
+/// The browser cannot be opened: the whole way to the zip is in the terminal.
+#[test]
+fn without_a_browser_everything_is_corrected_in_the_terminal() {
+    let (world, server, id) = ready();
+    server.answer("リン", "Lynn");
+    server.answer("魔法使いリン", "Rin the Wizard");
+    let nowhere = "Le navigateur ne s'est pas ouvert";
+    let mut menu = project_menu(&world);
+    menu.choose(&[ACTIONS], 0);
+    // Enter each time: the page, then here.
+    menu.choose(&["se contredisent", IN_PAGE, "Continuer ainsi"], 0);
+    menu.choose(&["Impossible d'ouvrir", nowhere, STOP], 0);
+    menu.choose(&["se contredisent", IN_PAGE, "Continuer ainsi"], 0);
+    menu.answer(&["Traduction de リン"], "\u{8}\u{8}\u{8}\u{8}Rin");
+    menu.pick(&["34 lignes à traduire", "Retour"], "Choisir un nombre");
+    menu.answer(&["Combien de lignes ?"], "33");
+    menu.pick(&["Lignes de ce lot", "à traduire. Combien ?", STOP], STOP);
+    world.data(&["translate", &id]);
+    world.execute(
+        "UPDATE segments SET target_text = 'Or perdu.' \
+         WHERE source_text LIKE '%\\V[1]%'",
+    );
+    menu.choose(&["Arrêté ici", ACTIONS], 0);
+    menu.choose(&["Corriger ces lignes maintenant ?", "Non"], 0);
+    // The address may be used from there too.
+    let shown = menu.pick(&[nowhere, STOP], "Donner une nouvelle adresse");
+    let old = shown_address(&shown);
+    let shown = menu.read(&[nowhere, STOP]);
+    assert_ne!(shown_address(&shown), old);
+    menu.press("\r");
+    menu.choose(
+        &["Que faire de cette ligne ?", "Arrêter les corrections"],
+        0,
+    );
+    menu.answer(&["Traduction (vide : passer)"], " \\V[1] pièces");
+    menu.read(&["ne bloque plus", "Le jeu est traduit", "Retour au menu"]);
+    assert!(world.path().join("mz/hoshi2star.zip").is_file());
+}
+
+/// Read and corrected while the lines are being translated.
+#[test]
+fn everything_is_translated_with_the_page_open() {
+    let (world, server, id) = ready();
+    world.data(&["config", "set", "profile", "eco", "batch_size", "4"]);
+    let asked = file_manager(&world, 0);
+    let mut menu = project_menu(&world);
+    menu.choose(&[ACTIONS], 0);
+    let shown = menu.read(&["34 lignes à traduire", "Retour"]);
+    server.slow_down(std::time::Duration::from_millis(500));
+    menu.pick_in(&shown, "Tout traduire, et relire dans le navigateur");
+    menu.read(&["Page ouverte", "Traduire tout ce qui reste"]);
+    let page = Page::enter(&opened(&asked));
+    let target = json!({ "projectId": id, "screen": "lines" });
+    assert_eq!(page.session["target"], target);
+    let lines = format!("/projects/{id}/segments");
+    let read = || page.call("GET", &format!("{lines}?limit=200"), Value::Null)["lines"].clone();
+    let find = |is_wanted: &dyn Fn(&Value) -> bool| {
+        let lines = read();
+        lines
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| is_wanted(line))
+            .cloned()
+    };
+    let is_done = |line: &Value| line["target"] != "";
+    wait_until("a first line", || find(&is_done).is_some());
+    let write = |line: &Value| {
+        let path = format!("{lines}/{}", line["id"].as_str().unwrap());
+        let body = json!({ "target": "Relu ici.", "expected": line["target"] });
+        page.try_call("PUT", &path, body).unwrap()
+    };
+    let (done, waiting) = (
+        find(&is_done).unwrap(),
+        find(&|line| !is_done(line)).unwrap(),
+    );
+    // Refused as long as its translation is awaited (CL-D9).
+    let (status, answer) = write(&waiting);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(write(&done).0, 200);
+    server.slow_down(std::time::Duration::ZERO);
+    menu.read(&["Le jeu est traduit", "Retour au menu"]);
+    let source = done["source"].as_str().unwrap();
+    assert_eq!(target_of(&world, &id, source), "Relu ici.");
+    assert!(world.path().join("mz/hoshi2star.zip").is_file());
 }
 
 /// A zip that lets nobody read it before [`let_go`]: the export looks at the
@@ -291,7 +401,7 @@ fn an_export_goes_to_its_end_without_its_tab() {
     world.data(&["translate", &id]);
     let asked = file_manager(&world, 0);
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], OPEN);
+    menu.pick(&[ACTIONS], REVIEW);
     let shown = menu.read(&["Page ouverte", ACTIONS, "Quitter"]);
     let page = Page::enter(&opened(&asked));
     let zip = world.path().join("mz/hoshi2star.zip");
@@ -342,7 +452,7 @@ fn everything_goes_on_after_an_export_of_the_page() {
     menu.pick(&[ACTIONS], "Tout faire");
     menu.pick(
         &["Corriger ces lignes maintenant ?"],
-        "Corriger dans le navigateur",
+        "Oui, dans le navigateur",
     );
     menu.read(&[WAIT, STOP]);
     let page = Page::enter(&opened(&asked));
@@ -478,7 +588,7 @@ fn the_lines_without_the_names_of_the_page_are_offered_once() {
     let (world, server, id, _game) = translated();
     let asked = file_manager(&world, 0);
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], "Relire et corriger");
+    without_browser(&mut menu);
     menu.pick(&["Relire les noms", "Retour"], "Relire les noms");
     menu.pick(&["Choisis un nom", IN_PAGE], IN_PAGE);
     menu.read(&["Page ouverte", WAIT, STOP]);
@@ -517,14 +627,15 @@ fn names_of_a_closed_page_are_asked_about_later_and_may_be_left() {
     let (world, server, id, _game) = translated();
     let asked = file_manager(&world, 0);
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], OPEN);
+    menu.pick(&[ACTIONS], REVIEW);
     let shown = menu.read(&["Page ouverte", ACTIONS, "Quitter"]);
     let page = Page::enter(&opened(&asked));
     page.rename(&id, "案内人", "Portier");
     drop(page);
     let texts = "SELECT target_text FROM segments ORDER BY id";
     let (before, calls) = (world.query(texts), server.calls().len());
-    menu.pick_in(&shown, "Relire et corriger");
+    menu.pick_in(&shown, "Plus d'options…");
+    menu.pick(&["Corriger sans navigateur…", "Retour"], "Corriger sans");
     menu.pick(&["Relire les noms", "Retour"], "Relire les noms");
     menu.pick(&["案内人 → Portier", AGAIN, "Non"], "Non");
     menu.pick(&["Laissées telles quelles", "Choisis un nom"], "Retour");

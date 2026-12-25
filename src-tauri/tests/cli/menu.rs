@@ -13,7 +13,7 @@ use crate::world::{block_on, World};
 const PROJECTS: &str = "Réglages (serveur";
 const ACTIONS: &str = "Changer de projet";
 /// The last line of the lists behind an entry.
-const REVIEW: &str = "Relire et corriger…";
+const HERE: &str = "Corriger sans navigateur…";
 const MORE: &str = "Plus d'options…";
 /// The question at the end of an export.
 const END: &str = "Retour au menu";
@@ -49,6 +49,11 @@ pub fn project_menu(world: &World) -> Terminal {
     let mut menu = Terminal::menu(world);
     menu.choose(&[PROJECTS], 0);
     menu
+}
+
+/// From the actions of a game to what corrects it in the terminal.
+pub fn without_browser(menu: &mut Terminal) -> String {
+    menu.pick(&[ACTIONS, "Quitter"], MORE) + &menu.pick(&[HERE, BACK], HERE)
 }
 
 fn stats(world: &World, id: &str) -> Value {
@@ -143,7 +148,7 @@ fn a_number_of_lines_then_a_stop_then_the_rest() {
     // The next batch: its lines, and not those of the first.
     menu.press("\u{1b}[B\r");
     menu.answer(&[NUMBER], "3");
-    let second = menu.choose(&[BATCH, HOW_MANY, STOP], 2);
+    let second = menu.choose(&[BATCH, HOW_MANY, STOP], 3);
     let new: Vec<String> = written(&world)
         .into_iter()
         .filter(|line| !batch.contains(line))
@@ -411,7 +416,9 @@ fn a_critical_line_stops_before_the_export() {
     menu.read(&[
         "Arrêté avant l'export",
         "1 ligne avec une erreur critique",
-        "Corriger les lignes bloquées",
+        "Relire et corriger dans le navigateur",
+        "34 sur 34 · 1 à corriger",
+        "navigateur (1 à corriger)",
         ACTIONS,
     ]);
     assert!(!world.path().join("mz/hoshi2star.zip").exists());
@@ -428,7 +435,7 @@ pub fn blocked_menu() -> (World, MockServer, Terminal) {
     );
     let mut menu = project_menu(&world);
     menu.choose(&[ACTIONS], 0);
-    menu.choose(&["Corriger ces lignes maintenant ?", "Non"], 0);
+    menu.choose(&["Corriger ces lignes maintenant ?", "Non"], 1);
     (world, server, menu)
 }
 
@@ -503,11 +510,13 @@ fn a_blocked_line_can_be_left_as_it_is() {
     ]);
     menu.press("\r");
     menu.pick(&["Corriger ces lignes maintenant ?"], "Non");
-    // At the first level as long as one line is known to block.
-    menu.pick(&[ACTIONS], "Corriger les lignes bloquées (1)");
+    without_browser(&mut menu);
+    menu.pick(&[BACK], "Corriger les lignes bloquées");
     menu.read(&[LINE, LINE_END]);
     menu.press("\u{1b}");
-    menu.read(&["Bloque encore l'export : 1 ligne", "bloquées (1)", ACTIONS]);
+    menu.pick(&["Bloque encore l'export : 1 ligne", BACK], BACK);
+    menu.pick(&[HERE, BACK], BACK);
+    menu.read(&["navigateur (1 à corriger)", ACTIONS]);
     let saved = world.query("SELECT target_text FROM segments WHERE source_text LIKE '%\\V[1]%'");
     assert_eq!(saved, ["Or perdu."]);
 }
@@ -527,7 +536,7 @@ fn quit_ends_the_program_from_a_game() {
     assert_eq!(menu.ended(), Some(4));
 }
 
-/// Every entry of both levels, in turn. A message in « … » that starts with a
+/// Every entry of each level, in turn. A message in « … » that starts with a
 /// capital letter names an entry.
 #[test]
 fn the_menu_names_its_entries_and_not_the_commands() {
@@ -551,8 +560,9 @@ fn the_menu_names_its_entries_and_not_the_commands() {
     }
     menu.choose(&["Retirer", "Non"], 0);
     shown += &menu.pick(&["Projet gardé", BACK], BACK);
-    shown += &menu.pick(&[ACTIONS], "Voir l'avancement");
-    shown += &menu.pick(&[ACTIONS], REVIEW);
+    shown += &menu.pick(&[ACTIONS], "Relire et corriger");
+    shown += &menu.pick(&["Impossible d'ouvrir", ACTIONS], MORE);
+    shown += &menu.pick(&[HERE, BACK], HERE);
     shown += &menu.pick(&[BACK], "Contrôler");
     world.execute("UPDATE segments SET target_text = '', status = 'untranslated'");
     shown += &menu.pick(&[BACK], "Contrôler");
@@ -562,6 +572,7 @@ fn the_menu_names_its_entries_and_not_the_commands() {
     shown += &menu.pick(&[BACK], "Corriger les lignes bloquées");
     menu.pick(&[LINE, LINE_END], LINE_END);
     shown += &menu.pick(&["Bloque encore", BACK], BACK);
+    shown += &menu.pick(&[HERE, BACK], BACK);
     shown += &menu.pick(&[ACTIONS], "Exporter");
     shown += &menu.read(&["Export refusé", ACTIONS]);
 
@@ -574,7 +585,8 @@ fn the_menu_names_its_entries_and_not_the_commands() {
             assert!(
                 [
                     "Tout faire",
-                    REVIEW,
+                    "Relire et corriger dans le navigateur",
+                    HERE,
                     MORE,
                     "Chercher les noms",
                     "Relire les noms",
@@ -595,13 +607,7 @@ fn the_menu_names_its_entries_and_not_the_commands() {
         "--",
         &id[..8],
     ] {
-        // The id is a field of "status".
-        let expected = usize::from(command == &id[..8]);
-        assert_eq!(
-            shown.matches(command).count(),
-            expected,
-            "{command}: {shown}"
-        );
+        assert!(!shown.contains(command), "{command}: {shown}");
     }
 }
 
@@ -825,7 +831,7 @@ fn lines_pointed_out_are_shown_kept_or_corrected() {
     );
 
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], REVIEW);
+    without_browser(&mut menu);
     menu.pick(&[BACK], "Contrôler");
     menu.pick(&["Seulement signalé", BACK], "Voir les lignes signalées");
     let start: String = source.chars().take(4).collect();
@@ -860,7 +866,7 @@ fn a_name_is_corrected_without_rewriting_the_lines() {
     let texts = |world: &World| world.query("SELECT target_text FROM segments ORDER BY id");
     let before = texts(&world);
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], REVIEW);
+    without_browser(&mut menu);
     menu.pick(&[BACK], "Relire les noms");
     menu.pick(&["Choisis un nom", BACK], "案内人");
     menu.choose(&["Corriger la traduction", "Retirer ce nom", BACK], 0);
@@ -900,6 +906,7 @@ fn names_that_contradict_are_settled_before_the_lines() {
     let choices = [
         pair,
         question,
+        "Relire dans le navigateur",
         "Corriger リン → Lynn",
         "Corriger 魔法使いリン",
         "Continuer ainsi",
@@ -912,7 +919,7 @@ fn names_that_contradict_are_settled_before_the_lines() {
 
     // It comes back, also without the sequence.
     menu.pick(&[BACK], "Traduire tout ce qui reste");
-    menu.choose(&choices, 0);
+    menu.choose(&choices, 1);
     menu.answer(&["Traduction de リン"], "\u{8}\u{8}\u{8}\u{8}Rin");
     menu.read(&["Rin", "34 traduites", BACK]);
     let line = &world.data(&["segments", &id, "--search", "魔法使いリン"])["segments"][0];
@@ -937,7 +944,7 @@ fn contradicting_names_may_be_kept() {
 fn a_name_is_added_applied_and_removed() {
     let (world, server, id, _game) = translated();
     let mut menu = project_menu(&world);
-    menu.pick(&[ACTIONS], REVIEW);
+    without_browser(&mut menu);
     menu.pick(&[BACK], "Relire les noms");
     let list = menu.pick(&["Choisis un nom", BACK], "Ajouter un nom");
     let list = plain(&list);
@@ -979,7 +986,7 @@ fn a_name_in_failure_stops_before_the_lines() {
     server.answer("案内人", "案内人");
     let mut menu = project_menu(&world);
     menu.choose(&[ACTIONS], 0);
-    menu.read(&["1 nom sans traduction", "Relire les noms", ACTIONS]);
+    menu.read(&["1 nom sans traduction", "écran Noms", ACTIONS]);
     assert_eq!(lines_sent(&server), 0);
 
     // Written by the user, as the app would.

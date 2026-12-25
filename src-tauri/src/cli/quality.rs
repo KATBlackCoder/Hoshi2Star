@@ -282,12 +282,12 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
                 format!(
                     "Choisis {}. Pour les écrire toi-même : {}.",
                     Entry::Everything.named(lang),
-                    Entry::Correct.named(lang)
+                    Entry::Review.named(lang)
                 ),
                 format!(
                     "Choose {}. To write them yourself: {}.",
                     Entry::Everything.named(lang),
-                    Entry::Correct.named(lang)
+                    Entry::Review.named(lang)
                 ),
             ),
             lang.tr(
@@ -311,8 +311,8 @@ fn export_error(context: &Context, error: ExportError, id: &str) -> CliError {
         )
         .hint(context.told(
             lang.tr(
-                format!("Choisis {}.", Entry::Correct.named(lang)),
-                format!("Choose {}.", Entry::Correct.named(lang)),
+                format!("Choisis {}.", Entry::Review.named(lang)),
+                format!("Choose {}.", Entry::Review.named(lang)),
             ),
             lang.tr(
                 format!("Vois-les : {program} segments {id} --critical"),
