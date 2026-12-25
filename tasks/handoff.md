@@ -10,9 +10,10 @@
 - Branche `claude/relaxed-bohr-io4l63`, depuis `8d4f2af`. Journal : `docs/journal/2026-12-25-wb-lot-1b-tableau.md` (choix, écarts, mesures).
 - Fait : WB-11. Tableau, 25 à 200 lignes par page (choix gardé), numéro de page à taper, un fichier à la fois avec tous les filtres et la recherche.
 - Écriture, conflit, annulation, sécurité, nombre « À corriger » et export : inchangés. Aucune dépendance ajoutée.
-- Contrôles cloud verts : 1090 tests Rust avec `--features cli`, 926 sans (12 ignorés), 264 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
+- PR #54 relue ; corrigé ensuite (`c49eff5`) : des lignes étaient sautées à la page suivante quand la liste avait raccourci. À relire.
+- Contrôles cloud verts : 1091 tests Rust avec `--features cli`, 926 sans (12 ignorés), 267 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
 - **Non vérifié :** vrai jeu, page pendant une vraie traduction, Firefox, Windows, app lancée.
-- **Prochaine action :** relire, puis PR. Ensuite l'essai de l'utilisateur, et le lot 2 (Noms) sur son accord : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
+- **Prochaine action :** relire cette correction, puis fusionner. Ensuite l'essai de l'utilisateur, et le lot 2 (Noms) sur son accord : `PageTable.tsx` et `Pager.tsx` sont faits pour lui.
 
 ## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, fusionné, essayé ; lot 1b lancé
 

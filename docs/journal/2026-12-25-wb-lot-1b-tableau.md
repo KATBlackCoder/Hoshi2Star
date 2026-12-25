@@ -76,6 +76,35 @@
   simulée par les tests, pas essayée avec un vrai clavier japonais.
 - Le défaut au-delà d'environ 32 000 lignes est inchangé (`tasks/todo.md`).
 
+## Correction avant la fusion : des lignes sautées à la page suivante (`c49eff5`)
+
+Défaut trouvé à la relecture de la PR #54, présent depuis le lot 1.
+
+- **Symptôme :** dans « Non traduites », remplir la page 1 puis avancer sautait autant de lignes qu'on en avait rempli.
+- **Cause confirmée** par un test qui échouait : la page suivante était demandée par un nombre (« saute 50 lignes »), dans une liste devenue plus courte.
+- **Solution :** la page est demandée à partir d'une ligne (« après celle-ci »). Une ligne garde sa place dans le jeu même quand elle a quitté la liste : il n'y a
+  donc rien à compter ni à retenir. Le programme rend la position réelle, et la page l'affiche. Routes `segments` et `check` : `place` et `line`.
+- **Écarté :** figer la liste à son ouverture. Il fallait envoyer tous les identifiants à la page, donc une réponse sans limite, ou les garder dans le programme.
+
+| Cas | Se produisait ? | Maintenant |
+|---|---|---|
+| « Non traduites », bouton ou Entrée | Oui | Première ligne pas encore montrée. |
+| Recherche dont la ligne corrigée ne contient plus le texte | Oui | Pareil. |
+| « À corriger », contrôle qui finit après le changement de page | Oui : la page affichée sautait toute seule plus loin | Elle garde sa première ligne. |
+| « À corriger », contrôle qui finit avant | Non : la liste était déjà relue | Inchangé. |
+| « Signalées » | Même code que « À corriger », pas essayé à part | Pareil. |
+| « Annuler » une ligne d'une page précédente | Oui : une ligne répétée ensuite, « Précédentes » parfois grisé | La page garde ses lignes, les nombres sont relus. |
+| Ligne refusée ou saisie non enregistrée | Non : elle ne quitte pas la liste | Inchangé, compté comme restant. |
+
+**À connaître :** une page peut commencer ailleurs qu'à un multiple de 50, par exemple « Lignes 3 à 52 ». Les lignes laissées avant comptent alors pour une page :
+« Page 2 sur 4 ». Dans ce cas, « Précédentes » remontre aussi des lignes déjà vues, mais n'en saute aucune. Un numéro tapé suit toujours la liste actuelle. « Lignes X à Y sur Z »
+est relu à chaque page, à chaque contrôle et à une annulation ; pas à chaque ligne enregistrée, comme avant.
+
+**Vérifié :** 1091 tests Rust avec `--features cli`, 926 sans, 267 Vitest ; fmt, Clippy (deux versions), typecheck, lint ; fichiers de l'app identiques. Les trois
+nouveaux tests de la page échouent avec l'ancien code. Chromium, 20 030 lignes, 25 par page : « Non traduites » avec une ligne laissée par page, 75 lignes montrées
+sur trois pages, toutes différentes et sans saut. Sur « À corriger », avancer, contrôler, annuler et reculer marche, mais aucune ligne n'est sortie de la liste
+pendant cet essai : ce cas n'est couvert que par les tests. Temps : environ 0,13 s pour une page de 200 lignes, 0,35 s dans « À corriger » (0,11 s avant).
+
 ## Prochaine session
 
 - Relire, puis PR. Essai par l'utilisateur (WB-10) : `pnpm cli:build`, puis le menu. Lot 2 (Noms) sur son accord.
