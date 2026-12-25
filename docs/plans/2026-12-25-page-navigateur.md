@@ -2,7 +2,7 @@
 
 **Date :** 2026-12-25 — Claude (session locale)
 **Statut :** direction choisie par l'utilisateur le 2026-12-25 ; rien n'est codé.
-**Départ :** par le lot 0. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
+**Départ :** par le lot 0 (fusionné, PR #52), puis le lot 1. Le glossaire simple (plan GS) est fusionné (PR #51, `493316a`) et essayé. L'écran Noms reprend ses règles, déjà dans le cœur :
 `core/terminology/names.rs` (ordre, contradictions) et `renamed.rs` (lignes à retraduire, lignes protégées). Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
 **Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
 
@@ -39,6 +39,8 @@ La page s'ouvre aussi à tout moment depuis le menu, pour relire.
   fabriquer la page, jamais à la faire tourner.
 - **WB-D2. Une petite page à part**, dans `src/web/`, avec sa propre entrée Vite. Elle reprend les composants de `src/components/ui/`, les couleurs, les
   types et les fonctions sans dépendance à l'app (surlignage des codes, niveaux de score). Elle n'importe jamais `@tauri-apps` ni les stores.
+  React est gardé (choix confirmé le 2026-12-25) : Svelte ou Vue obligeraient à refaire et à entretenir en double les composants, le surlignage, les
+  traductions et les tests, pour un gain faible sur une page locale. À revoir seulement devant un problème mesuré.
 - **WB-D3. Première version : trois écrans.** Lignes et Avancement au lot 1, Noms au lot 2, plus le choix du projet. Traduire,
   retraduire, exporter, ouvrir un jeu, retirer un projet et changer les réglages restent dans le terminal.
 - **WB-D4. Aucune règle métier dans le serveur.** Il appelle les mêmes cœurs que le terminal et l'app. L'export reste aussi strict.
@@ -193,7 +195,7 @@ Erreurs : `{ "error": { "code", "message" } }`, avec les mêmes codes que `--jso
 
 Un commit par point. Le code et les documents se relisent à part.
 
-Fait le 2026-12-25, à relire : `docs/journal/2026-12-25-wb-lot-0-rangement.md` (écarts : `save_term_core` ajouté à WB-0a ; un test reste dans `commands/`).
+Fait et fusionné le 2026-12-25 (PR #52) : `docs/journal/2026-12-25-wb-lot-0-rangement.md` (écarts : `save_term_core` ajouté à WB-0a ; un test reste dans `commands/`).
 
 **Lot 1 — Lire et corriger les lignes (une PR)**
 - [ ] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app). Dans

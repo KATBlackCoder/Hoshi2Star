@@ -1,11 +1,11 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB, lot 0).
+**Mis à jour :** 2026-12-25 — Claude (session locale, PR #52, plan WB lot 0, relue et fusionnée).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Rangement avant la page (2026-12-25, Claude, session cloud) — plan WB, lot 0
+## Rangement avant la page (2026-12-25, Claude, session cloud) — plan WB, lot 0, fusionné
 
 - Branche `claude/relaxed-bohr-io4l63`, depuis `4a48708`. Journal : `docs/journal/2026-12-25-wb-lot-0-rangement.md`. Aucun changement visible.
 - Fait : actions partagées dans `core/projects.rs`, `core/segments.rs` et `core/terminology/save.rs` ; suivi archivé avec un index ; audits dans
@@ -13,7 +13,9 @@
 - Contrôles cloud verts, nombres inchangés : 1044 tests Rust avec `--features cli`, 916 sans (12 ignorés), 244 Vitest ; fmt, Clippy (deux versions),
   typecheck et lint sans erreur.
 - **Non vérifié :** app et terminal lancés à la main, Windows.
-- **Prochaine action :** relecture du lot 0 et PR par la session locale, puis lot 1 sur accord de l'utilisateur.
+- PR #52 relue (rien de bloquant : code seulement déplacé, aucun texte perdu) et fusionnée le 2026-12-25 (`553313d`, commit relu `d412714`). Tests non relancés en local.
+- **Prochaine action :** lot 1 du plan WB, lancé dans le cloud le 2026-12-25 sur accord de l'utilisateur ; à relire ensuite. CLI recompilé après le lot 0 : `list`,
+  `status`, `segments` et `config` répondent.
 
 ## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, fusionné, essayé sur le petit jeu
 
