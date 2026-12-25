@@ -3,7 +3,7 @@ use std::str::FromStr;
 
 use sqlx::{Acquire, FromRow, QueryBuilder, Sqlite, SqliteConnection, SqliteExecutor, SqlitePool};
 
-use crate::db::pool::begin_write;
+use crate::db::{json_list, pool::begin_write};
 
 use super::language::is_reusable_lexical_unit;
 use super::normalize::{clean_optional_text, normalize_language, normalize_term};
@@ -877,16 +877,14 @@ async fn globalize_translation_ids(
             skipped: 0,
         });
     }
-    let mut builder = QueryBuilder::<Sqlite>::new(
+    let sources: Vec<PromotionSourceRow> = sqlx::query_as(
         "SELECT id, entry_id, target_language, project_id, target_text, enforcement, \
-                confidence, provider_id, model FROM terminology_translations WHERE id IN (",
-    );
-    let mut separated = builder.separated(",");
-    for id in ids {
-        separated.push_bind(id);
-    }
-    separated.push_unseparated(") ORDER BY id");
-    let sources: Vec<PromotionSourceRow> = builder.build_query_as().fetch_all(pool).await?;
+                confidence, provider_id, model FROM terminology_translations \
+         WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+    )
+    .bind(json_list(ids)?)
+    .fetch_all(pool)
+    .await?;
 
     let mut summary = GlobalizeTranslationsSummary {
         copied: 0,

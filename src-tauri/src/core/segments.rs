@@ -14,7 +14,7 @@ use crate::{
         terminology::resolver,
         text_fit, tm,
     },
-    db::{pool, project_context::ProjectContext},
+    db::{json_list, pool, project_context::ProjectContext},
     domain::types::{Segment, SegmentSearchResult},
     engines::detector::Engine,
     engines::mv_mz::layout::message::is_fitted_segment,
@@ -100,10 +100,6 @@ impl SegmentFilter {
 }
 
 /// One bind however many lines: SQLite limits their number.
-fn json_list(ids: &[String]) -> Result<String, sqlx::Error> {
-    serde_json::to_string(ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))
-}
-
 /// The order of the game: file after file. Every list and every number of a
 /// line follows it.
 const GAME_ORDER: &str = " ORDER BY sf.file_name, s.rowid";
