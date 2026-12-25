@@ -9,7 +9,7 @@
 ## Ce qui a été fait
 
 Phase 4 du plan de remédiation issu de l'audit du 2026-07-01
-(`docs/audit-remediation-plan-2026-07-01.md`) — 🟠 P2 mesures et statistiques QA
+(`docs/audit/audit-remediation-plan-2026-07-01.md`) — 🟠 P2 mesures et statistiques QA
 fausses ou mortes. Décision validée : **Option A** pour le glossaire (câbler les
 vrais termes plutôt que retirer l'UI du rapport).
 

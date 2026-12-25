@@ -9,7 +9,7 @@
 ## Ce qui a été fait
 
 Phase 3 du plan de remédiation issu de l'audit du 2026-07-01
-(`docs/audit-remediation-plan-2026-07-01.md`) — 🟠 P1 erreurs silencieuses côté UI.
+(`docs/audit/audit-remediation-plan-2026-07-01.md`) — 🟠 P1 erreurs silencieuses côté UI.
 Décision de scope validée : **chargement par pages successives** pour le plafond
 5000 (le backend renvoyait déjà le vrai `total`, ignoré par l'UI).
 

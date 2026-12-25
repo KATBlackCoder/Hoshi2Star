@@ -133,7 +133,7 @@
 
 ## Performance — optimisations conditionnelles (sur signal, pas prématuré)
 
-> **Phase 9 du plan de remédiation audit** (`docs/audit-remediation-plan-2026-07-01.md`). À déclencher
+> **Phase 9 du plan de remédiation audit** (`docs/audit/audit-remediation-plan-2026-07-01.md`). À déclencher
 > uniquement sur un **point chaud mesuré**, jamais à l'aveugle.
 
 - [x] `llm/pipeline.rs` `persist_batch_results` — une seule transaction (un `UPDATE` par ligne à l'intérieur)

@@ -26,9 +26,9 @@ de l'audit — en respectant strictement les conventions du dépôt.
 
 ÉTAPE 0 — LECTURE OBLIGATOIRE (avant tout code)
 Lis, dans cet ordre et intégralement :
-  1. docs/audit-architecture-2026-07-01.md            (audit initial : périmètre, notes /10, DRY/SOLID)
-  2. docs/audit-architecture-2026-07-01-complement.md  (analyses détaillées + corrections + décision #8 = Option 2)
-  3. docs/audit-remediation-plan-2026-07-01.md         (les 9 phases, étape par étape — TON PLAN)
+  1. docs/audit/audit-architecture-2026-07-01.md            (audit initial : périmètre, notes /10, DRY/SOLID)
+  2. docs/audit/audit-architecture-2026-07-01-complement.md  (analyses détaillées + corrections + décision #8 = Option 2)
+  3. docs/audit/audit-remediation-plan-2026-07-01.md         (les 9 phases, étape par étape — TON PLAN)
 Lis aussi CONTEXT.md, CLAUDE.md, ROADMAP.md, docs/architecture.md et tasks/lessons.md
 (conventions et architecture réelle du projet).
 Ne présuppose rien : chaque conclusion des docs est justifiée par fichier:ligne — vérifie

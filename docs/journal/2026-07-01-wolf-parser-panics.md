@@ -9,7 +9,7 @@
 ## Ce qui a été fait
 
 Phase 2 du plan de remédiation issu de l'audit du 2026-07-01
-(`docs/audit-remediation-plan-2026-07-01.md`) — 🟠 P1 crash sur `.wolf`/`.mps`/`.dat`
+(`docs/audit/audit-remediation-plan-2026-07-01.md`) — 🟠 P1 crash sur `.wolf`/`.mps`/`.dat`
 malformé. Méthode : **11 tests rouges prouvés avant fix** (9 paniques + 2 SIGABRT),
 tous verts après. Sites vérifiés sur le code réel avant d'agir : tous encore aux
 lignes exactes de l'audit.
