@@ -188,6 +188,45 @@ impl Site {
         )
     }
 
+    /// A name the model translated, if `target` is not empty, in these lines.
+    async fn name(&self, source: &str, target: &str, part: &str, lines: &[&str]) {
+        let mut tx = self.state.db.begin().await.unwrap();
+        sqlx::query(
+            "INSERT INTO terminology_entries (id, source_language, canonical_text, \
+                normalized_text, part_of_speech, semantic_type, status, origin, confidence) \
+             VALUES ('t-' || ?1, 'ja', ?1, ?1, ?2, 'general', 'active', 'lindera', 0.8)",
+        )
+        .bind(source)
+        .bind(part)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        if !target.is_empty() {
+            sqlx::query(
+                "INSERT INTO terminology_translations (id, entry_id, target_language, project_id, \
+                    target_text, enforcement, confidence, provider_id, model) \
+                 VALUES ('tt-' || ?1, 't-' || ?1, 'fr', 'p', ?2, 'preferred', 0.9, 'x', 'm')",
+            )
+            .bind(source)
+            .bind(target)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        for line in lines {
+            sqlx::query(
+                "INSERT INTO terminology_occurrences (entry_id, project_id, segment_id, \
+                    surface_text, engine_kind) VALUES ('t-' || ?1, 'p', ?2, ?1, 'dialogue')",
+            )
+            .bind(source)
+            .bind(line)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
     async fn target(&self, id: &str) -> String {
         sqlx::query_scalar("SELECT target_text FROM segments WHERE id = ?")
             .bind(id)
@@ -221,6 +260,8 @@ fn routes() -> Vec<(&'static str, Option<Value>)> {
         ("GET /api/projects/p/check?filter=toCorrect", None),
         ("GET /api/projects/p/check?filter=pointedOut", None),
         ("GET /api/projects/p/segments/s1/context", None),
+        ("GET /api/projects/p/segments?term=none", None),
+        ("GET /api/projects/p/terms", None),
         (
             "PUT /api/lines-per-page",
             Some(json!({ "linesPerPage": 100 })),
@@ -900,4 +941,81 @@ async fn the_server_stops_with_its_owner() {
     assert!(start.elapsed().as_secs() < 6, "{:?}", start.elapsed());
     assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
     drop(open);
+}
+
+const NAMED: [(&str, &str, &str, &str); 5] = [
+    ("n1", "リンだ", "C'est Lynn", "translated"),
+    ("n2", "魔法使いリンだ", "C'est Rin la mage", "translated"),
+    ("n3", "アオイと剣", "Aoi et l'épée", "translated"),
+    ("n4", "アオイだ", "C'est Aoi", "translated"),
+    ("n5", "アオイ、リン", "", "untranslated"),
+];
+
+async fn site_with_names() -> Site {
+    let site = Site::with(&NAMED).await;
+    let name = "proper_noun";
+    site.name("リン", "Lynn", name, &["n1", "n2"]).await;
+    site.name("魔法使いリン", "Rin la mage", name, &["n2"])
+        .await;
+    site.name("アオイ", "Aoi", name, &["n3", "n4", "n5"]).await;
+    site.name("剣", "", "noun", &["n3"]).await;
+    site
+}
+
+fn sources(answer: &Value, list: &str) -> Vec<String> {
+    let terms = answer[list].as_array().unwrap().iter();
+    let source = |term: &Value| term["source"].as_str().unwrap().to_string();
+    terms.map(source).collect()
+}
+
+#[tokio::test]
+async fn the_names_are_the_short_list_of_the_terminal() {
+    let site = site_with_names().await;
+    let key = site.key();
+    let all = site.get(&key, "/terms");
+    assert_eq!(sources(&all, "terms"), ["アオイ", "リン", "魔法使いリン"]);
+    assert_eq!(
+        (&all["terms"][0]["lines"], &all["terms"][0]["examples"][0]),
+        (&json!(3), &json!("アオイと剣"))
+    );
+    assert_eq!(all["terms"][2]["linkedTo"], "リン");
+    assert_eq!((&all["total"], &all["scanned"]), (&json!(3), &json!(false)));
+    let pair = &all["contradictions"][0];
+    assert_eq!(all["contradictory"], 1);
+    assert_eq!(
+        (&pair["inside"]["target"], &pair["name"]["target"]),
+        (&json!("Lynn"), &json!("Rin la mage"))
+    );
+
+    let page = site.get(&key, "/terms?offset=1&limit=1");
+    assert_eq!(sources(&page, "terms"), ["リン"]);
+    assert_eq!(page["total"], 3);
+    // Whoever searches wants the word, name or not, by either text.
+    for (search, found) in [("剣", "剣"), ("lynn", "リン")] {
+        let page = site.get(&key, &format!("/terms?search={search}"));
+        assert_eq!(sources(&page, "terms"), [found]);
+        assert_eq!(page["contradictory"], 0);
+    }
+}
+
+#[tokio::test]
+async fn the_lines_without_a_name_are_found_exactly() {
+    let site = site_with_names().await;
+    let key = site.key();
+    sqlx::query(
+        "UPDATE terminology_translations SET target_text = 'Rin' WHERE target_text = 'Lynn'",
+    )
+    .execute(&site.state.db)
+    .await
+    .unwrap();
+    let found = site.get(&key, "/segments?term=t-リン");
+    assert_eq!(
+        (&found["total"], &found["lines"][0]["id"]),
+        (&json!(1), &json!("n1"))
+    );
+    assert_eq!(site.get(&key, "/segments?term=t-アオイ")["total"], 0);
+    assert_eq!(
+        site.get(&key, "/segments?term=t-リン&search=mage")["total"],
+        0
+    );
 }

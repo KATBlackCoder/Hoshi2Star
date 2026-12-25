@@ -143,6 +143,8 @@ pub struct TerminologyQuery {
     pub target_language: String,
     pub project_id: Option<String>,
     pub search: Option<String>,
+    /// Look for `search` in the translations too.
+    pub search_translations: bool,
     pub part_of_speech: Option<PartOfSpeech>,
     pub semantic_type: Option<String>,
     pub status: Option<EntryStatus>,
@@ -162,6 +164,7 @@ impl Default for TerminologyQuery {
             target_language: "en".to_string(),
             project_id: None,
             search: None,
+            search_translations: false,
             part_of_speech: None,
             semantic_type: None,
             status: Some(EntryStatus::Active),

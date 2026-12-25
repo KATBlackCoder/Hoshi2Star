@@ -85,7 +85,7 @@ fn change(options: TermArgs, target: Option<String>) -> TermChange {
     }
 }
 
-fn term_error(context: &Context, error: TerminologyError) -> CliError {
+pub fn term_error(context: &Context, error: TerminologyError) -> CliError {
     match error {
         TerminologyError::InvalidInput(message) => CliError::new(
             exit::USAGE,
@@ -100,17 +100,18 @@ fn term_error(context: &Context, error: TerminologyError) -> CliError {
 }
 
 /// The active terms a query finds.
-async fn all_terms(
+pub async fn all_terms(
     context: &Context,
     state: &AppState,
     query: TerminologyQuery,
 ) -> Result<Vec<TerminologyEntryView>, CliError> {
-    names::all_entries(&state.db, query)
+    repository::list_all(&state.db, &query)
         .await
         .map_err(|error| term_error(context, error))
 }
 
-fn query(project: &Project) -> TerminologyQuery {
+/// The terms of a project that are in service.
+pub fn query(project: &Project) -> TerminologyQuery {
     TerminologyQuery {
         source_language: project.source_lang.clone(),
         target_language: project.target_lang.clone(),
@@ -120,7 +121,7 @@ fn query(project: &Project) -> TerminologyQuery {
     }
 }
 
-fn term_json(term: &TerminologyEntryView) -> Value {
+pub fn term_json(term: &TerminologyEntryView) -> Value {
     let translation = term.translation.as_ref();
     json!({
         "id": term.id,
@@ -141,7 +142,7 @@ fn term_json(term: &TerminologyEntryView) -> Value {
 }
 
 /// The short list of a project: what is shown, translated and counted.
-fn names_of(project: &Project) -> TerminologyQuery {
+pub fn names_of(project: &Project) -> TerminologyQuery {
     TerminologyQuery {
         names_only: true,
         ..query(project)
@@ -149,7 +150,7 @@ fn names_of(project: &Project) -> TerminologyQuery {
 }
 
 /// Names that contradict each other, one inside the other.
-fn contradictions_json(terms: &[TerminologyEntryView]) -> Vec<Value> {
+pub fn contradictions_json(terms: &[TerminologyEntryView]) -> Vec<Value> {
     names::contradictions(terms)
         .into_iter()
         .map(|found| {
