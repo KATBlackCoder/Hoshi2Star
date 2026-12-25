@@ -4,7 +4,7 @@
 > l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
 > (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL), puis phase 2 (programme
 > `hoshi2star-cli`, `cli/`, ADR-011) ; 2026-12-25, plan WB lot 0 (actions partagées sur les projets, les lignes et les
-> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012) lot 1b (lignes en tableau) et lot 1c (exporter depuis la page).
+> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012) lot 1b (lignes en tableau), lot 1c (exporter depuis la page) et lot 2 (noms dans la page).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -96,11 +96,12 @@ Aucune règle métier non plus. Erreurs : `{ "error": { "code", "message" } }`, 
 | `server.rs` | Serveur sur `127.0.0.1`, port libre, dans son propre fil ; routes ; arrêt. |
 | `access.rs` | Sécurité, avant toute route : ticket à usage unique, clé de session, `Host`, `Origin`, tailles, en-têtes. |
 | `read.rs`, `write.rs` | Routes de lecture ; correction, annulation, position. Appellent `core/` et `cli/segments.rs::control`. |
+| `names.rs` | Noms : liste, ajout, correction, retrait, par `cli/glossary.rs` et `core/terminology/save.rs`. Prend le verrou du projet : refusé pendant un run, un scan ou un export. |
 | `export.rs` | Export lancé par la page, un par jeu, par `cli/quality.rs::export_project` ; va au bout sans l'onglet, attendu à l'arrêt ; dossier du zip. |
-| `answer.rs`, `link.rs` | Réponses et erreurs JSON ; jeu sur lequel le terminal attend. |
+| `answer.rs`, `link.rs` | Réponses et erreurs JSON ; ce que le terminal et la page partagent : jeu et écran attendus, lignes bloquées, noms corrigés dans la page dont les lignes restent à proposer. |
 | `position.rs`, `lines_per_page.rs` | Dernière ligne lue de chaque jeu, lignes par page (et leur limite, 200) : petits fichiers du dossier de données. |
 | `page.rs` | Page incluse dans le programme (`rust-embed`), depuis `dist-web/`. Sans elle, tout compile et le programme dit comment la fabriquer. |
-| `../menu/web.rs`, `../opening.rs` | Entrées du menu, attente de « Tout faire » ; ouverture du navigateur et des dossiers. |
+| `../menu/web.rs`, `../opening.rs` | Entrées du menu, attente de la page (lignes, noms) ; ouverture du navigateur et des dossiers. |
 
 ### `commands/` — couche IPC
 
@@ -142,7 +143,7 @@ des termes.
 | `qa.rs` | Règles QA d'un segment (enum `QaError`) et score. |
 | `report.rs` | Aperçu QA, audit avant export (bloque sur erreur critique), rapport HTML. |
 | `text_fit/` | **Mise en page commune** (ADR-009) : trait `TextBox` et échelle unique `fit()` (`fit.rs`), réglages et choix de l'adaptateur `engine_fit()` (`settings.rs`), polices (`font.rs`), coupure des lignes (`wrap.rs`), jetons (`token.rs`), fenêtre mesurée (`measured.rs`), scan (`scan.rs`). Seul `engine_fit()` lit le moteur. |
-| `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). `names.rs` : ordre de la liste courte (`names_only`, dans `repository.rs`), noms liés, contradictions. `renamed.rs` : lignes à retraduire après un changement de nom, sans celles d'une personne. `save.rs` : ajouter ou corriger un terme comme une personne le donne. |
+| `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). `names.rs` : ordre de la liste courte (`names_only`, dans `repository.rs`), noms liés, contradictions. `renamed.rs` : lignes à retraduire après un changement de nom, sans celles d'une personne. `save.rs` : ajouter, corriger ou retirer un terme comme une personne le donne, en une transaction ; les formes de la page refusent d'écraser une traduction qu'elle ne montrait pas. |
 | `originals.rs` | Instantané d'origine des fichiers MV/MZ (le format est dans `engines/mv_mz/originals.rs`). |
 | `project_lock.rs` | Verrou par projet entre opérations et entre programmes (`<data_dir>/locks/`, libéré par le système si le programme plante) : `ProjectLock::acquire` pour opérer, `for_edit` pour écrire une ligne ; `WolfUnpackLock` pour le déchiffrement Wolf. |
 | `run_status.rs` | État du dernier run d'un projet, dans un fichier que tout programme peut lire. |
@@ -208,7 +209,9 @@ Une seconde entrée Vite (`vite.web.config.ts`, sortie `dist-web/`), fabriquée 
 | `main.tsx`, `session.ts`, `api.ts` | Ticket échangé contre une session, gardée par l'onglet ; appels HTTP. |
 | `App.tsx`, `Header.tsx` | Jeu et écran montrés, bandeaux, programme arrêté. |
 | `LinesScreen.tsx`, `LineList.tsx`, `LineRow.tsx` | Filtres, fichier, recherche et page demandée ; rangées relues toutes les 2 s ; une ligne corrigée sur place. |
-| `PageTable.tsx`, `Pager.tsx`, `rows.ts` | Tableau et choix de la page, sans rien savoir des lignes : à reprendre pour l'écran Noms. |
+| `PageTable.tsx`, `Pager.tsx`, `rows.ts` | Tableau et choix de la page, communs aux lignes et aux noms. |
+| `NamesScreen.tsx`, `NameList.tsx`, `NameRow.tsx`, `NameForm.tsx`, `useNames.ts` | Noms : recherche et page demandée ; contradictions en haut ; un nom corrigé ou retiré sur place ; ajout ; écritures, une à la fois. |
+| `Changed.tsx` | Texte changé ailleurs pendant la saisie : les deux, et le choix. |
 | `useDrafts.ts`, `useCorrections.ts`, `useCheck.ts` | Saisies non enregistrées ; enregistrer et annuler, une à la fois ; contrôle de tout le jeu. |
 | `useExport.ts`, `ExportPanel.tsx` | Export demandé, en cours, fini ou refusé, pour les écrans Lignes et Avancement. |
 | `ProgressScreen.tsx`, `ProjectsScreen.tsx`, `locales/` | Avancement ; choix d'un jeu ; textes de la page. |
@@ -264,7 +267,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Nouvelle tâche qui appelle le LLM depuis l'interface | Prendre le serveur par `freshProviderConfig()` (`src/stores/settings.ts`) juste avant de lancer : un autre programme a pu le changer. |
 | Action utilisée par deux interfaces (app, terminal, page) | Dans `core/`, avec ses tests ; la commande Tauri et `cli/` l'appellent. |
 | Commande ou option du terminal | `cli/args.rs` (avec son texte anglais) → la famille de commandes dans `cli/`, qui appelle un cœur `*_core` → test dans `tests/cli/` → `docs/cli.md`, et `docs/cli-ia.md` si le parcours change. |
-| Écran ou route de la page | Route dans `cli/web/{read,write,export}.rs`, qui appelle `core/` → test dans `cli/web/tests.rs` → `src/web/api.ts` et `types.ts` → écran, avec ses textes dans les deux `src/web/locales/`. |
+| Écran ou route de la page | Route dans `cli/web/{read,write,names,export}.rs`, qui appelle `core/` → test dans `cli/web/tests.rs` → `src/web/api.ts` et `types.ts` → écran, avec ses textes dans les deux `src/web/locales/`. |
 | Schéma de base | Nouvelle migration dans `src-tauri/migrations/` ; jamais modifier une migration publiée. |
 
 ---
