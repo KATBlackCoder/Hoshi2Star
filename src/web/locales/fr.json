@@ -17,7 +17,7 @@
     "lines": "Lignes",
     "progress": "Avancement"
   },
-  "running": "Traduction en cours",
+  "running": "Travail en cours sur ce jeu",
   "runningCount": "Traduction en cours : {{done}} sur {{total}} lignes",
   "seeProgress": "Voir l'avancement",
   "waitingElsewhere": "Le terminal attend sur « {{title}} ».",
@@ -62,8 +62,8 @@
   "undone": "Correction annulée. La mémoire de traduction est rétablie aussi.",
   "checking": "Contrôle de tout le jeu en cours… Tu peux continuer.",
   "checkFailed": "Le contrôle n'a pas pu être fait : {{message}}",
-  "leftToCorrect_one": "Reste à corriger avant l'export : {{count}} ligne",
-  "leftToCorrect_other": "Reste à corriger avant l'export : {{count}} lignes",
+  "leftToCorrect_one": "Reste à corriger avant l'export : {{number}} ligne",
+  "leftToCorrect_other": "Reste à corriger avant l'export : {{number}} lignes",
   "nothingLeft": "Plus rien à corriger : l'export est possible.",
   "backToTerminal": "Reviens au terminal et appuie sur Entrée.",
   "failed": "Impossible de lire ces lignes : {{message}}",
@@ -74,6 +74,6 @@
     "next": "La suite",
     "translate": "Dans le terminal, {{action}} traduit ce qui reste puis fabrique le zip.",
     "finish": "Toutes les lignes ont une traduction. Dans le terminal, {{action}} contrôle le jeu et fabrique le zip.",
-    "wait": "Le terminal traduit. Tu peux déjà relire les lignes traduites."
+    "wait": "Le terminal travaille sur ce jeu. Tu peux déjà relire les lignes traduites."
   }
 }

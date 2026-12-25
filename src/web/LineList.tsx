@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import type { Api } from "./api";
 import { REFRESH } from "./refresh";
 import { merged, PAGE } from "./rows";
-import { useNumber } from "./format";
+import { useExplain, useNumber } from "./format";
 import { LineRow } from "./LineRow";
 import type { Filter, Line, Lines, Status } from "./types";
 import type { CheckState } from "./useCheck";
@@ -36,6 +36,7 @@ export function LineList(props: LineListProps) {
   const { drafts, corrections, check } = props;
   const { t } = useTranslation();
   const number = useNumber();
+  const explain = useExplain();
   const projectId = status.id;
   const checked = filter === "toCorrect" || filter === "pointedOut";
   const known = check.result?.number;
@@ -145,10 +146,13 @@ export function LineList(props: LineListProps) {
 
   const total = list.data?.total ?? 0;
   const hasNext = offset + PAGE < total;
-  const leave = (index: number) => {
+  const leave = (index: number, saved: Promise<boolean>) => {
     const next = rows.lines[index + 1];
     if (next) fields.current.get(next.id)?.focus();
-    else if (hasNext) turn(offset + PAGE, "first");
+    // A refusal has to be seen: the line is left only once it is saved.
+    else if (hasNext) {
+      void saved.then((isSaved) => isSaved && turn(offset + PAGE, "first"));
+    }
   };
   // The check of the first opening, or a list being read.
   const isWaiting = checked && !known ? !check.error : list.isPending;
@@ -163,7 +167,7 @@ export function LineList(props: LineListProps) {
     >
       {error && rows.lines.length === 0 ? (
         <div role="alert" className="flex items-center gap-3 p-6">
-          <p>{t("failed", { message: error.message || t("stopped") })}</p>
+          <p>{t("failed", { message: explain(error) })}</p>
           <Button
             variant="outline"
             onClick={() =>
@@ -207,7 +211,7 @@ export function LineList(props: LineListProps) {
             onSave={(text, expected) =>
               corrections.save(projectId, line.id, text, expected)
             }
-            onNext={() => leave(index)}
+            onNext={(saved) => leave(index, saved)}
           />
         ))}
       </ol>

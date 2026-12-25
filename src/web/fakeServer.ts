@@ -15,6 +15,8 @@ export function fakeServer(texts: [source: string, target: string][]) {
     lines,
     calls: [] as { method: string; path: string; body: unknown }[],
     stopped: false,
+    /** The lines wait for the model. */
+    pending: false,
     previous: new Map<string, string>(),
     session: {
       key: "key",
@@ -95,10 +97,11 @@ export function fakeServer(texts: [source: string, target: string][]) {
           (source + target).includes(search) &&
           !(asked.has("untranslated") && target),
       );
+      const offset = Number(asked.get("offset") ?? 0);
       return Response.json({
         total: found.length,
-        offset: 0,
-        lines: byId ?? found,
+        offset,
+        lines: byId ?? found.slice(offset, offset + 50),
       });
     }
     const line = lines.find(({ id }) => path.split("/")[4] === id);
@@ -107,6 +110,7 @@ export function fakeServer(texts: [source: string, target: string][]) {
       line.target = server.previous.get(line.id) ?? "";
       return Response.json({ line: judged(line) });
     }
+    if (server.pending) return refuse(409, "segment_pending_in_run");
     if (body.expected !== line.target) {
       return refuse(409, "segment_changed", line.target);
     }

@@ -5,7 +5,8 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { I18nextProvider, useTranslation } from "react-i18next";
-import { ApiError, createApi, StoppedError, type Api } from "./api";
+import { ApiError, createApi, type Api } from "./api";
+import { useExplain } from "./format";
 import { Header } from "./Header";
 import { createI18n } from "./i18n";
 import { LinesScreen } from "./LinesScreen";
@@ -99,6 +100,7 @@ function Notice({ message }: { message: string | null }) {
 
 function Workspace({ session }: { session: Session }) {
   const { t } = useTranslation();
+  const explain = useExplain();
   const api: Api = useMemo(() => createApi(session.key), [session.key]);
   const [place, setPlace] = useState(session.target);
   const drafts = useDrafts();
@@ -151,7 +153,7 @@ function Workspace({ session }: { session: Session }) {
           role="alert"
           className="border-b border-destructive/40 bg-destructive/10 px-4 py-2 text-sm"
         >
-          {error instanceof StoppedError ? t("stopped") : error.message}
+          {explain(error)}
           {unsaved > 0 && ` ${t("stoppedDrafts")}`}
         </p>
       )}

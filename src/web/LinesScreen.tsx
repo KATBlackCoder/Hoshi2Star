@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { Api } from "./api";
-import { useNumber } from "./format";
+import { useExplain, useNumber } from "./format";
 import { LineList, type Start } from "./LineList";
 import { PAGE } from "./rows";
 import type { Filter, Status } from "./types";
@@ -151,6 +151,8 @@ export function LinesScreen(props: LinesScreenProps) {
 /** What was just done, and what is left: always there, whatever is scrolled. */
 function Bar({ status, drafts, corrections, check }: LinesScreenProps) {
   const { t } = useTranslation();
+  const explain = useExplain();
+  const number = useNumber();
   const last =
     corrections.last?.projectId === status.id ? corrections.last : null;
   const left = check.result?.toCorrect;
@@ -190,10 +192,11 @@ function Bar({ status, drafts, corrections, check }: LinesScreenProps) {
         {check.running
           ? t("checking")
           : check.error
-            ? t("checkFailed", { message: check.error.message })
+            ? t("checkFailed", { message: explain(check.error) })
             : nothingLeft
               ? `${t("nothingLeft")}${status.waiting?.projectId === status.id ? ` ${t("backToTerminal")}` : ""}`
-              : !!left && t("leftToCorrect", { count: left })}
+              : !!left &&
+                t("leftToCorrect", { count: left, number: number(left) })}
       </div>
     </div>
   );

@@ -100,6 +100,28 @@ describe("lines", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
+  it("leaves the last line of a list only once it is saved", async () => {
+    const texts = Array.from({ length: 51 }, (_, index): [string, string] => [
+      `行${index + 1}`,
+      `Ligne ${index + 1}`,
+    ]);
+    const server = fakeServer(texts);
+    server.pending = true;
+    open(server);
+    const last = await field("行50");
+    fireEvent.change(last, { target: { value: "Moi" } });
+    fireEvent.keyDown(last, { key: "Enter" });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "segment_pending_in_run",
+    );
+    expect(last).toHaveValue("Moi");
+
+    server.pending = false;
+    fireEvent.keyDown(last, { key: "Enter" });
+    await waitFor(async () => expect(await field("行51")).toHaveFocus());
+    expect(server.lines[49].target).toBe("Moi");
+  });
+
   it("undoes the last correction", async () => {
     const server = fakeServer([["はい", "Oui"]]);
     open(server);

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { getPlaceholderRegex } from "@/lib/constants";
 import { buildHighlightedNodes } from "@/lib/highlight-utils";
 import type { Api } from "./api";
+import { useExplain } from "./format";
 import type { Line, Neighbor, Status, Verdict } from "./types";
 import { shown, type Draft } from "./useDrafts";
 
@@ -20,8 +21,9 @@ interface LineRowProps {
   onFocus: () => void;
   onType: (text: string) => void;
   onDrop: () => void;
-  onSave: (text: string, expected: string) => void;
-  onNext: () => void;
+  onSave: (text: string, expected: string) => Promise<boolean>;
+  /** Once what was typed here is saved. */
+  onNext: (saved: Promise<boolean>) => void;
 }
 
 export function LineRow(props: LineRowProps) {
@@ -36,7 +38,8 @@ export function LineRow(props: LineRowProps) {
   const isChanged = isDirty && draft?.base !== line.target;
   const rows = Math.max(...[line.source, text].map((of) => lineCount(of)));
 
-  const save = () => isDirty && onSave(text, draft?.base ?? line.target);
+  const save = () =>
+    isDirty ? onSave(text, draft?.base ?? line.target) : Promise.resolve(true);
   const onKeyDown = (event: KeyboardEvent) => {
     // A Japanese input method takes these keys for itself. Safari has already
     // ended the composition: it only leaves this code.
@@ -44,8 +47,7 @@ export function LineRow(props: LineRowProps) {
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       if (isChanged || isSaving) return;
-      save();
-      onNext();
+      onNext(save());
     } else if (event.key === "Escape" && draft) {
       event.preventDefault();
       onDrop();
@@ -184,6 +186,7 @@ function Around({
   source: string;
 }) {
   const { t } = useTranslation();
+  const explain = useExplain();
   const around = useQuery({
     queryKey: ["around", status.id, id],
     queryFn: ({ signal }) => api.around(status.id, id, signal),
@@ -192,7 +195,7 @@ function Around({
   if (around.isPending || around.error) {
     return (
       <p className="text-sm text-muted-foreground md:col-span-2">
-        {around.error ? around.error.message : t("loading")}
+        {around.error ? explain(around.error) : t("loading")}
       </p>
     );
   }
