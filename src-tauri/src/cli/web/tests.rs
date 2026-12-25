@@ -713,6 +713,75 @@ async fn a_file_goes_with_every_filter_and_a_number_never_changes() {
 }
 
 #[tokio::test]
+async fn a_page_follows_a_line_that_has_left_the_list() {
+    // Two errors last in the game, and first in the lines to correct.
+    let site = Site::with(&[
+        ("n1", "猫", "", "untranslated"),
+        ("n2", "犬", "", "untranslated"),
+        ("n3", "鳥", "", "untranslated"),
+        ("n4", "魚", "", "untranslated"),
+        ("n5", "馬", "", "untranslated"),
+        ("e1", "\\C[1]剣", "Epee", "translated"),
+        ("e2", "\\C[1]盾", "Bouclier", "translated"),
+    ])
+    .await;
+    let key = site.key();
+    let page = |path: &str| -> (u64, u64, Vec<String>) {
+        let found = site.get(&key, path);
+        let lines = found["lines"].as_array().unwrap().iter();
+        let ids = lines.map(|line| line["id"].as_str().unwrap().to_string());
+        let number = |name: &str| found[name].as_u64().unwrap();
+        (number("offset"), number("total"), ids.collect())
+    };
+    let found = |offset, total, ids: &[&str]| {
+        let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+        (offset, total, ids)
+    };
+    let left = "/segments?untranslated=true&limit=2";
+    assert_eq!(page(left), found(0, 5, &["n1", "n2"]));
+    assert_eq!(site.correct(&key, "n1", "", "Chat").status, 200);
+    assert_eq!(site.correct(&key, "n2", "", "Chien").status, 200);
+    for (place, expected) in [
+        ("after&line=n2", found(0, 3, &["n3", "n4"])),
+        ("after&line=n3", found(1, 3, &["n4", "n5"])),
+        ("from&line=n4", found(1, 3, &["n4", "n5"])),
+        ("before&line=n5", found(0, 3, &["n3", "n4"])),
+        ("before&line=n4", found(0, 3, &["n3", "n4"])),
+        ("around&line=n5", found(2, 3, &["n5"])),
+        ("after&line=n5", found(3, 3, &[])),
+        ("after&line=unknown", found(0, 3, &["n3", "n4"])),
+    ] {
+        assert_eq!(page(&format!("{left}&place={place}")), expected, "{place}");
+    }
+    // The same among the lines to correct, after a new check.
+    let left = "/check?filter=toCorrect&limit=2";
+    assert_eq!(page(left), found(0, 5, &["e1", "e2"]));
+    assert_eq!(site.correct(&key, "e1", "Epee", "\\C[1]Épée").status, 200);
+    for (place, expected) in [
+        ("after&line=e1", found(0, 4, &["e2", "n3"])),
+        ("after&line=e2", found(1, 4, &["n3", "n4"])),
+        (
+            "from&line=n4&lineUntranslated=true",
+            found(2, 4, &["n4", "n5"]),
+        ),
+        (
+            "after&line=n2&lineUntranslated=true",
+            found(1, 4, &["n3", "n4"]),
+        ),
+        (
+            "before&line=n4&lineUntranslated=true",
+            found(0, 4, &["e2", "n3"]),
+        ),
+        (
+            "around&line=n5&lineUntranslated=true",
+            found(2, 4, &["n4", "n5"]),
+        ),
+    ] {
+        assert_eq!(page(&format!("{left}&place={place}")), expected, "{place}");
+    }
+}
+
+#[tokio::test]
 async fn the_lines_per_page_are_kept_for_every_game() {
     let site = Site::with(&LINES).await;
     let key = site.key();

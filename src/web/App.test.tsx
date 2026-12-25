@@ -255,6 +255,84 @@ describe("lines", () => {
     expect(await field("行20")).toBeVisible();
   });
 
+  it("goes on to the first line not shown yet when lines have left the list", async () => {
+    const server = fakeServer(many(80).map(([source]) => [source, ""]));
+    server.status.linesPerPage = 25;
+    open(server);
+    await field("行1");
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Non traduites/ }),
+    );
+    // All of the page but two lines, and one typed without being saved.
+    for (const line of server.lines.slice(2, 25)) line.target = "Fait";
+    fireEvent.change(await field("行2"), { target: { value: "Moi" } });
+    await userEvent.click(screen.getByRole("button", { name: "Suivantes" }));
+    await waitFor(async () => expect(await field("行26")).toHaveFocus());
+    expect(await field("行50")).toBeVisible();
+    // The two lines left come before: counted, and one step back.
+    expect(screen.getByText("Lignes 3 à 27 sur 57")).toBeVisible();
+    expect(screen.getByLabelText("Page")).toHaveValue("2");
+    expect(screen.getByText("sur 4")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "Précédentes" }));
+    expect(await field("行2")).toHaveValue("Moi");
+    expect(screen.getByText("Lignes 1 à 25 sur 57")).toBeVisible();
+    await userEvent.type(screen.getByLabelText("Page"), "3{Enter}");
+    await waitFor(async () => expect(await field("行74")).toHaveFocus());
+    expect(screen.getByText("Lignes 51 à 57 sur 57")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Suivantes" })).toBeDisabled();
+  });
+
+  it("does the same with Enter when a corrected line no longer holds the text searched, then with Undo", async () => {
+    const server = fakeServer(many(60).map(([source]) => [source, "Vieux"]));
+    server.status.linesPerPage = 25;
+    open(server);
+    await userEvent.type(await screen.findByRole("searchbox"), "Vieux");
+    await screen.findByText(/qu'une partie/);
+    for (const line of server.lines.slice(0, 24)) line.target = "Neuf";
+    const last = await field("行25");
+    fireEvent.change(last, { target: { value: "Neuf" } });
+    fireEvent.keyDown(last, { key: "Enter" });
+    await waitFor(async () => expect(await field("行26")).toHaveFocus());
+    expect(screen.getByText("Lignes 1 à 25 sur 35")).toBeVisible();
+    const previous = screen.getByRole("button", { name: "Précédentes" });
+    expect(previous).toBeDisabled();
+
+    // The line is back in the list, before this page.
+    await userEvent.click(screen.getByRole("button", { name: "Annuler" }));
+    expect(await screen.findByText("Lignes 2 à 26 sur 36")).toBeVisible();
+    expect(await field("行26")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Suivantes" }));
+    await waitFor(async () => expect(await field("行51")).toHaveFocus());
+    await userEvent.click(previous);
+    await userEvent.click(await waitFor(() => previous));
+    expect(await field("行25")).toBeVisible();
+  });
+
+  it("stays on the same lines when a check comes after the page was turned", async () => {
+    const server = fakeServer(many(80).map(([source]) => [source, ""]));
+    server.status.linesPerPage = 25;
+    server.session.target.screen = "toCorrect";
+    open(server);
+    const last = await field("行25");
+    for (const line of server.lines.slice(0, 24)) line.target = "Fait";
+    fireEvent.change(last, { target: { value: "Fait" } });
+    fireEvent.keyDown(last, { key: "Enter" });
+    await waitFor(async () => expect(await field("行26")).toHaveFocus());
+
+    await screen.findByRole(
+      "button",
+      { name: "À corriger (55)" },
+      {
+        timeout: 6000,
+      },
+    );
+    expect(await screen.findByText("Lignes 1 à 25 sur 55")).toBeVisible();
+    expect(await field("行26")).toHaveFocus();
+    await userEvent.click(screen.getByRole("button", { name: "Suivantes" }));
+    await waitFor(async () => expect(await field("行51")).toHaveFocus());
+  }, 10_000);
+
   it("undoes the last correction", async () => {
     const server = fakeServer([["はい", "Oui"]]);
     open(server);

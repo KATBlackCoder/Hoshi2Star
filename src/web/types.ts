@@ -55,6 +55,8 @@ export interface Line {
   target: string;
   status: string;
   verdict?: Verdict;
+  /** Among the lines to correct: listed because it has no translation. */
+  untranslated?: boolean;
 }
 
 export interface Lines {

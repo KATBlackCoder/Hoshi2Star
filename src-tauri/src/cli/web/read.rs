@@ -22,8 +22,8 @@ use crate::core::projects::list_projects_core;
 use crate::core::qa::QaError;
 use crate::core::run_status::{self, RunState};
 use crate::core::segments::{
-    files_with_lines, list_project_segments, segment_ids, segment_numbers, segment_place,
-    SegmentFilter,
+    count_segments, files_with_lines, list_project_segments, segment_ids, segment_numbers,
+    segment_place, SegmentFilter,
 };
 use crate::domain::types::{Project, ProjectStats, SegmentSearchHit};
 use crate::llm::context::build_context_bundles;
@@ -220,6 +220,38 @@ pub fn verdict(context: &Context, translated: bool, errors: &[QaError]) -> Value
     json!({ "kind": kind, "reasons": line.reasons(context.lang()) })
 }
 
+/// Where a page is, from a line rather than from a count: a list gets shorter
+/// as its lines are corrected, and a line keeps its place in the game even
+/// once it has left the list.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Place {
+    /// Starts with this line, or the next one of the list.
+    From,
+    /// Starts after this line.
+    After,
+    /// Ends before this line.
+    Before,
+    /// The page of this line, among pages of `limit` lines.
+    Around,
+}
+
+impl Place {
+    /// The lines of the list to count before this place.
+    fn until(self, line: String) -> (String, bool) {
+        (line, matches!(self, Self::After))
+    }
+
+    /// The offset of the page, once they are counted.
+    fn offset(self, counted: usize, limit: usize) -> usize {
+        match self {
+            Self::From | Self::After => counted,
+            Self::Before => counted.saturating_sub(limit),
+            Self::Around => counted - counted % limit.max(1),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Lines {
@@ -232,6 +264,9 @@ pub struct Lines {
     ids: Option<String>,
     #[serde(default)]
     offset: u32,
+    /// Instead of `offset`, with the identifier of `line`.
+    place: Option<Place>,
+    line: Option<String>,
     limit: Option<usize>,
 }
 
@@ -242,20 +277,29 @@ pub async fn segments(
     Query(asked): Query<Lines>,
 ) -> Answer {
     let project = site.project(&id).await?;
-    let filter = SegmentFilter {
+    let mut filter = SegmentFilter {
         status: asked.untranslated.then(|| "untranslated".to_string()),
         search: asked.search.filter(|text| !text.is_empty()),
         file: asked.file,
         ids: asked
             .ids
             .map(|ids| ids.split(',').map(str::to_string).collect()),
+        until: None,
     };
-    let limit = asked.limit.unwrap_or(MOST);
-    let (total, lines) = site
-        .lines(&project.id, &filter, limit, asked.offset)
-        .await?;
+    let limit = asked.limit.unwrap_or(MOST).min(MOST);
+    let mut offset = asked.offset;
+    if let (Some(place), Some(line)) = (asked.place, asked.line) {
+        filter.until = Some(place.until(line));
+        let counted = count_segments(&site.state.db, &project.id, &filter)
+            .await
+            .map_err(|error| site.failed(error))?;
+        filter.until = None;
+        let counted = usize::try_from(counted).unwrap_or_default();
+        offset = u32::try_from(place.offset(counted, limit)).unwrap_or(u32::MAX);
+    }
+    let (total, lines) = site.lines(&project.id, &filter, limit, offset).await?;
     Ok(Json(
-        json!({ "total": total, "offset": asked.offset, "lines": lines }),
+        json!({ "total": total, "offset": offset, "lines": lines }),
     ))
 }
 
@@ -282,6 +326,12 @@ pub struct Checked {
     known: Option<u64>,
     #[serde(default)]
     offset: usize,
+    /// Instead of `offset`, with the identifier of `line`.
+    place: Option<Place>,
+    line: Option<String>,
+    /// Whether `line` was listed as `untranslated`: these ones come last.
+    #[serde(default)]
+    line_untranslated: bool,
     limit: Option<usize>,
 }
 
@@ -331,7 +381,27 @@ pub async fn check(
     }
     let total = listed.len();
     let limit = asked.limit.unwrap_or(MOST).min(MOST);
-    let page: Vec<_> = listed.into_iter().skip(asked.offset).take(limit).collect();
+    let mut offset = asked.offset;
+    if let (Some(place), Some(line)) = (asked.place, asked.line) {
+        let filter = SegmentFilter {
+            ids: Some(listed.iter().map(|(id, _)| id.clone()).collect()),
+            until: Some(place.until(line)),
+            ..SegmentFilter::default()
+        };
+        let before = segment_ids(&site.state.db, &project.id, &filter)
+            .await
+            .map_err(|error| site.failed(error))?;
+        let before: HashSet<String> = before.into_iter().collect();
+        let counted = listed.iter().filter(|(id, errors)| {
+            match (errors.is_none(), asked.line_untranslated) {
+                (false, true) => true,
+                (true, false) => false,
+                _ => before.contains(id),
+            }
+        });
+        offset = place.offset(counted.count(), limit);
+    }
+    let page: Vec<_> = listed.into_iter().skip(offset).take(limit).collect();
     // The texts as they are now: a line may have changed since the check.
     let filter = SegmentFilter {
         ids: Some(page.iter().map(|(id, _)| id.clone()).collect()),
@@ -343,6 +413,7 @@ pub async fn check(
         .filter_map(|(id, errors)| {
             let mut line = texts.iter().find(|line| line["id"] == id)?.clone();
             let translated = errors.is_some();
+            line["untranslated"] = json!(!translated);
             line["verdict"] = verdict(&site.context, translated, &errors.unwrap_or_default());
             Some(line)
         })
@@ -352,7 +423,7 @@ pub async fn check(
         "toCorrect": control.total(),
         "pointedOut": control.pointed_out.len(),
         "total": total,
-        "offset": asked.offset,
+        "offset": offset,
         "lines": lines,
     })))
 }

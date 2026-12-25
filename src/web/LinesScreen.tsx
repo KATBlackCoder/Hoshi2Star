@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -7,16 +7,18 @@ import type { Api } from "./api";
 import { useExplain, useNumber } from "./format";
 import { LineList, type Start } from "./LineList";
 import { Pager } from "./Pager";
-import { pageStart, seenLine } from "./rows";
+import { pageStart, placeOf, seenLine, type Place } from "./rows";
 import type { Filter, Lines, Status } from "./types";
 import type { CheckState } from "./useCheck";
-import type { Corrections } from "./useCorrections";
+import type { Corrections, Written } from "./useCorrections";
 import type { Drafts } from "./useDrafts";
 
 const FILTERS: Filter[] = ["all", "toCorrect", "pointedOut", "untranslated"];
 
 const isChecked = (filter: Filter) =>
   filter === "toCorrect" || filter === "pointedOut";
+
+const FIRST: Start = { line: undefined, isFocused: true };
 
 interface LinesScreenProps {
   api: Api;
@@ -36,10 +38,14 @@ interface Asked {
   search: string;
   /** Identifier of the only file shown; empty for all of them. */
   file: string;
-  offset: number;
+  place: Place;
   start: Start;
-  /** Goes up to read the same list again. */
+  /** Goes up with each page: its lines are then new ones. */
   round: number;
+  /** What the lines of the same page were last read after: a check, and a
+   * correction undone. */
+  known: number | undefined;
+  undone: Written | null;
 }
 
 export function LinesScreen(props: LinesScreenProps) {
@@ -53,15 +59,16 @@ export function LinesScreen(props: LinesScreenProps) {
       filter: props.filter,
       search: "",
       file: "",
-      offset: position ? pageStart(position.offset, size) : 0,
+      place: { offset: position ? pageStart(position.offset, size) : 0 },
       start: { line: position?.segmentId, isFocused: true },
       round: 0,
+      known: undefined,
+      undone: null,
     };
   });
   const [typed, setTyped] = useState("");
-  const { filter, search, file, offset, round } = asked;
+  const { filter, search, file, place, round, known } = asked;
   const checked = isChecked(filter);
-  const known = check.result?.number;
 
   const { ask } = check;
   useEffect(() => {
@@ -81,11 +88,10 @@ export function LinesScreen(props: LinesScreenProps) {
     queryKey: [
       "lines",
       status.id,
-      { filter, search, file, offset, size, round },
-      checked && known,
+      { filter, search, file, place, size, round, known, undone: asked.undone },
     ],
     queryFn: ({ signal }) => {
-      const part = { search, file, offset, limit: size };
+      const part = { search, file, ...place, limit: size };
       return checked
         ? api.check(status.id, { ...part, filter, known }, signal)
         : api.lines(
@@ -100,6 +106,29 @@ export function LinesScreen(props: LinesScreenProps) {
     // The number of pages stays in place while another one is read.
     placeholderData: (last) => last,
   });
+  const found = list.isPlaceholderData ? undefined : list.data;
+
+  // A check, or a line back in the list, moves the lines: the page still starts
+  // where it did. A correction undone on this page changes nothing here.
+  const lastKnown = checked ? check.result?.number : undefined;
+  const { last } = corrections;
+  const undone =
+    last?.undone &&
+    last !== asked.undone &&
+    found &&
+    !checked &&
+    !found.lines.some(({ id }) => id === last.line.id)
+      ? last
+      : asked.undone;
+  if (lastKnown !== known || undone !== asked.undone) {
+    const first = found?.lines[0];
+    setAsked({
+      ...asked,
+      known: lastKnown,
+      undone,
+      place: first ? placeOf("from", first) : place,
+    });
+  }
   const files = useQuery({
     queryKey: ["files", status.id, status.stats.totalSegments],
     queryFn: ({ signal }) => api.files(status.id, signal),
@@ -111,7 +140,7 @@ export function LinesScreen(props: LinesScreenProps) {
     setAsked((asked) => ({
       ...asked,
       ...part,
-      offset: 0,
+      place: { offset: 0 },
       start: null,
       round: asked.round + 1,
     }));
@@ -122,13 +151,35 @@ export function LinesScreen(props: LinesScreenProps) {
     return () => clearTimeout(timer);
   }, [typed, search]);
 
-  const turn = useCallback((offset: number, start: Start) => {
-    setAsked((asked) => ({ ...asked, offset, start }));
+  const turn = useCallback((place: Place, start: Start = FIRST) => {
+    setAsked((asked) => ({
+      ...asked,
+      place,
+      start,
+      round: asked.round + 1,
+    }));
   }, []);
   const box = useRef<HTMLDivElement>(null);
 
   const total = list.data?.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / size));
+  const offset = list.data?.offset ?? 0;
+  const lines = list.data?.lines ?? [];
+  const end = offset + lines.length;
+  // A page may start anywhere: the ones before and after are counted apart.
+  const page = Math.ceil(offset / size) + 1;
+  const pages = page + Math.ceil(Math.max(0, total - end) / size);
+  const [first, final] = [lines[0], lines[lines.length - 1]];
+  const previous =
+    first && offset > 0 ? () => turn(placeOf("before", first)) : undefined;
+  const next = useMemo(
+    () =>
+      final && end < total ? () => turn(placeOf("after", final)) : undefined,
+    [final, end, total, turn],
+  );
+  const goToLast = useCallback(
+    () => turn({ offset: pageStart(total - 1, size) }, null),
+    [total, size, turn],
+  );
   const counts: Record<Filter, number | undefined> = {
     all: status.stats.totalSegments,
     toCorrect: check.result?.toCorrect,
@@ -193,11 +244,10 @@ export function LinesScreen(props: LinesScreenProps) {
         />
       </div>
       <LineList
-        key={`${filter} ${search} ${file} ${offset} ${size} ${round}`}
+        key={round}
         api={api}
         status={status}
-        found={list.isPlaceholderData ? undefined : list.data}
-        total={total}
+        found={found}
         // The check of the first opening, or a list being read.
         waiting={
           checked && !known && !check.error
@@ -211,13 +261,12 @@ export function LinesScreen(props: LinesScreenProps) {
         empty={t(isNarrowed ? "empty.narrowed" : `empty.${filter}`)}
         // Only the order of the game tells where the user is in it.
         isInOrder={filter === "all" && search === ""}
-        offset={offset}
-        size={size}
         start={asked.start}
         drafts={drafts}
         corrections={corrections}
         known={known}
-        turn={turn}
+        next={next}
+        goToLast={goToLast}
         box={box}
       />
       {(total > 0 || isNarrowed) && (
@@ -227,7 +276,7 @@ export function LinesScreen(props: LinesScreenProps) {
               <span className="tabular-nums">
                 {t("range", {
                   first: number(Math.min(offset + 1, total)),
-                  last: number(Math.min(offset + size, total)),
+                  last: number(end),
                   total: number(total),
                 })}
               </span>
@@ -254,18 +303,23 @@ export function LinesScreen(props: LinesScreenProps) {
             )}
           </div>
           <Pager
-            page={Math.min(offset / size + 1, pages)}
+            page={page}
             pages={pages}
             size={size}
+            previous={previous}
+            next={next}
             go={(page) =>
-              turn((page - 1) * size, { line: undefined, isFocused: true })
+              // Too far leads to the last one.
+              turn({
+                offset: Math.min((page - 1) * size, pageStart(total - 1, size)),
+              })
             }
             resize={(size) => {
               // The same line stays in sight.
-              const line = seenLine(box.current) ?? undefined;
-              const index = list.data?.lines.findIndex(({ id }) => id === line);
-              turn(pageStart(offset + Math.max(index ?? 0, 0), size), {
-                line,
+              const id = seenLine(box.current);
+              const line = lines.find((line) => line.id === id) ?? first;
+              turn(line ? placeOf("around", line) : { offset: 0 }, {
+                line: id ?? undefined,
                 isFocused: false,
               });
               resize(size);

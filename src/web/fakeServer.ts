@@ -95,29 +95,40 @@ export function fakeServer(
     }
     const ids = asked.get("ids")?.split(",");
     const byId = ids?.flatMap((id) => lines.filter((line) => line.id === id));
-    const offset = Number(asked.get("offset") ?? 0);
     const limit = Number(asked.get("limit") ?? 200);
+    /** Where the page of a list in the order of the game starts. */
+    const offsetIn = (list: Line[]) => {
+      const place = asked.get("place");
+      const at = lines.findIndex(({ id }) => id === asked.get("line")) + 1;
+      const before = list.filter(({ number }) =>
+        place === "after" ? number <= at : number < at,
+      ).length;
+      if (!place) return Number(asked.get("offset") ?? 0);
+      if (place === "before") return Math.max(0, before - limit);
+      return place === "around" ? before - (before % limit) : before;
+    };
     const isAsked = ({ source, target, file }: Line) =>
       (source + target).includes(asked.get("search") ?? "") &&
       file === (asked.get("file") ?? file);
     if (path.endsWith("/check")) {
       const bad = lines.map(judged).filter((l) => l.verdict.kind !== "ok");
-      const listed = asked.get("filter") === "pointedOut" ? [] : bad;
+      const listed =
+        asked.get("filter") === "pointedOut" ? [] : bad.filter(isAsked);
+      const offset = offsetIn(listed);
       return Response.json({
         number: server.sent("PUT").length + server.sent("POST").length + 1,
         toCorrect: bad.length,
         pointedOut: 0,
-        total: listed.filter(isAsked).length,
+        total: listed.length,
         offset,
-        lines:
-          byId?.map(judged) ??
-          listed.filter(isAsked).slice(offset, offset + limit),
+        lines: byId?.map(judged) ?? listed.slice(offset, offset + limit),
       });
     }
     if (path.endsWith("/segments")) {
       const found = lines.filter(
         (line) => isAsked(line) && !(asked.has("untranslated") && line.target),
       );
+      const offset = offsetIn(found);
       return Response.json({
         total: found.length,
         offset,

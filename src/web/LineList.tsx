@@ -14,7 +14,7 @@ import { useExplain } from "./format";
 import { LineRow } from "./LineRow";
 import { PageTable } from "./PageTable";
 import { REFRESH } from "./refresh";
-import { merged, pageStart, seenLine } from "./rows";
+import { merged, seenLine } from "./rows";
 import type { Line, Lines, Status } from "./types";
 import type { Corrections } from "./useCorrections";
 import type { Drafts } from "./useDrafts";
@@ -30,29 +30,27 @@ interface LineListProps {
   status: Status;
   /** The lines of this page, once read. */
   found: Lines | undefined;
-  /** Lines of the whole list, the last known while it is read again. */
-  total: number;
   waiting: "checking" | "loading" | null;
   error: Error | null;
   retry: () => void;
   /** What to say without any line. */
   empty: string;
   isInOrder: boolean;
-  offset: number;
-  size: number;
   start: Start;
   drafts: Drafts;
   corrections: Corrections;
   /** Number of the last check. */
   known: number | undefined;
-  turn: (offset: number, start: Start) => void;
+  /** To the page after, if there is one. */
+  next: (() => void) | undefined;
+  goToLast: () => void;
   box: RefObject<HTMLDivElement | null>;
 }
 
 /** One page of lines. */
 export function LineList(props: LineListProps) {
-  const { api, status, found, total, waiting, error, retry } = props;
-  const { empty, start, isInOrder, offset, size, known, turn, box } = props;
+  const { api, status, found, waiting, error, retry } = props;
+  const { empty, start, isInOrder, known, next, goToLast, box } = props;
   const { drafts, corrections } = props;
   const { t } = useTranslation();
   const explain = useExplain();
@@ -140,10 +138,10 @@ export function LineList(props: LineListProps) {
   }, [isLoaded, start]);
 
   // The lines of the last page were all corrected: there is one less.
-  const isPast = found !== undefined && !isLoaded && total > 0;
+  const isPast = !isLoaded && !!found && found.total > 0;
   useEffect(() => {
-    if (isPast) turn(pageStart(total - 1, size), null);
-  }, [isPast, size, total, turn]);
+    if (isPast) goToLast();
+  }, [isPast, goToLast]);
 
   const field = useCallback((id: string, field: HTMLTextAreaElement | null) => {
     if (field) fields.current.set(id, field);
@@ -162,22 +160,15 @@ export function LineList(props: LineListProps) {
       save(projectId, id, text, expected),
     [save, projectId],
   );
-  const hasNext = offset + size < total;
   const onNext = useCallback(
     (id: string, saved: Promise<boolean>) => {
       const index = rows.lines.findIndex((line) => line.id === id);
-      const next = rows.lines[index + 1];
-      if (next) fields.current.get(next.id)?.focus();
+      const below = rows.lines[index + 1];
+      if (below) fields.current.get(below.id)?.focus();
       // A refusal has to be seen: the line is left only once it is saved.
-      else if (hasNext) {
-        void saved.then(
-          (isSaved) =>
-            isSaved &&
-            turn(offset + size, { line: undefined, isFocused: true }),
-        );
-      }
+      else if (next) void saved.then((isSaved) => isSaved && next());
     },
-    [rows.lines, hasNext, offset, size, turn],
+    [rows.lines, next],
   );
 
   return (

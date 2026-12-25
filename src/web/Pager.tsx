@@ -10,6 +10,8 @@ export function Pager({
   page,
   pages,
   size,
+  previous,
+  next,
   go,
   resize,
 }: {
@@ -17,6 +19,9 @@ export function Pager({
   page: number;
   pages: number;
   size: number;
+  /** Nothing when there is none. */
+  previous: (() => void) | undefined;
+  next: (() => void) | undefined;
   go: (page: number) => void;
   resize: (size: number) => void;
 }) {
@@ -39,11 +44,7 @@ export function Pager({
         </select>
       </label>
       <nav aria-label={t("pages.label")} className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          disabled={page <= 1}
-          onClick={() => go(page - 1)}
-        >
+        <Button variant="outline" disabled={!previous} onClick={previous}>
           {t("previous")}
         </Button>
         <form
@@ -52,8 +53,7 @@ export function Pager({
             event.preventDefault();
             const asked = Number(typed || page);
             setTyped(null);
-            // Too far leads to the last one.
-            go(Math.min(Math.max(asked, 1), pages));
+            go(Math.max(asked, 1));
           }}
         >
           <label htmlFor={id}>{t("pages.page")}</label>
@@ -75,11 +75,7 @@ export function Pager({
             {t("pages.of", { pages: number(pages) })}
           </span>
         </form>
-        <Button
-          variant="outline"
-          disabled={page >= pages}
-          onClick={() => go(page + 1)}
-        >
+        <Button variant="outline" disabled={!next} onClick={next}>
           {t("next")}
         </Button>
       </nav>

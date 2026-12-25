@@ -10,6 +10,23 @@ export const pageStart = (offset: number, size: number) =>
 /** Less than this is the end of the line before. */
 const SLIVER = 8;
 
+/**
+ * Where a page is. From a line rather than a count, except to go far: a list
+ * gets shorter as its lines are corrected, and what follows would be skipped.
+ */
+export type Place =
+  | { offset: number }
+  | {
+      place: "from" | "after" | "before" | "around";
+      line: string;
+      lineUntranslated?: boolean;
+    };
+
+export const placeOf = (
+  place: "from" | "after" | "before" | "around",
+  { id, untranslated }: Line,
+): Place => ({ place, line: id, lineUntranslated: untranslated });
+
 /** The line of a list the user is looking at: the one last edited if it is in
  * sight, or else the first one that is. */
 export function seenLine(box: HTMLElement | null): string | null {

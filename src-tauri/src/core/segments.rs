@@ -46,6 +46,9 @@ pub struct SegmentFilter {
     pub file: Option<String>,
     /// Only these lines.
     pub ids: Option<Vec<String>>,
+    /// Only the lines before this one in the game, which needs not be one of
+    /// them; it is kept too if `true`.
+    pub until: Option<(String, bool)>,
 }
 
 impl SegmentFilter {
@@ -81,6 +84,17 @@ impl SegmentFilter {
                 .push_bind(json_list(ids)?)
                 .push("))");
         }
+        if let Some((id, included)) = &self.until {
+            query
+                .push(" AND (sf.file_name, s.rowid) ")
+                .push(if *included { "<=" } else { "<" })
+                .push(
+                    " (SELECT file.file_name, line.rowid FROM segments line \
+                     JOIN source_files file ON line.source_file_id = file.id WHERE line.id = ",
+                )
+                .push_bind(id.clone())
+                .push(")");
+        }
         Ok(())
     }
 }
@@ -102,9 +116,7 @@ pub async fn list_project_segments(
     limit: i64,
     offset: i64,
 ) -> Result<SegmentSearchResult, sqlx::Error> {
-    let mut count = QueryBuilder::new("SELECT COUNT(*)");
-    filter.restrict(&mut count, project_id)?;
-    let total = count.build_query_scalar().fetch_one(pool).await?;
+    let total = count_segments(pool, project_id, filter).await?;
 
     let mut items = QueryBuilder::new("SELECT s.*, sf.file_name");
     filter.restrict(&mut items, project_id)?;
@@ -129,6 +141,17 @@ pub async fn segment_ids(
     filter.restrict(&mut query, project_id)?;
     query.push(GAME_ORDER);
     query.build_query_scalar().fetch_all(pool).await
+}
+
+/// How many lines [`list_project_segments`] finds, whatever its limit.
+pub async fn count_segments(
+    pool: &SqlitePool,
+    project_id: &str,
+    filter: &SegmentFilter,
+) -> Result<i64, sqlx::Error> {
+    let mut count = QueryBuilder::new("SELECT COUNT(*)");
+    filter.restrict(&mut count, project_id)?;
+    count.build_query_scalar().fetch_one(pool).await
 }
 
 /// The number of each of these lines: its place in the whole game, from 1.
