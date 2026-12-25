@@ -886,9 +886,11 @@ pub(crate) async fn preflight_export_core(
             wolf: None,
         });
     }
+    let files = project.source_files(&state.db).await?;
+    // Before the snapshot, which reads every file where it is recorded.
+    refuse_misplaced(Path::new(&project.game_path), &files)?;
     let store =
         originals::ensure_fresh_mv_mz_snapshot(&state.db, &state.data_dir, &project_id).await?;
-    let files = project.source_files(&state.db).await?;
     let ProjectContext {
         game_path,
         target_language,
@@ -1528,6 +1530,34 @@ pub async fn export_debug_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_file_outside_the_game_folder_is_misplaced() {
+        let recorded = |path: &str| SourceFile {
+            id: "f".into(),
+            project_id: "p".into(),
+            file_name: "f".into(),
+            file_path: path.into(),
+            file_type: "map".into(),
+            translation_secs: None,
+            translated_count: 0,
+            needs_review_count: 0,
+            total_count: 0,
+        };
+        let refused =
+            |game: &str, path: &str| refuse_misplaced(Path::new(game), &[recorded(path)]).is_err();
+        for path in [
+            "/games/g/www/data/Map001.json",
+            "/games/g/www/js/plugins.js",
+            "/games/g/data/Map001.json",
+            "/games/g/js/plugins.js",
+        ] {
+            assert!(!refused("/games/g", path), "{path}");
+            assert!(!refused("/games/g/", path), "{path}, trailing slash");
+        }
+        assert!(refused("/games/g", "/games/g2/data/Map001.json"));
+        assert!(refused("/games/g", "/elsewhere/data/Map001.json"));
+    }
 
     #[test]
     fn a_zip_that_cannot_be_written_leaves_the_previous_one() {
