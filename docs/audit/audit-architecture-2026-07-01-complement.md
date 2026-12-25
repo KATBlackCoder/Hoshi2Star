@@ -293,7 +293,7 @@ côté stats projet — masque le besoin de revue, gate d'export trompeuse).
 
 Bénéfice de bord : l'Option 2 pose la plomberie qui donnera enfin un sens au statut
 `reviewed` (aujourd'hui mort, §ci-dessus) via une future action « marquer revu ».
-Plan d'implémentation détaillé : voir `docs/audit-remediation-plan-2026-07-01.md`
+Plan d'implémentation détaillé : voir `docs/audit/audit-remediation-plan-2026-07-01.md`
 (Phase 5).
 
 ---

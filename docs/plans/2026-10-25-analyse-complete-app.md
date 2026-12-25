@@ -152,7 +152,7 @@ Pour lancer une session : joindre ce plan et écrire
 > Exécute la **session 3** de ce plan. Lis d'abord `AGENTS.md`, `tasks/handoff.md`, `tasks/lessons.md`
 > et `docs/audit/2026-10-analyse-complete.md`. Ne modifie aucun code applicatif.
 > Reproduis ou réfute, avec preuve, les 4 retours de sportsfan30 (`tasks/todo.md`) et les points A–F
-> de `docs/audit-mv-mz-ia-2026-09-05.md`. Fais relire les constats bloquants par une seconde passe
+> de `docs/audit/audit-mv-mz-ia-2026-09-05.md`. Fais relire les constats bloquants par une seconde passe
 > indépendante (sous-agent, ou skill `code-review` en local sur les fichiers concernés ; pas le plugin
 > `/code-review:code-review`, qui publie sur GitHub).
 > Termine le rapport : synthèse d'une page, liste priorisée (gravité, effort, preuve), ce qu'on ne fait

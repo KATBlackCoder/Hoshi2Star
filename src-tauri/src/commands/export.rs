@@ -12,8 +12,8 @@ use serde::Serialize;
 
 use std::io::Write as _;
 
-use crate::commands::project::fetch_project_stats;
 use crate::core::project_lock::{LockError, ProjectLock};
+use crate::core::projects::fetch_project_stats;
 use crate::db::project_context::ProjectContext;
 use crate::{
     commands::{

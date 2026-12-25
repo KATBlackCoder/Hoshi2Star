@@ -8,7 +8,10 @@ use tauri::Manager;
 
 use crate::{
     commands::run_events::AppRunEvents,
-    core::{manifest, project_lock::ProjectLock, terminology::renamed::outdated_lines},
+    core::{
+        manifest, project_lock::ProjectLock, segments::RESUMABLE_SEGMENT,
+        terminology::renamed::outdated_lines,
+    },
     domain::types::{ProviderConfig, SourceFile},
     llm::{
         pipeline::{self, PipelineError},
@@ -19,12 +22,6 @@ use crate::{
     },
     state::AppState,
 };
-
-/// Segments a "translate the rest" run picks up: never translated, emptied,
-/// or left by versions before R1 with the source copied as a `needs_review`
-/// target (provider failures used to be stored that way).
-pub(crate) const RESUMABLE_SEGMENT: &str = "(status = 'untranslated' OR target_text = '' \
-     OR (status = 'needs_review' AND target_text = source_text))";
 
 /// Ask the running translation to stop before its next batch.
 #[tauri::command]
@@ -898,54 +895,5 @@ mod tests {
         assert_eq!(processed, 0);
         assert_eq!(events.first_and_last().1, "h2s://llm/error");
         assert_eq!(translated(&state).await, 0);
-    }
-
-    #[tokio::test]
-    async fn resume_picks_untranslated_and_legacy_source_fallbacks_only() {
-        let file = tempfile::NamedTempFile::new().unwrap();
-        let db = crate::db::pool::init(file.path().to_str().unwrap())
-            .await
-            .unwrap();
-        sqlx::query(
-            "INSERT INTO projects (id, name, engine, game_path) VALUES ('p', 'P', 'mv_mz', '/tmp')",
-        )
-        .execute(&db)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO source_files (id, project_id, file_name, file_path, file_type) \
-             VALUES ('f', 'p', 'Map001.json', '/tmp/Map001.json', 'map')",
-        )
-        .execute(&db)
-        .await
-        .unwrap();
-        for (id, target, status) in [
-            ("untranslated", "", "untranslated"),
-            ("legacy-fallback", "剣", "needs_review"),
-            ("real-review", "Swrod", "needs_review"),
-            ("translated", "Sword", "translated"),
-            ("reviewed", "Blade", "reviewed"),
-        ] {
-            sqlx::query(
-                "INSERT INTO segments (id, source_file_id, json_key, source_text, target_text, status) \
-                 VALUES (?, 'f', ?, '剣', ?, ?)",
-            )
-            .bind(id)
-            .bind(format!("/{id}"))
-            .bind(target)
-            .bind(status)
-            .execute(&db)
-            .await
-            .unwrap();
-        }
-
-        let picked: Vec<String> = sqlx::query_scalar(&format!(
-            "SELECT id FROM segments WHERE {RESUMABLE_SEGMENT} ORDER BY id"
-        ))
-        .fetch_all(&db)
-        .await
-        .unwrap();
-
-        assert_eq!(picked, vec!["legacy-fallback", "untranslated"]);
     }
 }

@@ -5,9 +5,10 @@
 //! group results by file.
 
 use serde::Deserialize;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::SqlitePool;
 
 use crate::{
+    core::segments::containing,
     domain::types::{SegmentSearchHit, SegmentSearchResult},
     state::AppState,
 };
@@ -115,79 +116,6 @@ async fn search_project_segments(
     }
     let items = items_query.bind(limit).bind(offset).fetch_all(pool).await?;
 
-    Ok(SegmentSearchResult { items, total })
-}
-
-/// LIKE pattern of the texts holding `text`, whose wildcards are escaped.
-fn containing(text: &str) -> String {
-    let escaped = text
-        .replace('\\', r"\\")
-        .replace('%', r"\%")
-        .replace('_', r"\_");
-    format!("%{escaped}%")
-}
-
-/// Which lines [`list_project_segments`] returns; all of them by default.
-#[derive(Debug, Default)]
-pub struct SegmentFilter {
-    pub status: Option<String>,
-    /// Text found in the source or the translation.
-    pub search: Option<String>,
-    /// Only these lines.
-    pub ids: Option<Vec<String>>,
-}
-
-/// The lines of a project, file after file, in the order of the game.
-pub async fn list_project_segments(
-    pool: &SqlitePool,
-    project_id: &str,
-    filter: &SegmentFilter,
-    limit: i64,
-    offset: i64,
-) -> Result<SegmentSearchResult, sqlx::Error> {
-    let restrict = |query: &mut QueryBuilder<Sqlite>| -> Result<(), sqlx::Error> {
-        query
-            .push(
-                " FROM segments s JOIN source_files sf ON s.source_file_id = sf.id \
-                 WHERE sf.project_id = ",
-            )
-            .push_bind(project_id.to_string());
-        if let Some(status) = &filter.status {
-            query.push(" AND s.status = ").push_bind(status.clone());
-        }
-        if let Some(text) = &filter.search {
-            let pattern = containing(text);
-            query
-                .push(" AND (s.source_text LIKE ")
-                .push_bind(pattern.clone())
-                .push(r" ESCAPE '\' OR s.target_text LIKE ")
-                .push_bind(pattern)
-                .push(r" ESCAPE '\')");
-        }
-        if let Some(ids) = &filter.ids {
-            // One bind however many lines: SQLite limits their number.
-            let ids =
-                serde_json::to_string(ids).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
-            query
-                .push(" AND s.id IN (SELECT value FROM json_each(")
-                .push_bind(ids)
-                .push("))");
-        }
-        Ok(())
-    };
-
-    let mut count = QueryBuilder::new("SELECT COUNT(*)");
-    restrict(&mut count)?;
-    let total = count.build_query_scalar().fetch_one(pool).await?;
-
-    let mut items = QueryBuilder::new("SELECT s.*, sf.file_name");
-    restrict(&mut items)?;
-    items
-        .push(" ORDER BY sf.file_name, s.rowid LIMIT ")
-        .push_bind(limit)
-        .push(" OFFSET ")
-        .push_bind(offset);
-    let items = items.build_query_as().fetch_all(pool).await?;
     Ok(SegmentSearchResult { items, total })
 }
 

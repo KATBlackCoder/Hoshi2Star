@@ -3,7 +3,8 @@
 > Mise à jour : 2026-11-18, après la fusion du plan DD (`main` @ `e7fe775`) ; plan UWF (déchiffrement Wolf dans
 > l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
 > (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL), puis phase 2 (programme
-> `hoshi2star-cli`, `cli/`, ADR-011).
+> `hoshi2star-cli`, `cli/`, ADR-011) ; 2026-12-25, plan WB lot 0 (actions partagées sur les projets, les lignes et les
+> termes dans `core/`).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -38,7 +39,7 @@ Documents liés : [terminologie](architecture/terminology.md) (architecture dét
 ```
 
 Le programme `hoshi2star-cli` (`cli/`, ADR-011) remplace les deux premières couches : il appelle directement les cœurs
-`*_core` de `commands/`, `core/` et `llm/`.
+`*_core` de `core/` et de `commands/`, et `llm/`.
 
 L'export n'est pas une couche à part : il est orchestré par `commands/export.rs`, qui appelle les injecteurs et les
 gardes d'intégrité de chaque moteur et la mise en page de `core/text_fit/`.
@@ -85,23 +86,27 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 Une commande valide ses arguments, charge le contexte et délègue ; elle rend `Result<T, String>`.
 
 Les commandes utilisées aussi par `cli/` sont une enveloppe d'une ligne autour d'un cœur `<commande>_core(&AppState, …)`,
-sans type Tauri (plan CL) : ouvrir, lister, modifier un segment, traduire tout, exporter, pré-contrôle, couverture,
-mise en page.
+sans type Tauri (plan CL).
+
+**Une action utilisée par deux interfaces vit dans `core/`** (plan WB, WB-D15) : `core/projects.rs`, `core/segments.rs`,
+`core/terminology/save.rs`. `core/` n'importe jamais `commands/`. Restent ici, avec leur cœur, tant que rien n'oblige à les
+déplacer : ouvrir, traduire tout, exporter, pré-contrôle, couverture, mise en page, déchiffrement Wolf, scan et traduction
+des termes.
 
 | Fichier | Domaine |
 |---|---|
-| `project.rs` | Ouvrir un jeu, fichiers, segments, édition, stats, suppression, dump de debug. |
+| `project.rs` | Ouvrir un jeu (`open_project_core`), fichiers, dump de debug ; enveloppes de `core/projects.rs` et `core/segments.rs` (édition, stats, liste, suppression). |
 | `translate.rs` | Traduire une sélection ou tout le projet (`translate_all_core`), annuler, lister les modèles du fournisseur. |
 | `run_events.rs` | `AppRunEvents` : envoie à la fenêtre les événements d'une traduction (implémentation de `llm::progress::RunEvents`). |
-| `qa.rs` | QA d'un segment, rapport QA du projet, suggestions TM. |
+| `qa.rs` | QA d'un segment (enveloppe de `core/segments.rs`), rapport QA du projet, suggestions TM. |
 | `export.rs` | Export du jeu (zip), pré-contrôle, export de debug, rapport QA, TM/TMX, JSON de debug, préfixes de police. |
 | `text_fit.rs` | Réglages, scan, aperçu et exceptions de mise en page ; aiguillage `FitEngine`. |
 | `wolf_text_fit.rs` | Fenêtre de message Wolf et ajustement Wolf à l'export (`WolfExportFit`). |
 | `wolf_unpack.rs` | Déchiffrer un jeu Wolf empaqueté (`unpack_wolf_game`, `cancel_wolf_unpack`) : un seul à la fois, travail dans un `spawn_blocking`, progression `h2s://wolf/unpack-progress` (au plus toutes les 100 ms), clés Pro dans `<data_dir>/unwolf/UberWolfConfig.json` (ADR-010). |
 | `coverage.rs` | Couverture de texte MV/MZ (scan, statut, catégories). |
 | `resync.rs` | Réaligner un projet MV/MZ après une mise à jour du jeu. |
-| `search.rs` | Recherche dans tout le projet. |
-| `terminology.rs` | Bibliothèque terminologique : CRUD, scan, traduction, interlocuteurs Wolf. |
+| `search.rs` | Recherche dans tout le projet, pour l'app (résultats limités, avec leur position). |
+| `terminology.rs` | Bibliothèque terminologique de l'app : CRUD, scan, traduction, interlocuteurs Wolf. |
 | `pack.rs`, `pack_terminology.rs` | Pack d'échange `.h2s` (export, aperçu, import) et sa partie terminologie. |
 | `pilot.rs` | Pilote MV/MZ sur une base jetable. |
 | `app.rs` | Capacité de mise à jour automatique (ADR-007). |
@@ -110,11 +115,13 @@ mise en page.
 
 | Chemin | Rôle |
 |---|---|
+| `projects.rs` | Projets : liste, compteurs, suppression. |
+| `segments.rs` | Lignes d'un projet : liste filtrée, contrôle d'une ligne (`check_segment_live`), correction d'une ou plusieurs, refus d'une ligne qu'un run va traduire, règle des lignes à traduire (`RESUMABLE_SEGMENT`). |
 | `tm.rs` | Mémoire de traduction globale à l'installation (ADR-003) : exact + approché, export TMX. |
 | `qa.rs` | Règles QA d'un segment (enum `QaError`) et score. |
 | `report.rs` | Aperçu QA, audit avant export (bloque sur erreur critique), rapport HTML. |
 | `text_fit/` | **Mise en page commune** (ADR-009) : trait `TextBox` et échelle unique `fit()` (`fit.rs`), réglages et choix de l'adaptateur `engine_fit()` (`settings.rs`), polices (`font.rs`), coupure des lignes (`wrap.rs`), jetons (`token.rs`), fenêtre mesurée (`measured.rs`), scan (`scan.rs`). Seul `engine_fit()` lit le moteur. |
-| `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). `names.rs` : ordre de la liste courte (`names_only`, dans `repository.rs`), noms liés, contradictions. `renamed.rs` : lignes à retraduire après un changement de nom, sans celles d'une personne. |
+| `terminology/` | Analyse japonaise, scan, dépôt SQL, résolveur commun au LLM et à la QA ([détail](architecture/terminology.md)). `names.rs` : ordre de la liste courte (`names_only`, dans `repository.rs`), noms liés, contradictions. `renamed.rs` : lignes à retraduire après un changement de nom, sans celles d'une personne. `save.rs` : ajouter ou corriger un terme comme une personne le donne. |
 | `originals.rs` | Instantané d'origine des fichiers MV/MZ (le format est dans `engines/mv_mz/originals.rs`). |
 | `project_lock.rs` | Verrou par projet entre opérations et entre programmes (`<data_dir>/locks/`, libéré par le système si le programme plante) : `ProjectLock::acquire` pour opérer, `for_edit` pour écrire une ligne ; `WolfUnpackLock` pour le déchiffrement Wolf. |
 | `run_status.rs` | État du dernier run d'un projet, dans un fichier que tout programme peut lire. |
@@ -219,6 +226,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Opération qui remplace ou traduit les segments d'un projet | Prendre `ProjectLock::acquire` au début, une seule fois par opération, et le relâcher avant d'annoncer la fin. |
 | Nouveau réglage | `AppSettings`, `DEFAULT_SETTINGS` et `STORE_KEYS` dans `src/stores/settings.ts` : lecture et enregistrement en découlent. |
 | Nouvelle tâche qui appelle le LLM depuis l'interface | Prendre le serveur par `freshProviderConfig()` (`src/stores/settings.ts`) juste avant de lancer : un autre programme a pu le changer. |
+| Action utilisée par deux interfaces (app, terminal, bientôt la page) | Dans `core/`, avec ses tests ; la commande Tauri et `cli/` l'appellent. |
 | Commande ou option du terminal | `cli/args.rs` (avec son texte anglais) → la famille de commandes dans `cli/`, qui appelle un cœur `*_core` → test dans `tests/cli/` → `docs/cli.md`, et `docs/cli-ia.md` si le parcours change. |
 | Schéma de base | Nouvelle migration dans `src-tauri/migrations/` ; jamais modifier une migration publiée. |
 
@@ -237,6 +245,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Wolf lu et exporté depuis les fichiers libres de `Data/` ; archive de texte présente ⇒ refus | ADR-008 |
 | Mise en page : une échelle commune, un adaptateur par moteur, dispatch statique | ADR-009 |
 | La crate `unwolf` n'est importée que par `engines/wolf/unpack.rs` ; archives déplacées, jamais supprimées | ADR-010 |
+| Une action utilisée par deux interfaces vit dans `core/` ; `core/` n'importe ni `commands/` ni `cli/` | Plan WB, WB-D15 |
 | Le pipeline LLM et les cœurs `*_core` ne dépendent pas de Tauri | Plan CL, `llm/progress.rs` |
 | Une transaction qui lit puis écrit s'ouvre par `begin_write` | `db/pool.rs` |
 | `cli/` ne contient aucune règle métier ; ses codes de sortie et `error.code` ne changent pas de sens | ADR-011 |

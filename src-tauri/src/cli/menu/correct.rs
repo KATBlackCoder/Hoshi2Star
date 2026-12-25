@@ -9,7 +9,7 @@ use crate::cli::output::{exit, Block, CliError, Mark};
 use crate::cli::quality::is_critical;
 use crate::cli::segments::{self, one_line, BlockedLine};
 use crate::cli::{reasons, runtime};
-use crate::commands::project::SegmentEdit;
+use crate::core::segments::SegmentEdit;
 
 /// Lines pointed out shown at a time.
 const PAGE: usize = 8;

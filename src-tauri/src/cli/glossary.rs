@@ -13,12 +13,13 @@ use crate::cli::output::{exit, CliError, CommandResult, Lang, Mark, Outcome};
 use crate::cli::progress::Meter;
 use crate::cli::{projects, server, signals, Context};
 use crate::commands::terminology::{
-    save_term_core, scan_terminology_core, terminology_provider, translate_terminology_core,
-    TermChange, TranslateTerminologyCommandInput, TranslateTermsError,
+    scan_terminology_core, terminology_provider, translate_terminology_core,
+    TranslateTerminologyCommandInput, TranslateTermsError,
 };
 use crate::core::terminology::names::{self, Name};
 use crate::core::terminology::renamed::outdated_lines;
 use crate::core::terminology::repository;
+use crate::core::terminology::save::{save_term_core, TermChange};
 use crate::core::terminology::scanner::{ScanEvent, ScanEventSink, ScanStatus};
 use crate::core::terminology::translator::{terms_per_request, OnGatewayTimeout};
 use crate::core::terminology::types::{

@@ -9,7 +9,7 @@
 ## Ce qui a été fait
 
 Phase 1 du plan de remédiation issu de l'audit du 2026-07-01
-(`docs/audit-remediation-plan-2026-07-01.md`) — 🔴 P0 perte de données.
+(`docs/audit/audit-remediation-plan-2026-07-01.md`) — 🔴 P0 perte de données.
 
 - **Bug confirmé sur le code réel** : les traductions Common Events Wolf étaient
   extraites, traduites, comptées par la gate d'export, mais **jamais réinjectées**

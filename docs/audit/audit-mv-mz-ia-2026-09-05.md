@@ -191,7 +191,7 @@ Avant de choisir un modèle, conserver un échantillon et ses corrections de ré
 
 L’inventaire par le véritable extracteur, sur des copies temporaires des JSON des cinq dossiers locaux, donne respectivement : **22 927, 22 915, 1 191, 15 498 et 19 663 segments**. Il ne constitue pas une mesure de couverture totale. Des champs absents de l’extracteur ont été comptés séparément et confrontés aux runtimes du jeu.
 
-Les probes sont archivées dans [audit-mv-mz-ia-2026-09-05.probes.rs](/home/blackat/Bureau/Hoshi2Star/docs/audit-mv-mz-ia-2026-09-05.probes.rs). Elles décrivent volontairement les comportements actuels problématiques : elles ne doivent pas devenir telles quelles des tests exigeant de préserver ces défauts. Le fichier temporairement placé dans `src-tauri/tests` a été retiré après exécution. Les résultats résumés sont conservés dans [audit-mv-mz-ia-2026-09-05.preuves.txt](/home/blackat/Bureau/Hoshi2Star/docs/audit-mv-mz-ia-2026-09-05.preuves.txt).
+Les probes sont archivées dans [audit-mv-mz-ia-2026-09-05.probes.rs](audit-mv-mz-ia-2026-09-05.probes.rs). Elles décrivent volontairement les comportements actuels problématiques : elles ne doivent pas devenir telles quelles des tests exigeant de préserver ces défauts. Le fichier temporairement placé dans `src-tauri/tests` a été retiré après exécution. Les résultats résumés sont conservés dans [audit-mv-mz-ia-2026-09-05.preuves.txt](audit-mv-mz-ia-2026-09-05.preuves.txt).
 
 L’audit n’a pas évalué la fidélité littéraire d’un modèle, les coûts facturés réels, le rendu d’un parcours de jeu complet ni la compatibilité exhaustive des plugins. Les tests intégrés utilisent surtout des fournisseurs simulés ou des traductions marqueurs : leur succès ne démontre pas une bonne traduction japonaise.
 

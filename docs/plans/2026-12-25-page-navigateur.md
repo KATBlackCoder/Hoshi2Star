@@ -179,19 +179,21 @@ Erreurs : `{ "error": { "code", "message" } }`, avec les mêmes codes que `--jso
 ## Lots
 
 **Lot 0 — Ranger avant de construire (une PR, aucun changement visible)**
-- [ ] **WB-0a. Actions partagées.** Déplacer de `commands/` vers `core/` les projets (`list_projects_core`, `fetch_project_stats`, `delete_project_core`) et les
+- [x] **WB-0a. Actions partagées.** Déplacer de `commands/` vers `core/` les projets (`list_projects_core`, `fetch_project_stats`, `delete_project_core`) et les
   lignes (`list_project_segments`, `SegmentFilter`, `update_segment_core`, `update_segments_core`, `refuse_pending_segment`, `SegmentEdit`, `EditRefusal`), avec
   ce dont elles dépendent : `check_segment_live` (`commands/qa.rs`) et `RESUMABLE_SEGMENT` (`commands/translate.rs`). `commands/` garde les commandes Tauri, qui
   les appellent. Déplacement pur : ni comportement, ni requête, ni message changé ; les tests suivent leur fonction. Revoir la liste après GS. Aucun
   import de `commands/` dans `core/`.
-- [ ] **WB-0b. Suivi.** `tasks/handoff.md` (643 lignes) : garder le point de reprise, le travail en cours et ce qui reste à essayer. `tasks/todo.md` (4 220 lignes) :
+- [x] **WB-0b. Suivi.** `tasks/handoff.md` (643 lignes) : garder le point de reprise, le travail en cours et ce qui reste à essayer. `tasks/todo.md` (4 220 lignes) :
   garder les plans actifs et non démarrés. Le reste va dans `tasks/archive/`, texte inchangé, avec un index. Des sections « En cours » datent
   d'octobre : vérifier leur état avant de les déplacer, et garder en tête de fichier ce qui n'est vraiment pas fini.
-- [ ] **WB-0c. Documents.** Les audits à la racine de `docs/` vont dans `docs/audit/`. Corriger tous les liens, y compris dans le code et les anciens journaux si c'est
+- [x] **WB-0c. Documents.** Les audits à la racine de `docs/` vont dans `docs/audit/`. Corriger tous les liens, y compris dans le code et les anciens journaux si c'est
   le seul changement ; aucun lien cassé.
-- [ ] **WB-0d. Carte du code** (`docs/architecture.md`) à jour, et règle ajoutée : une action utilisée par deux interfaces vit dans `core/`.
+- [x] **WB-0d. Carte du code** (`docs/architecture.md`) à jour, et règle ajoutée : une action utilisée par deux interfaces vit dans `core/`.
 
 Un commit par point. Le code et les documents se relisent à part.
+
+Fait le 2026-12-25, à relire : `docs/journal/2026-12-25-wb-lot-0-rangement.md` (écarts : `save_term_core` ajouté à WB-0a ; un test reste dans `commands/`).
 
 **Lot 1 — Lire et corriger les lignes (une PR)**
 - [ ] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app). Dans
