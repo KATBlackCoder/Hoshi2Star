@@ -42,6 +42,7 @@ export function fakeServer(
     /** The export lasts until it is called. */
     endExport: null as (() => void) | null,
     isExportLong: false,
+    isCheckBroken: false,
     session: {
       key: "key",
       language: "fr",
@@ -227,6 +228,7 @@ export function fakeServer(
       (source + target).includes(asked.get("search") ?? "") &&
       file === (asked.get("file") ?? file);
     if (path.endsWith("/check")) {
+      if (server.isCheckBroken) return refuse(500, "broken");
       const bad = lines.map(judged).filter((l) => l.verdict.kind !== "ok");
       const listed =
         asked.get("filter") === "pointedOut" ? [] : bad.filter(isAsked);

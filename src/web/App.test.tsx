@@ -513,6 +513,20 @@ describe("what is shown at a glance", () => {
     );
   });
 
+  it("asks once for a check that fails, and leaves the lines readable", async () => {
+    const server = fakeServer([["はい", "Oui"]]);
+    server.isCheckBroken = true;
+    open(server);
+    expect(await row("はい")).toHaveTextContent("Traduite");
+    await waitFor(() => expect(checks(server)).toHaveLength(1));
+    // Longer than the page waits before it looks at the status again.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 2500)));
+    await userEvent.click(screen.getByRole("button", { name: "Avancement" }));
+    await userEvent.click(screen.getByRole("button", { name: "Lignes" }));
+    expect(await row("はい")).toHaveTextContent("Traduite");
+    expect(checks(server)).toHaveLength(1);
+  });
+
   it("counts what is left to correct beside the screens, with one check for all of them", async () => {
     const server = fakeServer([
       ["\\V[1]枚", "Des pièces"],
@@ -676,6 +690,25 @@ describe("export", () => {
     await waitFor(() =>
       expect(screen.queryByText("Le zip est prêt.")).toBeNull(),
     );
+  });
+
+  it("checks nothing while it runs, even before the status says so, then once", async () => {
+    const server = fakeServer([["はい", "Oui"]]);
+    const checks = () =>
+      server.sent("GET").filter(({ path }) => path.includes("limit=0"));
+    server.isExportLong = true;
+    openProgress(server);
+    await userEvent.click(await button());
+    expect(await screen.findByText(/^Export en cours…/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Lignes" }));
+    expect(await row("はい")).toHaveTextContent("Traduite");
+    expect(checks()).toHaveLength(0);
+
+    act(() => server.endExport!());
+    await waitFor(async () =>
+      expect(await row("はい")).toHaveTextContent("Bonne"),
+    );
+    expect(checks()).toHaveLength(1);
   });
 
   it("shows the end of an export started before the page was loaded again", async () => {

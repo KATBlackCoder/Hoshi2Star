@@ -85,12 +85,14 @@ export function LinesScreen(props: LinesScreenProps) {
   }, [ask, checked, filter]);
 
   // The state of a line comes from the check of the whole game: made once for
-  // the other lists, when nothing else works on the game.
+  // the other lists, when nothing else works on the game. The status is late to
+  // tell that an export has begun here.
   const hasResult = check.result !== undefined;
   const isUnknown = !checked && !hasResult && !running && !checkError;
+  const isWorking = status.busy || props.exporting.isRunning;
   useEffect(() => {
-    if (isUnknown && !status.busy) ask();
-  }, [ask, isUnknown, status.busy]);
+    if (isUnknown && !isWorking) ask();
+  }, [ask, isUnknown, isWorking]);
 
   // A translation that ends has changed what the last check has seen.
   const isTranslating = status.busy && !props.exporting.isRunning;
