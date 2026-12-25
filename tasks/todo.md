@@ -4,7 +4,7 @@ Plans actifs et non démarrés seulement. Plans terminés ou abandonnés : [task
 
 | Quoi | État |
 |---|---|
-| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 en cours ; remplace CL-11 et CL-12 |
+| **Plan WB — page dans le navigateur** : `docs/plans/2026-12-25-page-navigateur.md` | Actif, lot 0 fusionné (PR #52), lot 1 fait, à relire ; remplace CL-11 et CL-12 |
 | Plan CL — terminal principal | CL-10 (essai sur un vrai jeu) reste à finir |
 | Lots R3 à R10, retours sportsfan30, recommandations concurrents, études REA | Non démarrés |
 | Restes des plans archivés, Backlog | À planifier |
@@ -435,6 +435,9 @@ Ce qui n'est pas fini dans les plans déplacés vers `tasks/archive/`. Le détai
 - [ ] R2, étape 7 : `update_snapshot` signale la dérive à l'appelant (reportée par l'utilisateur).
 - [ ] Suivis R2b, mineurs : repli glouton de `pair_list` ; contexte non rafraîchi sans ligne déplacée ; clés de `text_fit_overrides` ;
       `orphaned_segments` invisible dans l'interface ; pas de garde serveur pendant une traduction ; limites d'E4 dans le récapitulatif.
+- [ ] **Contrôle impossible au-delà d'environ 32 000 lignes** (trouvé le 2026-12-25, antérieur au plan WB) : `core/terminology/resolver.rs` (l. 137, 213, 258) passe
+      un paramètre SQL par ligne ; SQLite en accepte 32 766. `qa`, l'export et « À corriger » échouent avec `too many SQL variables`. Correction : `json_each`, comme
+      `core/segments.rs`, avec un test au-delà de la limite. Vérifier les autres listes `IN (…)` (`core/tm.rs`, `core/terminology/renamed.rs`, `commands/translate.rs`).
 - [ ] Garde « jeu mis à jour » pour Wolf : il n'y a pas de copie d'origine.
 - [ ] Wolf : commandes 122, 150, 210, 300 et `Evtext/` non extraites ; clés internes et scripts mêlés aux textes ; codes `\img[…]`, `\v3[n]`, `\a` non protégés.
 - [ ] Wolf : coupe après un trait d'union (« H- ⏎ scenes ») ; motifs de WF à trancher (`デバフ`, `コンテスト`, `Contest`, `警告！`).

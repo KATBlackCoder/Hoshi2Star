@@ -4,7 +4,7 @@
 > l'app, `engines/wolf/unpack.rs`, commandes `wolf_unpack.rs`, `WolfUnpackDialog`) ; 2026-12-24, plan CL phase 1
 > (`RunEvents`, cœurs `*_core` des commandes, verrou par projet, base en WAL), puis phase 2 (programme
 > `hoshi2star-cli`, `cli/`, ADR-011) ; 2026-12-25, plan WB lot 0 (actions partagées sur les projets, les lignes et les
-> termes dans `core/`).
+> termes dans `core/`), puis lot 1 (page dans le navigateur : `cli/web/`, `src/web/`, ADR-012).
 > Ce document est une **carte** : où vit chaque responsabilité, comment les parties s'enchaînent et où intervenir.
 > Il ne liste pas les fonctions : le code et ses commentaires font foi. Les règles et conventions détaillées sont
 > dans `CONTEXT.md`, les décisions dans `docs/adr/`.
@@ -39,7 +39,12 @@ Documents liés : [terminologie](architecture/terminology.md) (architecture dét
 ```
 
 Le programme `hoshi2star-cli` (`cli/`, ADR-011) remplace les deux premières couches : il appelle directement les cœurs
-`*_core` de `core/` et de `commands/`, et `llm/`.
+`*_core` de `core/` et de `commands/`, et `llm/`. Il sert aussi une page web (`src/web/`, ADR-012), à ce PC seulement :
+
+```
+navigateur ── src/web/ ──HTTP 127.0.0.1──► cli/web/ ──► core/ ──► SQLite
+terminal   ── cli/menu/ ────────même programme──┘
+```
 
 L'export n'est pas une couche à part : il est orchestré par `commands/export.rs`, qui appelle les injecteurs et les
 gardes d'intégrité de chaque moteur et la mise en page de `core/text_fit/`.
@@ -80,6 +85,20 @@ Aucune règle métier : options, présentation, signaux. Le contrat (`--json`, c
 | `ollama.rs` | Ollama dans le menu : trouvé ou non, comment l'installer ou le démarrer, téléchargement d'un modèle avec sa barre. |
 | `guided.rs` | « Tout faire » du menu : ordre des commandes d'un jeu entier, décidé sur les données qu'elles rendent. Sans question ni terminal (trait `Steps`). |
 | `signals.rs` | Ctrl+C, SIGTERM, terminal fermé : arrêt propre pour la commande qui écoute, arrêt immédiat pour les autres. |
+
+#### `cli/web/` — la page (ADR-012)
+
+Aucune règle métier non plus. Erreurs : `{ "error": { "code", "message" } }`, mêmes codes que `--json`.
+
+| Chemin | Rôle |
+|---|---|
+| `mod.rs`, `command.rs` | Vue d’ensemble du module ; ouverture de la page et commande `web`. |
+| `server.rs` | Serveur sur `127.0.0.1`, port libre, dans son propre fil ; routes ; arrêt. |
+| `access.rs` | Sécurité, avant toute route : ticket à usage unique, clé de session, `Host`, `Origin`, tailles, en-têtes. |
+| `read.rs`, `write.rs` | Routes de lecture ; correction, annulation, position. Appellent `core/` et `cli/segments.rs::control`. |
+| `answer.rs`, `link.rs`, `position.rs` | Réponses et erreurs JSON ; jeu sur lequel le terminal attend ; dernière ligne lue (fichier du dossier de données). |
+| `page.rs` | Page incluse dans le programme (`rust-embed`), depuis `dist-web/`. Sans elle, tout compile et le programme dit comment la fabriquer. |
+| `../menu/web.rs`, `../opening.rs` | Entrées du menu, attente de « Tout faire » ; ouverture du navigateur et des dossiers. |
 
 ### `commands/` — couche IPC
 
@@ -177,6 +196,19 @@ des termes.
 
 ---
 
+### `src/web/` — la page du terminal (ADR-012)
+
+Une seconde entrée Vite (`vite.web.config.ts`, sortie `dist-web/`), fabriquée par `pnpm cli:build`. Elle partage avec l'app le thème
+(`src/theme.css`), quelques composants `ui/` et le surlignage des codes ; jamais Tauri, `lib/api/` ni `stores/` (`boundaries.test.ts`).
+
+| Chemin | Rôle |
+|---|---|
+| `main.tsx`, `session.ts`, `api.ts` | Ticket échangé contre une session, gardée par l'onglet ; appels HTTP. |
+| `App.tsx`, `Header.tsx` | Jeu et écran montrés, bandeaux, programme arrêté. |
+| `LinesScreen.tsx`, `LineList.tsx`, `LineRow.tsx` | Filtres, recherche, liste relue toutes les 2 s, ligne corrigée sur place. |
+| `useDrafts.ts`, `useCorrections.ts`, `useCheck.ts` | Saisies non enregistrées ; enregistrer et annuler, une à la fois ; contrôle de tout le jeu. |
+| `ProgressScreen.tsx`, `ProjectsScreen.tsx`, `locales/` | Avancement ; choix d'un jeu ; textes de la page. |
+
 ## Parcours
 
 **Ouvrir un jeu.** `AppToolbar` ou `ProjectList` → `stores/wolfUnpack.openGameFolder` →
@@ -226,8 +258,9 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Opération qui remplace ou traduit les segments d'un projet | Prendre `ProjectLock::acquire` au début, une seule fois par opération, et le relâcher avant d'annoncer la fin. |
 | Nouveau réglage | `AppSettings`, `DEFAULT_SETTINGS` et `STORE_KEYS` dans `src/stores/settings.ts` : lecture et enregistrement en découlent. |
 | Nouvelle tâche qui appelle le LLM depuis l'interface | Prendre le serveur par `freshProviderConfig()` (`src/stores/settings.ts`) juste avant de lancer : un autre programme a pu le changer. |
-| Action utilisée par deux interfaces (app, terminal, bientôt la page) | Dans `core/`, avec ses tests ; la commande Tauri et `cli/` l'appellent. |
+| Action utilisée par deux interfaces (app, terminal, page) | Dans `core/`, avec ses tests ; la commande Tauri et `cli/` l'appellent. |
 | Commande ou option du terminal | `cli/args.rs` (avec son texte anglais) → la famille de commandes dans `cli/`, qui appelle un cœur `*_core` → test dans `tests/cli/` → `docs/cli.md`, et `docs/cli-ia.md` si le parcours change. |
+| Écran ou route de la page | Route dans `cli/web/{read,write}.rs`, qui appelle `core/` → test dans `cli/web/tests.rs` → `src/web/api.ts` et `types.ts` → écran, avec ses textes dans les deux `src/web/locales/`. |
 | Schéma de base | Nouvelle migration dans `src-tauri/migrations/` ; jamais modifier une migration publiée. |
 
 ---
@@ -249,6 +282,8 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 | Le pipeline LLM et les cœurs `*_core` ne dépendent pas de Tauri | Plan CL, `llm/progress.rs` |
 | Une transaction qui lit puis écrit s'ouvre par `begin_write` | `db/pool.rs` |
 | `cli/` ne contient aucune règle métier ; ses codes de sortie et `error.code` ne changent pas de sens | ADR-011 |
+| La page n'est servie qu'à `127.0.0.1` ; aucun contrôle de `cli/web/access.rs` ni la politique de contenu ne s'assouplit pour un composant | ADR-012 |
+| Une correction de la page porte le texte qu'elle montrait (`expected`), vérifié dans la requête d'écriture | Plan WB, WB-D6 |
 | Un export ne sort jamais sans passer la garde d'intégrité du moteur | `engines/*/integrity.rs` |
 
 ---
@@ -259,7 +294,7 @@ couverture MV/MZ (`commands/coverage.rs` → `engines/mv_mz/coverage/`) ; packs 
 |---|---|
 | Unitaires Rust | `#[cfg(test)] mod tests` dans chaque module ; tests sur vrais jeux en `#[ignore]` (variables `H2S_*`). |
 | Intégration Rust | `src-tauri/tests/` : parcours complet (`e2e_project_flow.rs`), export, mise en page (dont le corpus figé `text_fit_corpus.rs`), couverture, terminologie, migrations. `tests/cli/` lance le vrai programme sur une base temporaire et un serveur simulé (`--features cli`). |
-| Front | `src/**/*.test.{ts,tsx}` (Vitest, jsdom) ; IPC simulé par `mockIPC` ; `src/test/setup.ts`, `src/test/renderWithQuery.tsx`. |
+| Front | `src/**/*.test.{ts,tsx}` (Vitest, jsdom) ; IPC simulé par `mockIPC`, serveur de la page par `src/web/fakeServer.ts` ; `src/test/setup.ts`, `src/test/renderWithQuery.tsx`. |
 
 Gate : `pnpm typecheck && pnpm test && cargo clippy -- -D warnings && cargo test`, puis Clippy et les tests avec
 `--features cli` si le terminal ou un cœur `*_core` change (en session cloud : la compilation

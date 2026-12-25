@@ -1,9 +1,19 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, PR #52, plan WB lot 0, relue et fusionnée).
+**Mis à jour :** 2026-12-25 — Claude (session cloud, plan WB lot 1, à relire).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal comme outil principal (plan CL, `tasks/todo.md`), puis une page dans le navigateur pour relire et corriger (plan WB).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
+
+## Lire et corriger dans le navigateur (2026-12-25, Claude, session cloud) — plan WB, lot 1, à relire
+
+- Branche `claude/relaxed-bohr-io4l63`, depuis `a1e3df2`. Pas de PR. Journal : `docs/journal/2026-12-25-wb-lot-1-page.md` (commits, écarts, mesures).
+- Fait : WB-1 à WB-8. Page Lignes et Avancement (`src/web/`), serveur local (`cli/web/`), menu et commande `web`, `pnpm cli:build`.
+- À relire en priorité : `cli/web/access.rs` (sécurité), `core/segments.rs` et `core/tm.rs` (écriture, annulation), `src/web/useCorrections.ts`.
+- Contrôles cloud verts : 1087 tests Rust avec `--features cli`, 926 sans (12 ignorés), 260 Vitest ; fmt, Clippy (deux versions), typecheck, lint. Fichiers de l'app identiques.
+- Essayé dans Chromium jusqu'au zip, et pendant une traduction simulée. **Non vérifié :** vrai modèle, vrai jeu, Wolf, Firefox, Windows, app lancée.
+- **Défaut trouvé, antérieur :** au-delà d'environ 32 000 lignes, `qa`, l'export et « À corriger » échouent. À corriger à part (`tasks/todo.md`, « À planifier »).
+- **Prochaine action :** relecture et PR par la session locale ; l'utilisateur recompile avec `pnpm cli:build` quand il le décide, puis essaie. Lot 2 (Noms) ensuite, pas commencé.
 
 ## Rangement avant la page (2026-12-25, Claude, session cloud) — plan WB, lot 0, fusionné
 
@@ -14,7 +24,7 @@
   typecheck et lint sans erreur.
 - **Non vérifié :** app et terminal lancés à la main, Windows.
 - PR #52 relue (rien de bloquant : code seulement déplacé, aucun texte perdu) et fusionnée le 2026-12-25 (`553313d`, commit relu `d412714`). Tests non relancés en local.
-- **Prochaine action :** lot 1 du plan WB, lancé dans le cloud le 2026-12-25 sur accord de l'utilisateur ; à relire ensuite. CLI recompilé après le lot 0 : `list`,
+- Suite : lot 1 (section précédente). CLI recompilé après le lot 0 : `list`,
   `status`, `segments` et `config` répondent.
 
 ## Un glossaire simple (2026-12-25, Claude, session cloud) — plan GS, fusionné, essayé sur le petit jeu
