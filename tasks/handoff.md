@@ -25,11 +25,14 @@ d'essai `../Hoshi2Star-essais/` et préfixe `~/Faugus/jp` supprimés le 2026-11-
 - Contrôles cloud verts : 1022 tests Rust avec `--features cli`, 902 sans, 244 Vitest ; fmt, Clippy (deux versions), typecheck et lint sans erreur.
 - **Non vérifié :** vrai modèle, vrai jeu, ouverture d'un vrai gestionnaire de fichiers, Windows, app lancée.
 - PR #50 relue (rien de bloquant) et fusionnée le 2026-12-25 (`ffdc7e5`, contenu identique au commit relu `4fd3d1a`). Tests non relancés en local.
-- Petit défaut noté : dans `commands/export.rs`, le commentaire de `write_zip` est au-dessus de `zip_content`. À corriger avec le plan WB.
-- **Prochaine action :** l'utilisateur recompile le CLI, retire dans le menu le projet `669d3ee6` (dossier supprimé exprès), puis fait « Tout faire » sur
-  une copie neuve de `mv_mz/mz` dans `~/Hoshi2Star/Jeux`, puis sur un vrai jeu (CL-10).
-- **Ensuite :** page dans le navigateur servie par `hoshi2star-cli`, plan WB, `docs/plans/2026-12-25-page-navigateur.md`. Direction choisie par
-  l'utilisateur, rien n'est codé. Remplace CL-11 et CL-12.
+- Petit défaut noté : dans `commands/export.rs`, le commentaire de `write_zip` est au-dessus de `zip_content`. Demandé dans le lot GS.
+- **Essai par l'utilisateur (2026-12-25)**, CLI recompilé, Ollama, `gemma4:e4b`, copie neuve de `mv_mz/mz` dans `~/Hoshi2Star/Jeux/petit-jeu` : ancien projet
+  retiré, « Tout faire » jusqu'au zip (34/34, 0 critique, zip valide), dossier du zip ouvert. 2 lignes signalées, dont « Magician Lynn » : le
+  glossaire se contredit (リン = Lynn, 魔法使いリン = Rin the Wizard).
+- **En cours :** glossaire simple, plan GS, session cloud, branche `claude/relaxed-bohr-io4l63`, PR à venir : liste courte, noms liés, nom identique
+  repris sans modèle, ligne redemandée une fois.
+- **Prochaine action :** relire puis fusionner la PR de GS sur accord de l'utilisateur, qui l'essaie. Un vrai jeu reste à essayer (CL-10).
+- **Ensuite :** page dans le navigateur, plan WB prêt, relu face au code (WB-D6, D10, D11 : ajouts au cœur), lot 0 (rangement) dans le cloud après GS, puis lot 1 : `docs/plans/2026-12-25-page-navigateur.md`. Rien n'est codé. Remplace CL-11 et CL-12.
 
 ## Corrections du menu et dossier des jeux (2026-12-25, Claude, session cloud) — plan CU, fusionné, à essayer
 

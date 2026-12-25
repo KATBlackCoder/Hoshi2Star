@@ -2,23 +2,26 @@
 
 **Date :** 2026-12-25 — Claude (session locale)
 **Statut :** direction choisie par l'utilisateur le 2026-12-25 ; rien n'est codé.
-**Départ :** les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`). Commencer après leur essai par l'utilisateur.
-**Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et la question restée ouverte dans CL-D18.
+**Départ :** après la fusion du glossaire simple (plan GS, session cloud en cours), par le lot 0. Les deux plans touchent les mêmes fichiers, et l'écran
+Noms reprend les règles de GS. Les huit corrections du menu sont fusionnées (PR #50, `ffdc7e5`) et essayées : 34/34 lignes, zip valide.
+**Remplace :** CL-11 et CL-12 (phase 4 du plan CL, `tasks/todo.md`), et CL-D18 : l'app n'est pas allégée, elle ne bouge plus (WB-D7).
 
 ## But
 
 > « pourquoi ne pas utilise la partie site web comme interface directement au lieu de faire un app »
 
-Le terminal traduit. Une page dans le navigateur sert à lire, corriger et suivre. Un seul programme à compiler et à lancer.
+Le terminal traduit. Une page dans le navigateur sert à lire, corriger et suivre. Une seule commande pour fabriquer le tout, un seul programme à lancer.
 
 Parcours visé :
 
-1. Dans le menu d'un jeu, choisir « Ouvrir dans le navigateur ».
-2. La page s'ouvre sur ce jeu.
-3. Corriger une ligne ou un nom ; c'est enregistré tout de suite.
-4. Revenir au terminal et faire le zip. Fermer la page n'arrête rien.
+1. Lancer « Tout faire ». Des lignes bloquent : choisir « Corriger dans le navigateur ».
+2. La page s'ouvre directement sur ces lignes, avec la raison de chacune.
+3. Corriger ; c'est enregistré tout de suite.
+4. Revenir au terminal et appuyer sur Entrée : il contrôle et fait le zip. Fermer la page n'arrête rien.
 
-## Ce qui existe (lu dans le code à `37d8a9c`)
+La page s'ouvre aussi à tout moment depuis le menu, pour relire.
+
+## Ce qui existe (lu dans le code à `ffdc7e5` ; à relire après GS)
 
 - `localhost:1420` est le serveur de développement de Vite. Il n'envoie que les écrans : les données passent par `invoke()`, qui n'existe que dans
   la fenêtre Tauri. Node ne peut donc pas remplacer l'app. **C'est le programme Rust qui doit servir la page.**
@@ -36,26 +39,54 @@ Parcours visé :
   fabriquer la page, jamais à la faire tourner.
 - **WB-D2. Une petite page à part**, dans `src/web/`, avec sa propre entrée Vite. Elle reprend les composants de `src/components/ui/`, les couleurs, les
   types et les fonctions sans dépendance à l'app (surlignage des codes, niveaux de score). Elle n'importe jamais `@tauri-apps` ni les stores.
-- **WB-D3. Première version : trois écrans.** Lignes, Noms, Avancement, plus le choix du projet. Traduire, exporter, ouvrir un jeu, retirer un projet et
-  changer les réglages restent dans le terminal.
+- **WB-D3. Première version : trois écrans.** Lignes et Avancement au lot 1, Noms au lot 2, plus le choix du projet. Traduire,
+  retraduire, exporter, ouvrir un jeu, retirer un projet et changer les réglages restent dans le terminal.
 - **WB-D4. Aucune règle métier dans le serveur.** Il appelle les mêmes cœurs que le terminal et l'app. L'export reste aussi strict.
 - **WB-D5. Suivi par relecture toutes les 2 s**, seulement quand l'onglet est visible. La base et le verrou suffisent, même si la traduction tourne dans un
-  autre terminal ou dans l'app. Pas de WebSocket.
+  autre terminal ou dans l'app. Les lignes affichées sont relues aussi, jamais celle en cours de saisie. Pas de WebSocket.
 - **WB-D6. Une ligne changée ailleurs n'est pas écrasée.** La page envoie le texte qu'elle affichait. S'il a changé, l'écriture est refusée et les
-  deux textes sont montrés.
+  deux textes sont montrés. `update_segments_core` écrit aujourd'hui sans rien comparer : ajouter au cœur un texte attendu, facultatif, vérifié dans la
+  requête d'écriture elle-même. Le terminal et l'app, qui ne l'envoient pas, ne changent pas.
 - **WB-D7. L'app reste**, sans nouvelle fonction, tant que la page ne la remplace pas dans l'usage réel. Son retrait serait une autre décision, car
   d'autres personnes peuvent utiliser la version publiée.
+- **WB-D8. Les noms suivent le plan GS.** Liste courte, noms liés regroupés, trois actions : corriger, ajouter, retirer. La page appelle les règles du cœur
+  partagé et n'a pas les siennes. Demande de l'utilisateur : un glossaire simple, pas « comme dans un dictionnaire ».
+- **WB-D9. Page incluse dans le programme avec `rust-embed`**, options `debug-embed` et `allow_missing`. Sans `debug-embed`, une compilation debug, celle de
+  l'utilisateur, lirait la page sur le disque : elle pourrait ne plus correspondre au programme. `allow_missing` doit laisser compiler sans la page.
+  Lu dans la documentation, à prouver par un test au lot 1.
+- **WB-D10. Le verdict de la ligne d'abord, le contrôle complet ensuite.** `update_segments_core` renvoie déjà le résultat de la ligne : l'afficher aussitôt.
+  Le contrôle du projet repart une seule fois, après quelques secondes sans correction, jamais deux en même temps. Il reste le seul à dire si l'export
+  est possible, donc à afficher qu'il ne reste rien à corriger.
+- **WB-D11. Annuler une correction.** Enregistrer une ligne écrit aussi dans la mémoire de traduction, commune à tous les jeux : une faute y resterait.
+  « Annuler » rétablit la ligne, statut et score compris, et l'entrée de mémoire d'avant, ou retire cette entrée si elle n'existait pas. Refusé si la ligne ou la mémoire a changé
+  depuis. L'ancienne traduction du modèle ne doit pas entrer en mémoire à cette occasion : elle passerait pour une correction à la main. Dernière
+  correction de l'onglet seulement ; le serveur garde de quoi la défaire.
+- **WB-D12. Le terminal et la page se suivent.** Demande de l'utilisateur : une bonne corrélation entre les deux, pour ouvrir la page facilement. Un choix du
+  menu l'ouvre au bon endroit, là où on en a besoin. Le terminal attend la fin des corrections et reprend. Les deux emploient les mêmes mots.
+- **WB-D13. « À corriger » a un seul sens**, celui de « Corriger les lignes bloquées » : erreurs critiques **et** lignes sans traduction. `preview_project` seul ne
+  suffit pas, il ne relit pas les lignes vides. Partir de `cli/segments.rs::blocked`, avec des pages : il ne rend aujourd'hui qu'un nombre limité de lignes
+  sans traduction. La page et le terminal affichent toujours le même nombre.
+- **WB-D14. Le jeu affiché est toujours nommé.** Le terminal et la page lisent la même base ; la page n'a pas de copie. Elle reste sur son jeu quand le
+  terminal passe à un autre : changer d'écran pendant une saisie serait pire. Son nom est en haut de chaque écran, avec le choix d'un autre jeu. Si le
+  terminal attend des corrections sur un autre jeu, un bandeau le dit et propose d'y aller, sans perdre une saisie.
+- **WB-D15. Rangement ciblé, pas de refactorisation générale.** Vérifié à `ffdc7e5` : `core/`, `llm/`, `engines/` et `db/` n'appellent ni `commands/`, ni
+  `cli/`, ni Tauri ; cette séparation est bonne. Mais les actions partagées sont dans `commands/`, le dossier de l'app. On déplace seulement celles
+  dont la page a besoin. Ouvrir, traduire et exporter y restent, comme `llm/pipeline.rs` et les moteurs : ils marchent, et la page ne les appelle pas.
 
 ## Sécurité
 
 Une page locale n'est pas privée par nature : tout site ouvert dans le navigateur peut envoyer des requêtes vers `127.0.0.1`.
 
 1. Écoute sur `127.0.0.1` seulement, port libre choisi par le système. Aucune option pour l'ouvrir au réseau.
-2. **Ticket d'ouverture** aléatoire, placé après `#` dans l'adresse : il n'est pas envoyé avec la requête de la page. Il sert une fois, dans la minute, puis la page
-   reçoit une clé de session. Un ticket resté dans l'historique ou la liste des processus ne vaut plus rien.
-3. La clé de session est gardée par l'onglet (`sessionStorage`) et envoyée dans l'en-tête `Authorization`. Pas de cookie.
+2. **Ticket d'ouverture** aléatoire, placé après `#` dans l'adresse : il n'est pas envoyé avec la requête de la page. Il sert une fois, puis la page
+   reçoit une clé de session et l'efface de l'adresse. Resté dans l'historique ou la liste des processus, il ne vaut plus rien. Il expire après une minute
+   quand le programme ouvre le navigateur. Une adresse affichée à copier (`--no-open`, ou navigateur qui ne s'ouvre pas : nouveau ticket) reste valable jusqu'à sa première
+   utilisation ou l'arrêt du serveur.
+3. La clé de session est gardée par l'onglet (`sessionStorage`) et envoyée dans l'en-tête `Authorization`. Pas de cookie. Recharger la page marche ; sans clé ou
+   avec un ticket expiré, la page dit de la rouvrir depuis le terminal.
 4. Chaque requête est refusée si `Host` n'est pas exactement `127.0.0.1:<port>`, ou si `Origin` est présent et différent. Aucun en-tête CORS.
-5. Politique de contenu : scripts, styles, polices et connexions du programme seulement ; affichage dans un cadre interdit.
+5. Politique de contenu : scripts, styles, polices et connexions du programme seulement ; affichage dans un cadre interdit. Certains
+   composants repris (`sonner`, zones de défilement) peuvent ajouter leurs styles à la volée : les vérifier ou s'en passer, sans assouplir la règle.
 6. Les textes du jeu et du modèle sont affichés comme du texte, jamais comme du HTML.
 7. La clé API n'est ni lue, ni affichée, ni modifiable. La page ne reçoit aucun chemin de fichier à ouvrir et ne change pas l'adresse du serveur.
 8. Taille des requêtes et nombre de lignes par réponse limités.
@@ -68,70 +99,147 @@ Toutes en JSON, sous `/api/`, avec la clé de session, sauf la première.
 |---|---|---|
 | `POST /api/session` | Échanger le ticket contre la clé | nouveau |
 | `GET /api/projects` | Projets et avancement | `list_projects_core`, `fetch_project_stats` |
-| `GET /api/projects/{id}/status` | Avancement, occupé ou non | `fetch_project_stats`, `ProjectLock::is_busy` |
+| `GET /api/projects/{id}/status` | Avancement, occupé ou non, jeu sur lequel le terminal attend | `fetch_project_stats`, `ProjectLock::is_busy`, état du menu |
 | `GET /api/projects/{id}/segments` | Lignes : page, état, recherche | `list_project_segments` |
-| `GET /api/projects/{id}/check` | Lignes bloquées et signalées, avec la raison en mots simples | `preview_project`, `cli/reasons.rs` |
-| `PUT /api/projects/{id}/segments/{segment}` | Corriger une ligne | `update_segments_core` |
-| `GET /api/projects/{id}/terms` | Noms : page, recherche | `repository::list` |
-| `PUT /api/projects/{id}/terms/{term}` | Corriger un nom | cœur utilisé par « Relire les noms » |
+| `GET /api/projects/{id}/check` | Lignes à corriger et signalées, avec la raison en mots simples | `cli/segments.rs::blocked` (WB-D13), `cli/reasons.rs` |
+| `GET /api/projects/{id}/segments/{segment}/context` | Lignes avant et après, personnage | contexte déjà calculé pour le modèle |
+| `PUT /api/projects/{id}/segments/{segment}` | Corriger une ligne ; renvoie son verdict | `update_segments_core`, avec le texte attendu |
+| `POST /api/projects/{id}/segments/{segment}/undo` | Annuler la dernière correction | nouveau, dans le cœur |
+| `PUT /api/projects/{id}/position` | Retenir la dernière ligne lue ; rendue par `status` | nouveau, petit fichier du dossier de données |
+| `GET /api/projects/{id}/terms` | Noms : liste courte, groupes, contradictions, recherche | règles de GS |
+| `POST /api/projects/{id}/terms` | Ajouter un nom | règles de GS |
+| `PUT /api/projects/{id}/terms/{term}` | Corriger un nom | règles de GS |
+| `DELETE /api/projects/{id}/terms/{term}` | Retirer un nom, après confirmation | règles de GS |
 
 Erreurs : `{ "error": { "code", "message" } }`, avec les mêmes codes que `--json` (`project_busy`…). 401 sans clé, 403 pour un mauvais `Host` ou `Origin`,
 409 si la ligne a changé ou attend une traduction.
 
-`check` relit tout le projet : il est appelé à l'ouverture du filtre et après une correction, jamais toutes les 2 s.
+`check` relit tout le projet : il est appelé à l'ouverture du filtre et selon WB-D10 après des corrections, jamais toutes les 2 s.
 
 ## Écrans
 
+- **Partout :** nom du jeu en haut, choix d'un autre jeu, bandeaux « Traduction en cours » et « Le terminal attend sur… » (WB-D14).
 - **Lignes** (accueil) : texte du jeu à gauche, traduction à droite, modifiable sur place. Filtres « Toutes », « À corriger » (avec leur nombre), « Signalées »,
   « Non traduites », et une recherche. La raison est écrite sous la ligne. `Entrée` enregistre et passe à la suivante, `Maj+Entrée` ajoute un
-  retour à la ligne, `Échap` annule.
-- **Noms** : nom japonais, traduction, nombre de lignes concernées. Après une correction : « N lignes déjà traduites contiennent ce nom », avec un lien
-  vers ces lignes. Rien n'est réécrit automatiquement.
-- **Avancement** : barre, nombre de lignes, « Traduction en cours » ou « Rien en cours », et ce qu'il reste à faire dans le terminal.
+  retour à la ligne, `Échap` abandonne la saisie. `Entrée` est ignorée pendant une saisie japonaise (composition du clavier), ici comme dans les recherches et
+  les noms. Après un enregistrement, « Annuler » reste proposé (WB-D11).
+  - **Contexte :** personnage et fichier sur chaque ligne ; les lignes d'avant et d'après se déplient. Rien n'est inventé si le moteur du jeu ne donne pas
+    le personnage ou l'ordre.
+  - **Reprise :** la page rouvre sur la dernière ligne lue du projet. Le port change à chaque lancement et le navigateur sépare ses données par port :
+    cette position est donc gardée par le programme, dans un petit fichier du dossier de données. Pas dans la base : une migration toucherait l'app.
+- **Noms** : la liste courte de GS, une ligne par nom (`リン → Rin · 12 lignes`), les plus utilisés d'abord, noms liés regroupés. Les noms qui se
+  contredisent (Lynn / Rin) sont en haut. Corriger sur place, ajouter, retirer. Une recherche retrouve les mots laissés de côté. Après une correction :
+  « N lignes déjà traduites n'ont pas ce nom », avec un lien vers ces lignes. Les retraduire se fait dans le terminal, qui le propose au retour. Rien
+  n'est réécrit automatiquement.
+- **Avancement** : barre, nombre de lignes, « Traduction en cours » ou « Rien en cours », et ce qu'il reste à faire dans le terminal. Pendant une traduction, les
+  autres écrans affichent un bandeau qui y mène.
 - Page fermée côté terminal : « Le programme est arrêté. Relance-le depuis le terminal. » Une saisie non enregistrée reste à l'écran.
 - Français et anglais, selon le réglage existant. Clair et sombre. Utilisable au clavier.
 
 ## Dans le terminal
 
-- Menu d'un jeu : « Ouvrir dans le navigateur ». Le serveur tourne à côté du menu, sur son propre fil, et s'arrête avec lui. Le menu reste utilisable : on peut
-  lancer « Tout faire » et regarder la page.
-- Commande `hoshi2star-cli web [projet]` : même page, sans menu, jusqu'à Ctrl+C. `--no-open` affiche l'adresse sans ouvrir le navigateur.
+**Ouvrir la page, au bon endroit**
+
+| Où | Entrée du menu | La page s'ouvre sur |
+|---|---|---|
+| Liste des projets | « Ouvrir dans le navigateur » | Choix du projet |
+| Menu d'un jeu, premier niveau | « Ouvrir dans le navigateur » | Lignes, à la dernière position ; Avancement si une traduction est en cours ailleurs |
+| « Tout faire » arrêté par des lignes bloquées | « Corriger dans le navigateur » | Lignes, filtre « À corriger » |
+| « Voir les lignes signalées » | « Voir dans le navigateur » | Lignes, filtre « Signalées » |
+| « Relire les noms », et noms à relire avant la traduction (lot 2) | « Relire dans le navigateur » | Noms |
+
+- Pour suivre une traduction lancée dans ce terminal, ouvrir la page avant : le menu n'est pas disponible pendant qu'elle tourne. Le bandeau apparaît tout seul.
+- Le projet et l'écran voulus sont gardés par le serveur avec le ticket. L'adresse ne contient que le ticket.
+- Corriger dans le terminal reste possible partout : le navigateur est un choix de plus.
+
+**Aller et retour**
+
+- Après « Corriger dans le navigateur » pendant « Tout faire », le terminal affiche « Corrige dans la page, puis appuie sur Entrée pour continuer ». À
+  Entrée, il refait le contrôle : s'il ne reste rien, il va jusqu'au zip ; sinon, il dit combien de lignes restent et repose la question. Échap arrête
+  là, sans rien perdre.
+- Même attente après « Relire dans le navigateur » (lot 2). Au retour, le terminal propose de retraduire les lignes qui n'ont pas un nom corrigé dans la page,
+  avec la règle de GS : jamais celles corrigées à la main.
+- La page dit quand il ne reste plus rien à corriger : « Reviens au terminal et appuie sur Entrée. »
+- Le menu oublie son nombre de lignes bloquées dès que la page écrit : il n'affiche jamais un ancien compte. Le serveur tourne sur un
+  autre fil : ce compte, aujourd'hui une simple `Cell`, doit devenir partageable, comme le jeu sur lequel le terminal attend.
+- Quand la page nomme une action du terminal, elle prend le nom dans `cli/entries.rs`. Les raisons viennent de `cli/reasons.rs`. Pas de seconde liste.
+
+**Un seul serveur par terminal**
+
+- Le premier « Ouvrir » démarre le serveur, sur son propre fil ; il s'arrête avec le menu. Les suivants le réutilisent et ouvrent un onglet, avec un
+  nouveau ticket : un onglet fermé par erreur se rouvre ainsi. Un programme ne peut pas remettre un ancien onglet au premier plan.
+- Tant que le serveur tourne, le menu le rappelle en une ligne, avec le nom de l'entrée qui rouvre la page.
+- Commande `hoshi2star-cli web [projet]` : même page, sans menu, jusqu'à Ctrl+C. Sans projet : choix du projet. `--no-open` affiche l'adresse sans ouvrir
+  le navigateur.
 - Si le navigateur ne s'ouvre pas, l'adresse est affichée.
 - « Quitter » pendant que la page est ouverte : le menu prévient qu'elle ne pourra plus enregistrer.
-- Ctrl+C garde son sens actuel : pendant une traduction, il arrête la traduction, pas la page.
+- Ctrl+C garde son sens actuel : pendant une traduction, il arrête la traduction, pas la page. Ailleurs, il quitte le programme, donc la page aussi.
 
 ## Lots
 
-**Lot 1 — Serveur et lecture seule (une PR)**
-- [ ] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app).
-- [ ] **WB-2.** Fabrication de la page : entrée Vite séparée, sortie `dist-web/` (hors Git), fichiers inclus dans le programme. Sans cette page, `cargo build` et
-  `cargo test` doivent quand même réussir, et le programme dit comment la fabriquer. Une seule commande pour l'utilisateur, par exemple `pnpm cli:build`,
-  avec les mêmes limites de charge que sa commande actuelle. Vérifier comment l'outil choisi se comporte en mode debug : c'est celui qu'il compile.
-- [ ] **WB-3.** `src-tauri/src/web/` : serveur, ticket, session, contrôles, routes de lecture.
-- [ ] **WB-4.** Commande `web` et entrée du menu.
-- [ ] **WB-5.** Écrans Lignes et Avancement, en lecture seule.
+**Lot 0 — Ranger avant de construire (une PR, aucun changement visible)**
+- [ ] **WB-0a. Actions partagées.** Déplacer de `commands/` vers `core/` les projets (`list_projects_core`, `fetch_project_stats`, `delete_project_core`) et les
+  lignes (`list_project_segments`, `SegmentFilter`, `update_segment_core`, `update_segments_core`, `refuse_pending_segment`, `SegmentEdit`, `EditRefusal`), avec
+  ce dont elles dépendent : `check_segment_live` (`commands/qa.rs`) et `RESUMABLE_SEGMENT` (`commands/translate.rs`). `commands/` garde les commandes Tauri, qui
+  les appellent. Déplacement pur : ni comportement, ni requête, ni message changé ; les tests suivent leur fonction. Revoir la liste après GS. Aucun
+  import de `commands/` dans `core/`.
+- [ ] **WB-0b. Suivi.** `tasks/handoff.md` (643 lignes) : garder le point de reprise, le travail en cours et ce qui reste à essayer. `tasks/todo.md` (4 220 lignes) :
+  garder les plans actifs et non démarrés. Le reste va dans `tasks/archive/`, texte inchangé, avec un index. Des sections « En cours » datent
+  d'octobre : vérifier leur état avant de les déplacer, et garder en tête de fichier ce qui n'est vraiment pas fini.
+- [ ] **WB-0c. Documents.** Les audits à la racine de `docs/` vont dans `docs/audit/`. Corriger tous les liens, y compris dans le code et les anciens journaux si c'est
+  le seul changement ; aucun lien cassé.
+- [ ] **WB-0d. Carte du code** (`docs/architecture.md`) à jour, et règle ajoutée : une action utilisée par deux interfaces vit dans `core/`.
 
-**Lot 2 — Corrections (une PR)**
-- [ ] **WB-6.** Correction d'une ligne, refus si elle a changé ou attend une traduction, liste « À corriger ».
-- [ ] **WB-7.** Écran Noms et correction d'un nom.
+Un commit par point. Le code et les documents se relisent à part.
+
+**Lot 1 — Lire et corriger les lignes (une PR)**
+- [ ] **WB-1.** ADR-012 : pourquoi une page servie par le terminal, ce qui est rejeté (serveur Node, conversion complète de l'app). Dans
+  `tasks/todo.md`, CL-11, CL-12 et CL-D18 renvoient à ce plan.
+- [ ] **WB-2.** Fabrication de la page : `vite.web.config.ts` avec sa propre racine, sortie `dist-web/` (à ajouter à `.gitignore`), incluse par WB-D9. Sans cette
+  page, `cargo build` et `cargo test` réussissent, et le programme dit comment la fabriquer. Un seul script pour l'utilisateur, `pnpm cli:build` : la page,
+  puis le CLI, avec les limites de charge de sa commande actuelle. Vérifier que modifier la page suffit à recompiler le CLI. `pnpm build` et l'app ne changent
+  pas. Adapter `.github/workflows/cli.yml` si besoin.
+- [ ] **WB-3.** `src-tauri/src/cli/web/`, à côté des mots et des raisons qu'il partage avec le menu : serveur, ticket, session, contrôles, routes de lecture.
+- [ ] **WB-4.** Commande `web`, entrées du menu qui ouvrent le bon écran, attente et reprise de « Tout faire » (WB-D12).
+- [ ] **WB-5.** Écrans Lignes et Avancement : filtres, recherche, contexte, reprise de la position.
+- [ ] **WB-6.** Correction d'une ligne : texte attendu (WB-D6), verdict puis contrôle (WB-D10), annulation avec la mémoire (WB-D11), saisie japonaise.
+- [ ] **WB-7.** Police : celle du système pour le japonais, Noto Sans JP (5,3 Mo) seulement si le japonais s'affiche mal sans elle. Noter la taille ajoutée au
+  programme.
 - [ ] **WB-8.** Documentation : `docs/cli.md`, `docs/cli-ia.md`, `docs/architecture.md`, `CHANGELOG.md`, journal.
 
+Commits séparés dans cet ordre, pour relire la sécurité et l'écriture à part des écrans.
+
+**Lot 2 — Noms (une PR)**
+- [ ] **WB-9.** Écran Noms : corriger, ajouter, retirer, contradictions en haut. Entrée « Relire dans le navigateur », attente et proposition de
+  retraduire au retour. Documentation complétée.
+
 **Essai par l'utilisateur**
-- [ ] **WB-9.** Sur le petit jeu, puis sur un vrai jeu : corriger dans la page jusqu'au zip. Noter chaque retour à l'app et sa raison. C'est ce qui décidera de la
+- [ ] **WB-10.** Après les lots 1 et 2, sur le petit jeu, puis sur un vrai jeu : corriger dans la page jusqu'au zip. Noter chaque retour à l'app et sa raison. C'est ce qui décidera de la
   suite pour l'app (WB-D7).
 
 ## Vérifications
 
 - **Sécurité :** sans clé, mauvaise clé, ticket utilisé deux fois, ticket expiré, mauvais `Host`, mauvais `Origin`, requête trop grande ; la clé API n'apparaît
-  dans aucune réponse ; un texte contenant du HTML s'affiche tel quel.
-- **Données :** correction pendant une traduction, ligne en attente refusée, ligne changée ailleurs refusée, ligne d'un autre projet refusée.
-- **Terminal :** la page et « Tout faire » en même temps ; Ctrl+C pendant une traduction ; fermeture de l'onglet ; port libéré à la sortie.
-- **Page :** tests Vitest des trois écrans ; un test qui échoue si `src/web/` importe `@tauri-apps` ; aperçu réel dans un navigateur, clair et sombre.
-- **Taille :** lecture et recherche sur un projet d'essai d'environ 20 000 lignes.
+  dans aucune réponse ; un texte contenant du HTML s'affiche tel quel ; aucune erreur de politique de contenu dans le
+  navigateur.
+- **Données :** correction pendant une traduction, ligne en attente refusée, ligne changée ailleurs refusée, même pour deux écritures simultanées, ligne d'un
+  autre projet refusée. Annulation : ligne et mémoire rétablies, entrée retirée si elle était nouvelle, refus si l'une a changé.
+- **Accord :** même nombre « à corriger » dans la page, le menu et le refus de l'export, avec des lignes critiques, vides et les deux à la fois.
+- **Terminal :** chaque entrée ouvre le bon écran ; « Tout faire » reprend jusqu'au zip après une correction dans la page, et redemande s'il en reste ; second
+  « Ouvrir » sur le même serveur ; nombre de lignes bloquées à jour ; la page et « Tout faire » en même temps ; Ctrl+C pendant une traduction ; fermeture de l'onglet ; port libéré à la sortie.
+- **Page :** tests Vitest des écrans, dont `Entrée` pendant une saisie japonaise ; un test qui échoue si `src/web/` importe `@tauri-apps` ; aperçu réel dans un navigateur, clair et sombre.
+- **Taille :** lecture, recherche, suivi et contrôle complet mesurés sur un projet d'essai d'environ 20 000 lignes. Si le contrôle est long, la page le dit et
+  reste utilisable.
+- **Lot 0 :** même nombre de tests avant et après ; diff lu avec `git diff --color-moved` : seulement des déplacements, imports et visibilités ; textes archivés
+  identiques aux anciens ; liens des documents vérifiés.
+- **Jeu en cours :** changer de jeu dans le terminal, dans la page, et terminal en attente sur un autre jeu pendant une saisie.
 - **Contrôles habituels :** fmt, Clippy et tests Rust avec et sans `--features cli`, typecheck, lint, Vitest. Dans le cloud, jamais sur le PC de l'utilisateur.
 
 ## Risques
 
+- **Lot 0 :** un déplacement peut entrer en conflit avec un travail en cours. Rien d'autre ne tourne dans le cloud pendant ce lot.
+- **Lot 1 plus gros** qu'une page en lecture seule, choix de l'utilisateur : il doit pouvoir s'en servir dès le premier lot.
+- **Navigateur sous Windows :** ouverture jamais essayée.
 - **Compilation plus longue pour l'utilisateur** (page, puis Rust). À mesurer au lot 1.
 - **Deux interfaces à entretenir** tant que l'app reste. Limité par WB-D7 : l'app ne reçoit plus que des corrections.
 - **Traduction et serveur dans le même programme :** si le terminal se ferme, les deux s'arrêtent. Ce qui est traduit est gardé.
