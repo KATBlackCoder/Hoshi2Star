@@ -429,7 +429,7 @@ async fn what_is_asked_and_given_is_limited() {
     for wrong in [
         "GET /api/projects/p/segments?offset=-1",
         "GET /api/projects/p/segments?path=/etc/passwd",
-        "GET /api/projects/p/check",
+        "GET /api/projects/p/check?filter=all",
     ] {
         assert_eq!(
             site.send(&key, wrong, None).code(),
@@ -574,6 +574,19 @@ async fn the_page_and_the_terminal_count_the_same_lines() {
             json!({ "kind": "toCorrect", "reasons": reasons })
         );
     }
+    // Of the lines a page shows, in its order.
+    let shown = site.get(&key, "/check?known=1&ids=s1,s3,s2,unknown");
+    assert_eq!(
+        (&shown["number"], &shown["toCorrect"]),
+        (&json!(1), &json!(2))
+    );
+    let kinds: Vec<&Value> = shown["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| &line["verdict"]["kind"])
+        .collect();
+    assert_eq!(kinds, ["ok", "toCorrect", "toCorrect"]);
     // The verdict of a line alone is the one of the control.
     let reply = site.correct(&key, "s2", "Chien", "\\C[1]Chien");
     assert_eq!(reply.json()["line"]["verdict"]["kind"], "ok");

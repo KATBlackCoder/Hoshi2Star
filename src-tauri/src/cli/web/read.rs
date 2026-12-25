@@ -227,9 +227,10 @@ pub async fn segments(
     })))
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Kind {
+    #[default]
     ToCorrect,
     PointedOut,
 }
@@ -237,7 +238,11 @@ enum Kind {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Checked {
+    #[serde(default)]
     filter: Kind,
+    /// The verdict of these lines instead, separated by commas: the ones the
+    /// page shows, whatever its filter.
+    ids: Option<String>,
     /// Number of a check already made, to read its other lines.
     known: Option<u64>,
     #[serde(default)]
@@ -255,25 +260,46 @@ pub async fn check(
     let project = site.project(&id).await?;
     let (number, control) = site.checks.get(&site, &project.id, asked.known).await?;
     let limit = asked.limit.unwrap_or(PAGE).min(PAGE);
-    let with_errors = |line: &BlockedLine| {
+    let empty = |id: &String| (id.clone(), verdict(&site.context, false, &[]));
+    let wrong = |line: &BlockedLine| {
         let verdict = verdict(&site.context, true, &line.errors);
         (line.id.clone(), verdict)
     };
-    let (total, page): (usize, Vec<(String, Value)>) = match asked.filter {
-        Kind::ToCorrect => {
-            let critical = control.critical.iter().map(with_errors);
-            let empty = control
-                .untranslated
+    let (total, page): (usize, Vec<(String, Value)>) = match (&asked.ids, asked.filter) {
+        (Some(ids), _) => {
+            let ids: Vec<&str> = ids.split(',').take(PAGE).collect();
+            let shown = |id: &str| ids.contains(&id);
+            let mut verdicts: HashMap<String, Value> = control
+                .critical
                 .iter()
-                .map(|id| (id.clone(), verdict(&site.context, false, &[])));
-            let all = critical.chain(empty);
+                .chain(&control.pointed_out)
+                .filter(|line| shown(&line.id))
+                .map(wrong)
+                .collect();
+            verdicts.extend(
+                control
+                    .untranslated
+                    .iter()
+                    .filter(|id| shown(id))
+                    .map(empty),
+            );
+            let known = |id: &&str| {
+                let verdict = verdicts.remove(*id);
+                let verdict = verdict.unwrap_or_else(|| self::verdict(&site.context, true, &[]));
+                (id.to_string(), verdict)
+            };
+            (ids.len(), ids.iter().map(known).collect())
+        }
+        (None, Kind::ToCorrect) => {
+            let critical = control.critical.iter().map(wrong);
+            let all = critical.chain(control.untranslated.iter().map(empty));
             (
                 control.total(),
                 all.skip(asked.offset).take(limit).collect(),
             )
         }
-        Kind::PointedOut => {
-            let all = control.pointed_out.iter().map(with_errors);
+        (None, Kind::PointedOut) => {
+            let all = control.pointed_out.iter().map(wrong);
             (
                 control.pointed_out.len(),
                 all.skip(asked.offset).take(limit).collect(),
