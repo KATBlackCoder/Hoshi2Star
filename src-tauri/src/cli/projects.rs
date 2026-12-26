@@ -209,20 +209,17 @@ pub fn progress(lang: Lang, outcome: Outcome, stats: &ProjectStats) -> Outcome {
 
 pub fn stats_fields(lang: Lang, stats: &ProjectStats) -> Vec<(String, String)> {
     let number = |value| lang.number(value);
+    let files = lang.count(
+        usize::try_from(stats.file_count).unwrap_or_default(),
+        ("fichier", "fichiers"),
+        ("file", "files"),
+    );
     vec![
         (
             lang.tr("Lignes", "Lines"),
             lang.tr(
-                format!(
-                    "{} dans {} fichiers",
-                    number(stats.total_segments),
-                    number(stats.file_count)
-                ),
-                format!(
-                    "{} in {} files",
-                    number(stats.total_segments),
-                    number(stats.file_count)
-                ),
+                format!("{} dans {files}", number(stats.total_segments)),
+                format!("{} in {files}", number(stats.total_segments)),
             ),
         ),
         (

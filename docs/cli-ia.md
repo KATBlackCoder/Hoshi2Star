@@ -73,6 +73,7 @@ Ollama ». Suis les étapes dans l'ordre. Les commandes sont décrites dans [`do
 | `export_running` | Un export contrôle puis écrit les lignes. Rien n'a été écrit : recommence après sa fin. |
 | `batch_size_above_cap` | Baisse le lot, ou change de profil. |
 | `export_untranslated` | Retour à l'étape 6. |
+| `export_misplaced_file` | Un fichier du projet est noté hors du dossier du jeu. Montre son chemin à l'utilisateur ; ne supprime rien. |
 | `copied_game` | Le dossier est la copie d'un jeu déjà ouvert. Lis `hint` et demande à l'utilisateur. |
 | `game_folder_missing` (dans `warnings` de `status`) | Le dossier du jeu n'est plus là, ou son disque n'est pas branché. Dis-le ; ne supprime rien. |
 | `settings_unreadable` | Le fichier de réglages est abîmé. Ne l'écrase pas : montre l'erreur. |

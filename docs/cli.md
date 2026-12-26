@@ -129,7 +129,7 @@ ce jeu ; « Ouvrir dans le navigateur », dans la liste des projets, laisse choi
 - **Pages** : 25, 50, 100 ou 200 lignes à la fois. Ton choix est gardé pour tous les jeux. Pour aller loin, tape un numéro de page puis Entrée.
   Ce que tu as tapé sans l'enregistrer reste, même si tu changes de page ou de fichier.
 - **État**, sur les écrans Lignes et Noms : une couleur, une icône et un mot. Vert : bon. Orange : signalé, sans bloquer l'export. Rouge : à corriger. Gris : non traduit.
-  « Traduite », sans couleur, veut dire qu'il y a un texte mais que cette liste ne l'a pas contrôlé : « À corriger » et « Signalées » le font.
+  « Traduite », sans couleur : il y a un texte, pas encore contrôlé. Le contrôle de tout le jeu part seul à l'ouverture des lignes, sauf pendant une traduction ; il part alors à la fin.
 - **« Annuler »** remet la dernière correction comme avant, dans la mémoire de traduction aussi. Une seule, la dernière.
 - **Noms** : la liste courte des noms du jeu, les plus utilisés d'abord, avec un exemple. Ceux qui se contredisent sont en haut.
   Écris la traduction, puis Entrée : c'est enregistré et tu passes au suivant. « Ajouter un nom… » et « Retirer » sont là aussi. La recherche trouve un nom, sa traduction, et les

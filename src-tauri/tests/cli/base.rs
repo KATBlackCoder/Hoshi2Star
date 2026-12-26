@@ -102,6 +102,31 @@ fn export_refuses_critical_qa() {
     assert_eq!(run.code, 4, "{run:#?}");
     assert_eq!(run.error_code(), "export_critical_qa");
     assert_eq!(run.json()["error"]["details"]["criticalCount"], 1);
+    let message = run.json()["error"]["message"].clone();
+    assert_eq!(message, "Export refusé : 1 ligne a une erreur critique.");
+    assert!(!game.join("hoshi2star.zip").exists());
+}
+
+/// It would be at the root of the zip, where the game never reads it.
+#[test]
+fn export_refuses_a_file_outside_the_game_folder() {
+    let world = World::new();
+    let server = MockServer::start();
+    let game = world.game("mv");
+    let id = world.open(&game);
+    world.use_server(&server);
+    world.data(&["translate", &id]);
+    world.execute(
+        "UPDATE source_files SET file_path = '/elsewhere/data/' || file_name \
+         WHERE file_name = 'Map001.json'",
+    );
+
+    let run = world.run_json(&["export", &id]);
+
+    assert_eq!(run.code, 4, "{run:#?}");
+    assert_eq!(run.error_code(), "export_misplaced_file");
+    let message = run.json()["error"]["message"].to_string();
+    assert!(message.contains("/elsewhere/data/Map001.json"), "{message}");
     assert!(!game.join("hoshi2star.zip").exists());
 }
 

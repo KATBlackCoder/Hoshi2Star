@@ -267,20 +267,18 @@ async fn scan(context: &Context, asked: &ProjectArg) -> CommandResult {
         );
         return Ok(outcome.next(format!("glossary scan {}", short(&project))));
     }
+    let found = lang.count(names.len(), ("nom", "noms"), ("name", "names"));
+    let all = lang.count(everything.len(), ("terme", "termes"), ("term", "terms"));
     outcome = outcome.line(
         Mark::Ok,
         lang.tr(
             format!(
-                "{} noms, dont {} sans traduction ; {} termes en tout.",
-                number(names.len()),
-                number(left),
-                number(everything.len())
+                "{found}, dont {} sans traduction ; {all} en tout.",
+                number(left)
             ),
             format!(
-                "{} names, {} of them without a translation; {} terms in all.",
-                number(names.len()),
-                number(left),
-                number(everything.len())
+                "{found}, {} of them without a translation; {all} in all.",
+                number(left)
             ),
         ),
     );
