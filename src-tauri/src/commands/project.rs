@@ -54,10 +54,10 @@ pub async fn open_project(
 pub enum OpenRefusal {
     InvalidLanguage,
     /// The project has other languages than the ones asked for.
-    LanguageMismatch(Project),
+    LanguageMismatch(Box<Project>),
     /// The manifest of the folder belongs to a project of another folder: a
     /// copied game would open, and export into, the original one.
-    CopiedGame(Project),
+    CopiedGame(Box<Project>),
     Failed(String),
 }
 
@@ -111,7 +111,7 @@ pub async fn check_reopen(
             .as_ref()
             .is_some_and(|asked| !asked.eq_ignore_ascii_case(current))
     }) {
-        return Err(OpenRefusal::LanguageMismatch(project));
+        return Err(OpenRefusal::LanguageMismatch(Box::new(project)));
     }
     let same_folder = match (
         Path::new(path).canonicalize(),
@@ -123,7 +123,7 @@ pub async fn check_reopen(
     if same_folder {
         Ok(())
     } else {
-        Err(OpenRefusal::CopiedGame(project))
+        Err(OpenRefusal::CopiedGame(Box::new(project)))
     }
 }
 

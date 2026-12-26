@@ -1,11 +1,11 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-25 — Claude (session locale, petit jeu essayé, quatre petits défauts corrigés ; session cloud, contrôles lancés, deux défauts de plus corrigés).
+**Mis à jour :** 2026-12-26 — Claude (session locale, PR #59 fusionnée : petits défauts vus à l'essai du petit jeu).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
 
-## Essai du petit jeu, quatre petits défauts (2026-12-25, Claude, sessions locale puis cloud) — vérifié, à relire et fusionner
+## Essai du petit jeu, quatre petits défauts (2026-12-25, Claude, sessions locale puis cloud) — fusionné, à essayer
 
 - Branche `fix/essai-petit-jeu`, depuis `fa4f351`. Journal : `docs/journal/2026-12-25-essai-petit-jeu-corrections.md` (essai, causes, corrections, contrôles).
 - Essai de `fa4f351` sur une copie du petit jeu : lignes, noms, export, pauses, tout marche.
@@ -15,7 +15,9 @@
 - **Clippy échoue, comme sur `main`** (0.1.100) : `result_large_err`, `src-tauri/src/commands/project.rs:73` et `:92`. Pas corrigé (hors sujet) ; rien d'autre une fois cette règle écartée.
   Le hook de pré-commit échoue donc aussi avec cette version.
 - **Non vérifié :** app lancée, page dans un vrai navigateur depuis la dernière correction, vrai jeu, vrai modèle, Windows.
-- **Prochaine action :** décider pour Clippy, puis relecture et fusion, sur l'accord de l'utilisateur. Ensuite, un vrai jeu (WB-10).
+- PR #59 relue en entier (rien de bloquant) et fusionnée le 2026-12-26 (`d2ae401`, commit relu `ff2a903`).
+- Clippy (`result_large_err`) : corrigé sur la branche `fix/clippy-open-refusal` (`OpenRefusal` garde le projet dans une `Box`), à vérifier dans le cloud puis à fusionner. Journal : `docs/journal/2026-12-26-clippy-open-refusal.md`.
+- **Prochaine action :** relire et fusionner cette branche ; l'utilisateur recompile (`pnpm cli:build`), puis essaie un vrai jeu (WB-10).
 
 ## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, fusionnés, à essayer
 
