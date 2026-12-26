@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-26 — Claude (session locale, PR #59 fusionnée : petits défauts vus à l'essai du petit jeu).
+**Mis à jour :** 2026-12-26 — Claude (session cloud, correction de Clippy vérifiée ; PR #59 fusionnée).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
@@ -16,7 +16,9 @@
   Le hook de pré-commit échoue donc aussi avec cette version.
 - **Non vérifié :** app lancée, page dans un vrai navigateur depuis la dernière correction, vrai jeu, vrai modèle, Windows.
 - PR #59 relue en entier (rien de bloquant) et fusionnée le 2026-12-26 (`d2ae401`, commit relu `ff2a903`).
-- Clippy (`result_large_err`) : corrigé sur la branche `fix/clippy-open-refusal` (`OpenRefusal` garde le projet dans une `Box`), à vérifier dans le cloud puis à fusionner. Journal : `docs/journal/2026-12-26-clippy-open-refusal.md`.
+- Clippy (`result_large_err`) : corrigé sur la branche `fix/clippy-open-refusal` (`OpenRefusal` garde le projet dans une `Box`), à relire et fusionner.
+  Contrôles cloud verts : fmt, Clippy (deux versions), 1118 tests Rust avec `--features cli`, 932 sans (12 ignorés). Suivi à jour sur `claude/sweet-lamport-j6k9b0`, même code.
+  Journal : `docs/journal/2026-12-26-clippy-open-refusal.md`.
 - **Prochaine action :** relire et fusionner cette branche ; l'utilisateur recompile (`pnpm cli:build`), puis essaie un vrai jeu (WB-10).
 
 ## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, fusionnés, à essayer
