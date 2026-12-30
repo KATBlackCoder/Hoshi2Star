@@ -3,7 +3,7 @@
 > Tâches à venir, puis ce qui a été livré depuis la dernière mise à jour. Détail : `git log`, `docs/journal/`.
 > Format : `[ ]` à faire · `[~]` en cours · `[x]` fait · `[-]` abandonné/reporté
 >
-> Mis à jour le 2026-10-28 à partir du code ; 2026-12-24 : le terminal devient l'outil principal (ADR-011). Orientation : **usage personnel**
+> Mis à jour le 2026-10-28 à partir du code ; 2026-12-24 : le terminal devient l'outil principal (ADR-011) ; 2026-12-30 : ordre conseillé. Orientation : **usage personnel**
 > (`docs/superpowers/plans/2026-08-25-hoshi2star-lean-multilingual-providers.md`) : monétisation, formules
 > payantes, bêta publique, métriques commerciales, collaboration Git et passe de ton sont retirées.
 
@@ -28,7 +28,24 @@
 | Wolf RPG (2.x, 3.x, Pro, WolfX) | ✅ Supporté depuis les fichiers libres de `Data/` (ADR-008) ; jeu empaqueté déchiffré dans l'app par unwolf (ADR-010), UberWolf en recours | — |
 | RPG Maker VX Ace | ⏸ Code prêt, désactivé (détection commentée) | Post-consolidation |
 | RPG Developer Bakin | 🔜 Étude faite, pas de code | Basse |
+| Unity | 🔜 Idée : fichiers texte de XUnity.AutoTranslator, sans lire le jeu | Après VX Ace |
+| Godot | 🔜 Idée : fichiers de langue du moteur seulement | Plus tard |
+| Unreal | ⏸ Écarté pour l'instant (archives chiffrées, coût élevé) | — |
 | Autres (Ren'Py, Kirikiri) | 🔜 Backlog | Si demande |
+
+## Ordre conseillé (2026-12-30)
+
+> Source : `docs/research/rapports/Méthodes de traduction des jeux 2026-12.md`, comparé au code. La méthode reste la même : extraire, traduire,
+> réinsérer dans une copie du jeu. Cet ordre n'autorise pas à coder : chaque étape demande un plan et l'accord de l'utilisateur.
+
+1. [ ] **Vrai jeu** (WB-10) : 50 lignes, puis entier. Son résultat peut changer la suite.
+2. [ ] **Comparer les modèles** sur les mêmes lignes, sans code : `gemma4:e4b`, `Hy-MT2-7B`, `Qwen3-8B` ; qualité et lignes à l'heure.
+3. [ ] **VX Ace** : réactiver après essai sur 3 à 5 vrais jeux, une fois Wolf stable (règle de `CONTEXT.md`).
+4. [ ] **Unity** : traduire les fichiers texte de XUnity.AutoTranslator. Vérifier d'abord leur format et l'essai sous Proton.
+5. [ ] **Plus tard** : plugin MV/MZ qui charge la traduction au lancement ; ajustement aux fenêtres pour MV ; Godot (CSV et PO).
+
+Bakin garde sa place : après Wolf. Écartés : Unreal, interception du texte en direct, lecture d'écran.
+**À trancher par l'utilisateur :** continuer ou non à retirer la protection Wolf Pro 3.5 (ADR-010).
 
 ---
 

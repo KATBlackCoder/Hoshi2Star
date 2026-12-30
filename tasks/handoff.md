@@ -1,6 +1,6 @@
 # Point de reprise — Hoshi2Star
 
-**Mis à jour :** 2026-12-26 — Claude (session cloud, correction de Clippy vérifiée ; PR #59 fusionnée).
+**Mis à jour :** 2026-12-30 — Claude (session locale, rapport de recherche rangé, ordre conseillé écrit ; aucun code).
 **Publication :** v0.5.0, publiée le 2026-11-19 (`3e85950`). Tout ce qui suit (plans CL, MI, CM, CU, CV, GS) est dans `main`, pas publié.
 **Objectif utilisateur :** le terminal prépare et lance (plan CL, `tasks/todo.md`) ; la page dans le navigateur sert à lire et à décider (plan WB, WB-D18).
 **Anciennes sections :** [tasks/archive/](archive/README.md), texte inchangé, avec un index.
@@ -16,10 +16,15 @@
   Le hook de pré-commit échoue donc aussi avec cette version.
 - **Non vérifié :** app lancée, page dans un vrai navigateur depuis la dernière correction, vrai jeu, vrai modèle, Windows.
 - PR #59 relue en entier (rien de bloquant) et fusionnée le 2026-12-26 (`d2ae401`, commit relu `ff2a903`).
-- Clippy (`result_large_err`) : corrigé sur la branche `fix/clippy-open-refusal` (`OpenRefusal` garde le projet dans une `Box`), à relire et fusionner.
+- Clippy (`result_large_err`) : corrigé sur la branche `fix/clippy-open-refusal` (`OpenRefusal` garde le projet dans une `Box`), PR #60 relue et fusionnée le 2026-12-26 (`6fc45be`).
   Contrôles cloud verts : fmt, Clippy (deux versions), 1118 tests Rust avec `--features cli`, 932 sans (12 ignorés). Suivi à jour sur `claude/sweet-lamport-j6k9b0`, même code.
   Journal : `docs/journal/2026-12-26-clippy-open-refusal.md`.
-- **Prochaine action :** relire et fusionner cette branche ; l'utilisateur recompile (`pnpm cli:build`), puis essaie un vrai jeu (WB-10).
+- Essai du programme recompilé (`6fc45be`), 2026-12-26, sur une copie du petit jeu : 34 lignes traduites avec Ollama (`gemma4:e4b`), export refusé tant qu'il manque
+  une ligne ou qu'un code du jeu manque, correction, nom changé puis `--again`, export du terminal et de la page (navigateur intégré, 1024 px). Aucun défaut trouvé.
+  Menu interactif, vrai jeu, Firefox, Windows et app lancée : non essayés.
+- Recherche sur les méthodes de traduction (2026-12-30) : `docs/research/rapports/Méthodes de traduction des jeux 2026-12.md`. La méthode est gardée ;
+  ordre de la suite dans `ROADMAP.md`, « Ordre conseillé ». Journal : `docs/journal/2026-12-30-recherche-methodes.md`.
+- **Prochaine action :** l'utilisateur essaie un vrai jeu (WB-10) : 50 lignes, puis entier. Ensuite, comparer les modèles.
 
 ## Menu plus court, page plus claire (2026-12-25, Claude, session cloud) — plan WB, lots 3 et 4, fusionnés, à essayer
 
